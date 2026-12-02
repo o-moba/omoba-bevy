@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, HashSet};
 pub const GEOMETRY_ID: &str = "verdant-confluence-compact-v2";
 pub const ARAM_GEOMETRY_ID: &str = "single-lane-aram-v1";
 pub const ARAM_ART_SCALE: f32 = 2.5;
+/// Each tower is halfway between its nexus and the bridge center at X = 0.
 pub const ARAM_TOWER_X: f32 = 11.0 * ARAM_ART_SCALE;
-pub const ARAM_NEXUS_X: f32 = 22.0 * ARAM_ART_SCALE;
+pub const ARAM_NEXUS_X: f32 = 2.0 * ARAM_TOWER_X;
 /// Compiled arena tuning. Change this single scalar for a coordinated client/
 /// host build; actors, attack ranges and movement speed keep their world units.
 pub const WORLD_SCALE: f32 = 0.8;

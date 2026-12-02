@@ -22,53 +22,63 @@ fn river_noise(position: vec2<f32>) -> f32 {
     );
 }
 
+fn river_line(distance: f32, half_width: f32, pixel_width: f32) -> f32 {
+    let feather = max(pixel_width * 0.5, 0.005);
+    return (1.0 - smoothstep(max(half_width - feather, 0.0), half_width + feather, distance))
+        * min(half_width / feather, 1.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
+    let cross = in.world_position.x;
     let along = in.world_position.z;
     let across = in.uv.y;
     let shore = min(across, 1.0 - across);
     let time = globals.time;
-    let drift = along - 1.55 * time;
+    let drift = along - 1.70 * time;
 
-    // Wide strokes of color follow the river, while the warp breaks the long
-    // highlights into irregular arcs and keeps the water off a visible grid.
-    let broad = river_noise(vec2(drift * 0.25, across * 4.8));
-    let eddies = river_noise(vec2(drift * 0.60 + broad, across * 9.0 + broad * 1.5));
-    let phase = drift * 0.86 + across * 29.0 + broad * 8.5 + eddies * 2.8;
-    let ripples = sin(phase);
-    let fine = sin(drift * 1.75 - across * 43.0 + broad * 3.5);
-    let fine_visibility = 1.0 - smoothstep(0.45, 1.6, fwidth(phase));
-    let crests = smoothstep(0.72, 0.98, ripples) * fine_visibility;
-    let glints = crests * smoothstep(0.57, 0.88, eddies)
-        * smoothstep(0.38, 0.70, river_noise(vec2(drift * 0.92, across * 6.0)));
+    let swell = river_noise(vec2(drift * 0.31, across * 4.2));
+    let chop = river_noise(vec2(drift * 0.90, cross * 1.60) + swell * 1.2);
+    let eddies = river_noise(vec2(drift * 0.72 + chop * 0.8, cross * 1.18 - swell));
+    let phase = drift * 0.36 + cross * 1.62 + swell * 2.4 + chop * 0.62 + eddies * 0.82;
+    let second_phase = drift * 0.48 - cross * 1.15 + swell * 1.8 + chop * 0.75;
+    let crest = river_line(abs(fract(phase) - 0.5), 0.065, fwidth(phase));
+    let seam = river_line(abs(fract(second_phase) - 0.5), 0.054, fwidth(second_phase));
+    let open_water = smoothstep(0.065, 0.21, shore);
+    let glints = crest * smoothstep(0.56, 0.8, chop) * smoothstep(0.46, 0.70, eddies) * open_water;
+    let reflected_light = seam * smoothstep(0.42, 0.73, swell) * smoothstep(0.26, 0.59, eddies);
 
-    // The eddies at the stone banks gather foam into loose patches. Keep the
-    // outermost edge clear so the foam never reads as a painted road line.
-    let bank_side = select(17.7, 0.0, across < 0.5);
-    let breakers = river_noise(vec2(drift * 0.67 + bank_side, shore * 17.0));
-    let bank_foam = smoothstep(0.57, 0.78, breakers)
-        * (1.0 - smoothstep(0.018, 0.11, shore))
-        * smoothstep(0.002, 0.015, shore)
-        * (0.35 + 0.65 * smoothstep(-0.25, 0.84, ripples));
-    let foam = max(bank_foam, glints * 0.68);
+    // The contact foam sticks to short sections of each bank while the
+    // smaller cells slide downstream and thin as they leave the rocks.
+    let bank_side = select(19.7, 0.0, across < 0.5);
+    let bank = river_noise(vec2(along * 0.90 + bank_side, shore * 4.0));
+    let wash = river_noise(vec2((along - time * 0.64) * 1.58 + bank_side, shore * 25.0));
+    let cells = river_noise(vec2((along - time * 0.91) * 2.75 + bank_side, shore * 44.0) + wash);
+    let edge_distance = abs(shore - mix(0.010, 0.055, wash));
+    let edge_foam = river_line(edge_distance, mix(0.006, 0.016, cells), fwidth(shore))
+        * smoothstep(0.41, 0.65, bank) * smoothstep(0.28, 0.66, cells);
+    let lace = river_line(abs(cells - 0.53), 0.070, fwidth(cells))
+        * (1.0 - smoothstep(0.028, mix(0.11, 0.22, bank), shore))
+        * smoothstep(0.35, 0.62, wash) * smoothstep(0.29, 0.68, bank);
+    let foam = max(edge_foam, lace * 0.78);
 
-    let edge = 1.0 - smoothstep(0.02, 0.28, shore);
-    let shallow = clamp(edge * 0.67 + (broad * 0.68 + eddies * 0.32) * 0.44, 0.0, 1.0);
-    let water = mix(vec3(0.004, 0.064, 0.105), vec3(0.012, 0.34, 0.34), shallow);
-    let blue_green = water * (0.82 + 0.16 * ripples + 0.13 * fine);
-    let albedo = mix(blue_green, vec3(0.54, 0.89, 0.86), foam);
+    let shelf = 1.0 - smoothstep(0.047, 0.31, shore + (swell - 0.52) * 0.16);
+    let inlet = 1.0 - smoothstep(11.0, 26.0, abs(along));
+    let depth_color = mix(vec3(0.002, 0.035, 0.056), vec3(0.005, 0.076, 0.125), inlet * 0.76);
+    let shelf_color = mix(vec3(0.008, 0.23, 0.20), vec3(0.012, 0.43, 0.36), swell);
+    let water_color = mix(depth_color, shelf_color, shelf * mix(0.61, 1.0, inlet));
+    let ripples = sin(phase * 6.2831853);
+    let blue_green = water_color * (0.69 + chop * 0.56 + ripples * 0.055);
+    let light = blue_green + vec3(0.018, 0.14, 0.15) * reflected_light * (0.19 + 0.31 * shelf);
+    let albedo = mix(light, vec3(0.78, 0.92, 0.92), max(foam, glints * 0.43));
     pbr.material.base_color = vec4(albedo, 1.0);
-    pbr.material.perceptual_roughness = mix(0.29, 0.68, foam);
+    pbr.material.perceptual_roughness = mix(0.43, 0.70, foam);
 
-    // Subtle gradients catch daylight on the moving crests without
-    // displacing the surface or changing bridge depth and collision.
-    let slope = fine_visibility * vec2(ripples * 0.11, fine * 0.08);
-    pbr.N = normalize(pbr.N + vec3(slope.x + slope.y, 0.0, slope.y - slope.x));
-    pbr.material.emissive = vec4(
-        blue_green * 0.32 + vec3(0.22, 0.32, 0.30) * foam,
-        0.0,
-    );
+    let slope = vec2(ripples * 0.040, sin(second_phase * 6.2831853) * 0.029);
+    let normal_fade = 1.0 - smoothstep(0.13, 0.47, fwidth(phase));
+    pbr.N = normalize(pbr.N + vec3(slope.x + slope.y, 0.0, slope.y - slope.x) * normal_fade);
+    pbr.material.emissive = vec4(blue_green * 0.10 + vec3(0.15, 0.24, 0.23) * foam, 0.0);
 
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));

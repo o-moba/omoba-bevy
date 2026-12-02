@@ -17,10 +17,11 @@ from mathutils.geometry import intersect_ray_tri
 
 OUTPUT = Path(__file__).with_name("flowering-foliage.glb")
 TREE_LIBRARY = Path(__file__).resolve().parents[2] / "art/verdant-confluence/library"
-ROSE = tuple(map(Vector, ((.29, .016, .065), (.84, .065, .22), (1.0, .33, .53))))
-JADE = tuple(map(Vector, ((.024, .083, .009), (.078, .27, .021), (.29, .47, .040))))
-GOLD = tuple(map(Vector, ((.037, .091, .009), (.18, .30, .015), (.45, .57, .047))))
-PETAL = Vector((1.0, .59, .73))
+ROSE = tuple(map(Vector, ((.097, .004, .022), (.42, .019, .090), (.86, .107, .29))))
+JADE = tuple(map(Vector, ((.013, .037, .012), (.061, .143, .018), (.19, .35, .063))))
+GOLD = tuple(map(Vector, ((.021, .046, .009), (.13, .226, .016), (.36, .47, .044))))
+PETAL = Vector((1.0, .54, .70))
+ROSE_PETAL = Vector((.69, .032, .16))
 IVORY = Vector((.96, .90, .76))
 POLLEN = Vector((.97, .49, .07))
 
@@ -42,27 +43,21 @@ class Foliage:
         self.points = []
         self.colors = []
         self.faces = []
-        self.shell_faces = []
+        self.smooth_faces = []
 
     def add(self, points, colors, faces, smooth=False):
         offset = len(self.points)
         self.points.extend(points)
         self.colors.extend(colors)
         self.faces.extend(tuple(offset + i for i in face) for face in faces)
-        self.shell_faces.extend([smooth] * len(faces))
+        self.smooth_faces.extend([smooth] * len(faces))
 
-    def bloom(self, center, direction, size, petal, pollen, split=True):
+    def bloom(self, center, direction, size, petal, pollen):
         side = direction.cross(Vector((1, 0, 0))).normalized()
         tangent = direction.cross(side)
         phase = self.rng.uniform(0, math.tau)
-        # Paired tips give each cupped petal the sakura's split silhouette.
-        if split:
-            shape = ((.04, .01, .0), (.57, -.29, .17), (.98, -.20, .18), (.84, 0, .13),
-                     (.98, .20, .18), (.57, .29, .17), (.54, 0, .10))
-            faces = [(i, (i + 1) % 6, 6) for i in range(6)]
-        else:
-            shape = ((.04, 0, 0), (.58, -.26, .15), (.99, 0, .20), (.58, .26, .15))
-            faces = [(0, 1, 2), (0, 2, 3)]
+        shape = ((.04, 0, 0), (.58, -.26, .15), (.99, 0, .20), (.58, .26, .15))
+        faces = [(0, 1, 2), (0, 2, 3)]
         for j in range(5):
             angle = phase + j * math.tau / 5
             ray = side * math.cos(angle) + tangent * math.sin(angle)
@@ -70,28 +65,50 @@ class Foliage:
             points = [center + size * (ray * x + cross * y + direction * z)
                       for x, y, z in shape]
             base = petal * self.rng.uniform(.61, .79)
-            shades = [base, petal, petal, petal, petal, petal, base] if split else [base, petal, petal, petal]
-            self.add(points, shades, faces, smooth=True)
+            self.add(points, [base, petal, petal, petal], faces, smooth=True)
         disk = [center + size * (direction * .16 + .18 * (side * math.cos(j * math.tau / 6)
                                                          + tangent * math.sin(j * math.tau / 6)))
                 for j in range(6)]
         self.add(disk, [pollen] * 6, [tuple(range(6))])
 
-    def cluster(self, center, radii, template, fringe, accents):
+    def rosette(self, center, direction, size, color):
+        axis = direction.cross(Vector((1, 0, 0))).normalized()
+        side = direction.cross(axis)
+        phase = self.rng.uniform(0, math.tau)
+        rim = []
+        colors = [color * .61]
+        for i in range(15):
+            angle = phase + i * math.tau / 15
+            radius, height = ((.53, .03), (1, .17), (.91, .11))[i % 3]
+            rim.append(center + size * (radius * (math.cos(angle) * axis + math.sin(angle) * side)
+                                        + height * direction))
+            colors.append(color * self.rng.uniform(.81, 1.00))
+        self.add([center, *rim], colors, [(0, i + 1, (i + 1) % 15 + 1) for i in range(15)], smooth=True)
+
+    def leaf(self, root, direction, side, size, color, tip_color, *, width=.24):
+        shoulder = root + direction * (size * .43)
+        ridge = shoulder + Vector((0, 0, size * .07))
+        tip = root + direction * size
+        self.add([root, shoulder - side * (size * width), ridge, shoulder + side * (size * width), tip],
+                 [color * .68, color, color.lerp(tip_color, .32), color * .86, tip_color],
+                 [(0, 1, 2), (0, 2, 3), (1, 4, 2), (2, 4, 3)])
+
+    def cluster(self, center, radii, template, flowering):
         shape, faces = template
         shadow, mid, light = self.palette
         phase = self.rng.uniform(0, math.tau)
-        tint = self.rng.uniform(.78, 1.05)
+        tint = self.rng.uniform(.70, 1.05)
 
         def surface(normal):
-            ripple = 1.0 + .10 * math.sin(normal.x * 8.2 + phase) * math.cos(normal.y * 7 + normal.z * 3)
+            ripple = (1 + .14 * math.sin(normal.x * 7.2 + phase) * math.cos(normal.y * 5 + normal.z * 3)
+                      + .09 * math.cos(11 * normal.z + normal.y * 7 + phase))
             return center + Vector(tuple(normal[k] * radii[k] * ripple for k in range(3)))
 
         colors = []
         for normal in shape:
             lit = .5 + normal.z * .5
-            color = shadow.lerp(mid, min(1, lit * 1.75)).lerp(light, max(0, lit - .4) * 1.35)
-            speckle = .94 + .09 * math.sin(17 * normal.x + 11 * normal.z + phase)
+            color = shadow.lerp(mid, lit**1.7).lerp(light, max(0, lit - .66) * 1.25)
+            speckle = .87 + .20 * math.sin(12 * normal.x + 7 * normal.z + phase)
             colors.append(color * tint * speckle)
         shell = [surface(n) for n in shape]
         self.add(shell, colors, faces, smooth=True)
@@ -106,20 +123,40 @@ class Foliage:
                     return point, normal
             return surface(normal), normal
 
-        fringe_points, fringe_faces = fringe
-        for j in range(2):
-            point, normal = shell_point(phase + j * 2.4 + 1.1, .36 + j * .38)
-            root = point - normal * .075
-            radius = self.rng.uniform(.30, .52)
-            pieces = [root + Vector((v.x, v.y, .72 * v.z)) * radius for v in fringe_points]
-            shades = [mid.lerp(light, .37 + .35 * n.z) for n in fringe_points]
-            self.add(pieces, shades, fringe_faces, smooth=True)
-        for j in range(accents):
-            azimuth = j * 2.39996 + phase
-            height = .41 + (j + .4) / accents * .53
-            point, normal = shell_point(azimuth, height)
-            self.bloom(point + normal * .02, normal, self.rng.uniform(.23, .43),
-                       PETAL.lerp(light, self.rng.random()), light)
+        if flowering:
+            # Petals sit in small sprays along the shoulders and across the top.
+            # Alternate tighter burgundy groups with pale flowers at outward tips.
+            for j in range(8):
+                height = -.11 + (j + .37) / 8 * .85
+                angle = phase + j * 2.39996
+                point, normal = shell_point(angle, height)
+                side = Vector((-math.sin(angle), math.cos(angle), 0))
+                facing = (normal + side * self.rng.uniform(-.28, .28) + Vector((0, 0, .31))).normalized()
+                color = ROSE_PETAL.lerp(PETAL, self.rng.uniform(.30, .89) ** 1.35)
+                size = self.rng.uniform(.21, .40) * (.65 + .39 * radii[0])
+                self.bloom(point + normal * .014, facing, size, color, light)
+            # The compact five-petal rosettes interleave in the projected view.
+            # Tight spacing on top distributes highlights instead of outlining lobes.
+            for j in range(10):
+                height = .38 + .59 * (j + .5) / 10
+                angle = phase + (j + 1) * 2.39996 + self.rng.uniform(-.12, .12)
+                point, normal = shell_point(angle, height)
+                facing = (normal * .63 + Vector((0, 0, .41))).normalized()
+                color = ROSE_PETAL.lerp(PETAL, self.rng.uniform(.27, 1.00))
+                size = self.rng.uniform(.28, .53) * (.55 + .43 * radii[0])
+                self.rosette(point + normal * .035, facing, size, color)
+            return
+
+        for j in range(7):
+            angle = phase + j * 2.39996
+            point, normal = shell_point(angle, .07 + j / 7 * .85)
+            horizontal = Vector((-math.sin(angle), math.cos(angle), 0))
+            for k in (-1, 1):
+                direction = (normal + horizontal * k * .55 + Vector((0, 0, .24))).normalized()
+                side = direction.cross(Vector((0, 0, 1))).normalized()
+                tone = mid.lerp(light, self.rng.uniform(.17, .58))
+                self.leaf(point - normal * .055, direction, side, self.rng.uniform(.24, .52), tone, light,
+                          width=.34)
 
     def finish(self, name, material):
         mesh = bpy.data.meshes.new(name)
@@ -128,7 +165,7 @@ class Foliage:
         colors = mesh.color_attributes.new(name="Bloom color", type="BYTE_COLOR", domain="POINT")
         for item, rgb in zip(colors.data, self.colors):
             item.color = (*rgb, 1)
-        for face, smooth in zip(mesh.polygons, self.shell_faces):
+        for face, smooth in zip(mesh.polygons, self.smooth_faces):
             face.use_smooth = smooth
         mesh.materials.append(material)
         obj = bpy.data.objects.new(name, mesh)
@@ -136,26 +173,29 @@ class Foliage:
 
 
 def canopy(name, variant, palette, template, fringe, material):
-    # Follow the branch tips in nature._broadleaf so the crowns fit the trunks.
-    flowers = Foliage(631 + variant, palette)
+    # Follow the branch tips in nature._broadleaf so openings reveal the trunk.
+    crown = Foliage(631 + variant, palette)
     height = (11.6, 10.3)[variant]
     bend_x, bend_y = ((.9, .3), (1.8, -.5))[variant]
-    blossoms = palette is ROSE
+    flowering = palette is ROSE
     for j in range(7):
         phase = j * 2.39996 + variant * 1.7
-        reach = (2.65, 2.7)[variant] * (1 + .12 * math.sin(j * 2))
+        reach = (2.69, 2.76)[variant] * (1 + .13 * math.sin(j * 2))
         center = Vector((math.cos(phase) * reach + bend_x * .5, math.sin(phase) * reach,
-                         height * (.63 + .055 * (j % 3)) + .58))
-        flowers.cluster(center, (1.52, 1.33, .91), template, fringe, 3 if blossoms else 0)
+                         height * (.61 + .055 * (j % 3)) + .65))
+        crown.cluster(center, (1.33, 1.10, .81), template, flowering)
         for k in range(3):
             angle = phase + k * 2.15
-            offset = Vector((math.cos(angle) * 1.06, math.sin(angle) * .96, .38 if k == 1 else -.08))
-            flowers.cluster(center + offset, (1.02, .91, .64), template if blossoms else fringe,
-                            fringe, 1 if blossoms else 0)
+            reach = (1.04, 1.20, .94)[k]
+            offset = Vector((math.cos(angle) * reach, math.sin(angle) * reach * .87, (-.30, .44, .03)[k]))
+            scale = crown.rng.uniform(.76, 1.14)
+            radii = (.89 * scale, .75 * scale, .51 * scale)
+            crown.cluster(center + offset, radii, fringe, flowering)
     center = Vector((bend_x * .8, bend_y, height - 1.35))
-    flowers.cluster(center, (1.86, 1.54, 1.12), template, fringe, 5 if blossoms else 0)
-    flowers.cluster(center + Vector((-.96, .72, -.22)), (1.14, 1.08, .76), template, fringe, 3 if blossoms else 0)
-    flowers.finish(name, material)
+    crown.cluster(center, (1.54, 1.24, .95), template, flowering)
+    for dx, dy, dz in ((-.96, .72, -.31), (.79, -.62, .25), (.56, 1.04, -.15)):
+        crown.cluster(center + Vector((dx, dy, dz)), (.96, .89, .57), fringe, flowering)
+    crown.finish(name, material)
 
 
 def ground_flowers(material):
@@ -178,8 +218,51 @@ def ground_flowers(material):
         flowers.add([root, center - side * .015, center + side * .015], [leaf] * 3, [(0, 1, 2)])
         normal = Vector((direction.x * .28, direction.y * .28, 1)).normalized()
         color = PETAL if j % 5 == 0 else IVORY
-        flowers.bloom(center, normal, flowers.rng.uniform(.065, .155), color, POLLEN, split=False)
+        flowers.bloom(center, normal, flowers.rng.uniform(.065, .155), color, POLLEN)
+    # A loose ring of fallen petals ties the ground patch into the nearby crowns.
+    for j in range(24):
+        angle = j * 2.39996
+        f = flowers.rng.uniform(.55, 1.0)
+        axis = Vector((math.cos(angle), math.sin(angle), 0))
+        side = Vector((-axis.y, axis.x, 0))
+        center = axis * f + Vector((0, 0, .02))
+        size = flowers.rng.uniform(.026, .055)
+        color = ROSE_PETAL.lerp(PETAL, flowers.rng.uniform(.28, .95))
+        flowers.leaf(center, axis, side, size, color * .75, color, width=.55)
     flowers.finish("wildflowers", material)
+
+
+def undergrowth(name, material, *, fern):
+    plants = Foliage(829 if fern else 439)
+    shadow, green, tips = JADE if fern else GOLD
+    for j in range(9 if fern else 21):
+        angle = j * 2.39996
+        axis = Vector((math.cos(angle), math.sin(angle), 0))
+        side = Vector((-axis.y, axis.x, 0))
+        offset = plants.rng.uniform(.02, .16) if fern else plants.rng.uniform(.04, .56)
+        root = axis * offset
+        amount = plants.rng.uniform(.60, 1.03)
+        height = plants.rng.uniform(.40, .69) if fern else plants.rng.uniform(.22, .62)
+        if not fern:
+            direction = (axis * .47 + Vector((0, 0, .83))).normalized()
+            plants.leaf(root, direction, side, height, green, tips * .81, width=.15)
+            continue
+
+        def spine(t):
+            return root + axis * (amount * t) + Vector((0, 0, height * math.sin(t * 2.35)))
+
+        for k in range(5):
+            position = spine(.19 + k * .16)
+            for sign in (-1, 1):
+                direction = (axis * .57 + side * (.79 * sign) + Vector((0, 0, .18))).normalized()
+                cross = Vector((-direction.y, direction.x, 0)).normalized()
+                length = amount * (.43 - k * .063)
+                plants.leaf(position, direction, cross, length, green, tips * .83, width=.27)
+        for k in range(5):
+            low, high = spine(k / 5), spine((k + 1) / 5)
+            width = .014 * (1 - k / 6)
+            plants.add([low - side * width, low + side * width, high], [shadow, green, green], [(0, 1, 2)])
+    plants.finish(name, material)
 
 
 def trunk(name, variant):
@@ -222,6 +305,8 @@ def main():
         canopy(f"green-{name}", variant, (JADE, GOLD)[variant], template, fringe, material)
         trunk(f"wood-{name}", variant)
     ground_flowers(material)
+    undergrowth("fern", material, fern=True)
+    undergrowth("meadow-tuft", material, fern=False)
     bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_format="GLB", export_vertex_color="ACTIVE")
 
 
