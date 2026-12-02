@@ -2,8 +2,8 @@
 """Deterministically derive the playable Verdant scene from the saved GLB export.
 
 No Blender process or third-party module is needed for this derivation. The
-source scene stays intact; only documented walking surfaces and decorative
-plant proportions change in the runtime derivative.
+source scene stays intact. The runtime derivative fits the walking surfaces
+and adds the native vegetation, materials, and crossing details.
 """
 import argparse
 import copy
@@ -12,6 +12,9 @@ import json
 import math
 from pathlib import Path
 import struct
+
+from verdant_foliage_art import apply_foliage_art
+from verdant_surface_art import apply_surface_art
 
 ROOT = Path(__file__).resolve().parents[1]
 ART = ROOT / "art/verdant-confluence"
@@ -359,8 +362,12 @@ def derive(output):
         inventory.append(dict(id=name, path=path.name, sha256=sha(path), bytes=path.stat().st_size,
                               nodes=len(document["nodes"]), meshes=len(document["meshes"]), primitives=primitive_count,
                               materials=len(document.get("materials", [])), source=provenance_source))
-    save("environment", subset(gltf, static), binary, "art/verdant-confluence/exports/verdant-confluence.glb")
-    save("foliage", subset(gltf, foliage), binary, "art/verdant-confluence/exports/verdant-confluence.glb")
+    environment, environment_buffer = subset(gltf, static), bytearray(binary)
+    apply_surface_art(environment, environment_buffer, accessor_values)
+    save("environment", environment, environment_buffer, "art/verdant-confluence/exports/verdant-confluence.glb")
+    plants, plants_buffer = subset(gltf, foliage), bytearray(binary)
+    apply_foliage_art(plants, plants_buffer, read_glb)
+    save("foliage", plants, plants_buffer, "art/verdant-confluence/exports/verdant-confluence.glb")
     for name in STRUCTURES:
         document, buffer = read_glb(ART / "library" / (name + ".glb"))
         if name.startswith("sanctuary"):
@@ -388,7 +395,9 @@ def derive(output):
                                  "Recover three disconnected armillary rings as independently animated NexusOrbit nodes around their shared crystal pivot; preserve all source triangles, normals and materials.",
                                  "Runtime sanctuaries rotate 45 degrees around Y to clear original diagonal spawn points.",
                                  "Reduce decorative reed height by 50% and grass-fan height by 35% around their ground pivots; preserve XZ footprints and all solid geometry.",
-                                 "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets."],
+                                 "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets.",
+                                 "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, bank stones, and crossing inlays to the original terrain.",
+                                 "Reuse the project-authored Shard Causeway flower and plant kit to dress selected Verdant crowns and understory with original root pivots and solid meshes."],
                     layout=json.loads((ART / "manifest.json").read_text())["layout"])
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest

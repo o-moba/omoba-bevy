@@ -141,26 +141,26 @@ impl VerdantPaletteMaterials {
 #[derive(Component)]
 struct VerdantPaletteApplied;
 
-/// Linear RGB, matching glTF's baseColorFactor. The floor stays brighter than
-/// the banks, while cool midtones give gold/cyan skill cores room to stand out.
-/// Live structures and emissive team beacons keep their authored look.
+/// Linear RGB, matching glTF's baseColorFactor. Tune the older untextured
+/// stone and plant materials around the new terrain. Textured surfaces and
+/// live structures use their authored colors.
 fn environment_palette(name: &str) -> Option<[f32; 3]> {
     Some(match name {
         "VC / worn ceremonial paving" => [0.22, 0.265, 0.26],
-        "VC / ivory limestone" => [0.34, 0.36, 0.32],
-        "VC / cut limestone" => [0.46, 0.48, 0.42],
-        "VC / moss meadow" => [0.105, 0.205, 0.13],
-        "VC / moss shadow" => [0.075, 0.145, 0.105],
-        "VC / moss light" => [0.155, 0.255, 0.155],
-        "VC / earth and clay" => [0.145, 0.135, 0.095],
-        "VC / slate strata" => [0.17, 0.215, 0.205],
-        "VC / weathered stone" => [0.155, 0.215, 0.195],
+        "VC / ivory limestone" => [0.36, 0.38, 0.40],
+        "VC / cut limestone" => [0.43, 0.47, 0.47],
+        "VC / moss meadow" => [0.095, 0.22, 0.071],
+        "VC / moss shadow" => [0.073, 0.133, 0.066],
+        "VC / moss light" => [0.15, 0.27, 0.092],
+        "VC / earth and clay" => [0.15, 0.114, 0.072],
+        "VC / slate strata" => [0.145, 0.172, 0.208],
+        "VC / weathered stone" => [0.197, 0.221, 0.242],
         "VC / deep turquoise water" => [0.025, 0.135, 0.17],
         "VC / jade shallows" => [0.055, 0.235, 0.24],
         "VC / water glints" => [0.20, 0.375, 0.35],
-        "VC / deep teal canopy" => [0.035, 0.125, 0.10],
-        "VC / jade canopy" => [0.07, 0.23, 0.13],
-        "VC / sage canopy" => [0.17, 0.30, 0.17],
+        "VC / deep teal canopy" => [0.028, 0.112, 0.066],
+        "VC / jade canopy" => [0.066, 0.218, 0.083],
+        "VC / sage canopy" => [0.178, 0.32, 0.095],
         "VC / warm wildflower" => [0.54, 0.36, 0.13],
         // The repaired river has authored colors in its vertex attributes and
         // a white material. This multiplier covers that active surface too.
@@ -719,55 +719,58 @@ mod tests {
     }
 
     #[test]
-    fn shipped_scene_uses_cool_paving_with_map_cosmetics_and_repaired_river() {
+    fn shipped_scene_loads_new_paving_timber_and_animated_river() {
+        use crate::map_visuals::river::VerdantWaterMaterial;
+
         let mut app = crate::test_support::asset_app();
         app.insert_resource(PlayerVisualMode::Models3d)
             .init_resource::<MapLayout>()
             .add_plugins((Verdant3dPlugin, crate::map_visuals::MapVisualsPlugin));
         app.finish();
         app.cleanup();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while app.world().resource::<VerdantPaletteMaterials>().count() < 17 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "packaged palette did not load: {} copies",
-                app.world().resource::<VerdantPaletteMaterials>().count()
-            );
-            app.update();
-            std::thread::sleep(std::time::Duration::from_millis(3));
-        }
-        // Let map instance discovery and original-material capture settle.
-        for _ in 0..20 {
-            app.update();
-        }
-        let mut query = app.world_mut().query::<(
-            Option<&bevy::gltf::GltfMaterialName>,
-            Option<&Name>,
+
+        let map_materials = [
+            "Verdant / sandstone lane",
+            "Verdant / slate sanctuary paving",
+            "Verdant / weathered bridge timber",
+            "Verdant / meadow sunlight",
+        ];
+        let mut surfaces = app.world_mut().query::<(
+            &bevy::gltf::GltfMaterialName,
             &MeshMaterial3d<StandardMaterial>,
         )>();
-        let materials = app.world().resource::<Assets<StandardMaterial>>();
-        let palette = app.world().resource::<VerdantPaletteMaterials>();
-        let mut paving = 0;
-        let mut rivers = 0;
-        for (name, node_name, handle) in query.iter(app.world()) {
-            if name.is_some_and(|name| name.0 == "VC / worn ceremonial paving") {
-                let material = materials.get(&handle.0).unwrap();
-                assert_eq!(material.base_color, Color::linear_rgb(0.22, 0.265, 0.26));
-                assert!(palette.contains_tuned(&handle.0));
-                paving += 1;
+        let mut water = app
+            .world_mut()
+            .query_filtered::<(&Name, &Mesh3d), With<MeshMaterial3d<VerdantWaterMaterial>>>();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let mut ready = [false; 4];
+            for (name, binding) in surfaces.iter(app.world()) {
+                let Some(index) = map_materials.iter().position(|&wanted| wanted == name.0) else {
+                    continue;
+                };
+                let material = materials.get(&binding.0).unwrap();
+                assert!(material.base_color_texture.is_some());
+                if index != 3 {
+                    assert!(material.normal_map_texture.is_some());
+                }
+                ready[index] = true;
             }
-            if node_name.is_some_and(|name| name.as_str() == "River / continuous joined surface") {
-                let material = materials.get(&handle.0).unwrap();
-                assert_eq!(material.base_color, Color::linear_rgb(0.8, 0.58, 0.64));
-                assert!(palette.contains_tuned(&handle.0));
-                rivers += 1;
+            let rivers = water
+                .iter(app.world())
+                .filter(|(name, _)| name.as_str() == "River / continuous joined surface")
+                .count();
+            if ready.into_iter().all(|loaded| loaded) && rivers == 1 {
+                break;
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "new surface materials ready: {ready:?}, animated rivers: {rivers}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(3));
         }
-        assert!(
-            paving >= 20,
-            "all authored lane/base paving is actually loaded"
-        );
-        assert_eq!(rivers, 1, "the active replacement river is also graded");
     }
 
     #[test]

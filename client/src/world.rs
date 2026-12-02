@@ -34,10 +34,12 @@ pub const MAX_LIGHT_PITCH_DEG: f32 = 85.0;
 pub const DEFAULT_LIGHT_YAW_DEG: f32 = -45.0;
 pub const MIN_LIGHT_YAW_DEG: f32 = -180.0;
 pub const MAX_LIGHT_YAW_DEG: f32 = 180.0;
-const VERDANT_SUN: Color = Color::srgb(1.0, 0.98, 0.94);
-const VERDANT_AMBIENT: Color = Color::srgb(0.62, 0.80, 0.88);
-const VERDANT_SKY: Color = Color::srgb(0.12, 0.19, 0.20);
-const VERDANT_FOG: Color = Color::srgb(0.32, 0.46, 0.46);
+const VERDANT_SUN: Color = Color::srgb(1.0, 0.935, 0.82);
+const VERDANT_AMBIENT: Color = Color::srgb(0.65, 0.80, 0.98);
+const VERDANT_SKY: Color = Color::srgb(0.067, 0.133, 0.175);
+const VERDANT_FOG: Color = Color::srgb(0.24, 0.39, 0.42);
+const VERDANT_FOG_START: f32 = 225.0;
+const VERDANT_FOG_END: f32 = 750.0;
 const CAUSEWAY_SUN: Color = Color::srgb(1.0, 0.91, 0.77);
 const CAUSEWAY_AMBIENT: Color = Color::srgb(0.69, 0.84, 1.0);
 const CAUSEWAY_SKY: Color = Color::srgb(0.024, 0.078, 0.104);
@@ -272,25 +274,25 @@ fn sun_rotation(settings: &LightingSettings, aram: bool) -> Quat {
     let mut yaw = settings
         .light_yaw_deg
         .clamp(MIN_LIGHT_YAW_DEG, MAX_LIGHT_YAW_DEG);
+    // Longer afternoon shadows across the lanes, with both pitch slider endpoints intact.
+    let t = (pitch - MIN_LIGHT_PITCH_DEG) / (MAX_LIGHT_PITCH_DEG - MIN_LIGHT_PITCH_DEG);
+    let pitch_adjustment = if aram { 48.0 } else { 38.0 };
+    pitch -= pitch_adjustment * t * (1.0 - t);
     if aram {
         // Light the foreground bank so the trees shade the edges of the lane.
-        // Lower the median sun angle while keeping the pitch slider's endpoints.
-        let t = (pitch - MIN_LIGHT_PITCH_DEG) / (MAX_LIGHT_PITCH_DEG - MIN_LIGHT_PITCH_DEG);
-        pitch -= 48.0 * t * (1.0 - t);
         yaw += 105.0;
     }
     Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.to_radians(), 0.0)
 }
 
-fn battlefield_cascades(aram: bool) -> CascadeShadowConfig {
-    // Cover the causeway view with one slightly broader Gaussian footprint.
-    let (first, far) = if aram { (58.0, 180.0) } else { (35.0, 360.0) };
+pub(crate) fn battlefield_cascade_builder(aram: bool) -> CascadeShadowConfigBuilder {
+    // One broader near cascade gives treetop shadows room across the river views.
+    let (first, far) = if aram { (58.0, 180.0) } else { (48.0, 360.0) };
     CascadeShadowConfigBuilder {
         first_cascade_far_bound: first,
         maximum_distance: far,
         ..default()
     }
-    .build()
 }
 
 fn battlefield_grade(aram: bool) -> ColorGrading {
@@ -315,15 +317,27 @@ fn battlefield_grade(aram: bool) -> ColorGrading {
                 gain: 0.96,
                 ..default()
             },
-            ..default()
         }
     } else {
         ColorGrading {
             global: ColorGradingGlobal {
-                post_saturation: 1.08,
+                exposure: 0.06,
+                post_saturation: 1.11,
                 ..default()
             },
-            ..default()
+            shadows: ColorGradingSection {
+                gain: 0.94,
+                ..default()
+            },
+            midtones: ColorGradingSection {
+                contrast: 1.10,
+                saturation: 1.07,
+                ..default()
+            },
+            highlights: ColorGradingSection {
+                gain: 0.98,
+                ..default()
+            },
         }
     }
 }
@@ -370,8 +384,7 @@ fn setup_scene(
 
     commands.spawn((
         DirectionalLight {
-            // Near-neutral daylight preserves the cool slate floor and the
-            // distinction between warm spell cores and cyan electricity.
+            // Warm direct light is balanced by blue sky fill beneath the trees.
             color: VERDANT_SUN,
             illuminance: lighting_settings
                 .illuminance
@@ -381,7 +394,7 @@ fn setup_scene(
             ..default()
         },
         Transform::from_rotation(sun_rotation(&lighting_settings, false)),
-        battlefield_cascades(false),
+        battlefield_cascade_builder(false).build(),
         SceneDirectionalLight,
         Name::new("Battlefield sun"),
     ));
@@ -452,8 +465,8 @@ fn setup_main_camera(
         DistanceFog {
             color: VERDANT_FOG,
             falloff: FogFalloff::Linear {
-                start: 260.0,
-                end: 850.0,
+                start: VERDANT_FOG_START,
+                end: VERDANT_FOG_END,
             },
             ..default()
         },
@@ -499,7 +512,7 @@ fn apply_lighting_settings_system(
             } else {
                 DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
             };
-            *cascades = battlefield_cascades(aram);
+            *cascades = battlefield_cascade_builder(aram).build();
         }
     }
 
@@ -514,7 +527,7 @@ fn apply_lighting_settings_system(
             let (sky, mist, start, end) = if aram {
                 (CAUSEWAY_SKY, Color::srgb(0.13, 0.26, 0.34), 100.0, 240.0)
             } else {
-                (VERDANT_SKY, VERDANT_FOG, 260.0, 850.0)
+                (VERDANT_SKY, VERDANT_FOG, VERDANT_FOG_START, VERDANT_FOG_END)
             };
             camera.clear_color = ClearColorConfig::Custom(sky);
             fog.color = mist;
@@ -893,9 +906,16 @@ mod tests {
             .query_filtered::<Entity, With<SceneDirectionalLight>>()
             .single(app.world())
             .unwrap();
-        let verdant_rotation = app.world().get::<Transform>(sun).unwrap().rotation;
+        let verdant_light_pose = app.world().get::<Transform>(sun).unwrap();
+        let verdant_rotation = verdant_light_pose.rotation;
+        assert!((-0.76..-0.68).contains(&verdant_light_pose.forward().y));
+        assert_eq!(
+            app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds[0],
+            48.0
+        );
         let camera_pose = *app.world().get::<Transform>(camera).unwrap();
         let verdant_grade = app.world().get::<ColorGrading>(camera).unwrap().clone();
+        assert!(verdant_grade.midtones.contrast > 1.0);
 
         app.insert_resource(MapLayout::aram());
         app.world_mut()
@@ -940,6 +960,10 @@ mod tests {
         assert_eq!(
             app.world().get::<ColorGrading>(camera).unwrap(),
             &verdant_grade
+        );
+        assert_eq!(
+            app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds[0],
+            48.0
         );
         assert!(matches!(
             app.world().get::<Camera>(camera).unwrap().clear_color,

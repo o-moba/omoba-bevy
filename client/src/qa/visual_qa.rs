@@ -1,15 +1,15 @@
 //! Bounded, explicit native-renderer QA capture. Disabled unless an output
-//! directory is supplied. Images are real Bevy window readbacks, not UI input
-//! automation, Blender renders, or a substitute for interactive playtesting.
+//! directory is supplied. Bevy captures the game renderer directly, with the
+//! normal window or the opt-in offscreen target for the scenery pass.
 
 use bevy::ecs::system::{NonSendMarker, SystemParam};
 use bevy::{
     app::AppExit,
     asset::RecursiveDependencyLoadState,
     camera::{CameraUpdateSystems, ScalingMode},
-    light::{CascadeShadowConfig, CascadeShadowConfigBuilder},
+    light::CascadeShadowConfig,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{ScreenshotCaptured, save_to_disk},
     window::PrimaryWindow,
     winit::{WINIT_WINDOWS, WinitSettings},
     world_serialization::{WorldInstance, WorldInstanceSpawner},
@@ -277,6 +277,30 @@ fn quality_views() -> [View; 2] {
     ]
 }
 
+fn art_views() -> [View; 2] {
+    let mut base = quality_views()[1];
+    base.file = "02-art-sanctuary.png";
+    let target = Vec3::new(-4.5, 0.65, -4.5);
+    [
+        View {
+            file: "01-art-mid-bridge.png",
+            position: target + Vec3::new(-36.0, 43.0, 3.0),
+            target,
+            width: 61.0,
+            ..base
+        },
+        base,
+    ]
+}
+
+fn art_destination(layout: &MapLayout, view: usize) -> Vec3 {
+    if view == 0 {
+        Vec3::new(-9.0, 0.0, -8.0)
+    } else {
+        layout.team_spawn(Team::Green)
+    }
+}
+
 fn quality_destination(layout: &MapLayout, view: usize) -> Vec3 {
     if view == 0 {
         let pit = layout.boss_pit_centers()[1];
@@ -293,6 +317,7 @@ struct QaState {
     directory: PathBuf,
     jungle: bool,
     quality: bool,
+    art: bool,
     views: Vec<View>,
     started: Instant,
     timeout: Duration,
@@ -313,15 +338,18 @@ struct QaState {
 
 impl QaState {
     fn new(directory: PathBuf, max_seconds: u64) -> Self {
-        let quality = std::env::var("OMOBA_VISUAL_QA_SCENARIO").as_deref() == Ok("quality");
-        let jungle = quality
-            || std::env::var("OMOBA_VISUAL_QA_SCENARIO")
-                .is_ok_and(|v| v == "jungle" || v == "forest-vfx");
+        let scenario = std::env::var("OMOBA_VISUAL_QA_SCENARIO").ok();
+        let quality = scenario.as_deref() == Some("quality");
+        let art = scenario.as_deref() == Some("art");
+        let jungle = quality || matches!(scenario.as_deref(), Some("jungle" | "forest-vfx"));
         Self {
             directory,
             jungle,
             quality,
-            views: if quality {
+            art,
+            views: if art {
+                art_views().to_vec()
+            } else if quality {
                 quality_views().to_vec()
             } else if jungle {
                 jungle_views().to_vec()
@@ -425,11 +453,15 @@ fn prepare_qa(
         }
         info!("VERDANT_QA autojoin={avatar} team=green method=normal_network_command");
     }
-    if qa.quality
+    if (qa.quality || qa.art)
         && session.join_confirmed()
         && let Ok((entity, transform, stats, target)) = players.single()
     {
-        let destination = quality_destination(&layout, qa.view);
+        let destination = if qa.art {
+            art_destination(&layout, qa.view)
+        } else {
+            quality_destination(&layout, qa.view)
+        };
         if stats.is_alive()
             && transform.translation.xz().distance(destination.xz()) > 3.0
             && target.is_none_or(|target| target.target.xz().distance(destination.xz()) > 0.1)
@@ -440,6 +472,7 @@ fn prepare_qa(
         }
     }
     if !qa.jungle
+        && !qa.art
         && session.join_confirmed()
         && let Ok((entity, transform, stats, target)) = players.single()
         && stats.is_alive()
@@ -451,7 +484,7 @@ fn prepare_qa(
         });
         info!("VERDANT_QA movement=production_local_path destination={QA_DESTINATION:?}");
     }
-    if !qa.jungle && session.join_confirmed() && !qa.fixtures_spawned {
+    if !qa.jungle && !qa.art && session.join_confirmed() && !qa.fixtures_spawned {
         qa.fixtures_spawned = true;
         // Explicit render fixtures exercise the exact production factories.
         // They have no server identity and are counted separately in evidence.
@@ -619,6 +652,7 @@ fn capture_qa(
     mobile: Res<crate::mobile_controls::MobileControls>,
     asset_server: Res<AssetServer>,
     spawner: Res<WorldInstanceSpawner>,
+    offscreen: Option<Res<super::offscreen::Surface>>,
     mut scenes: ParamSet<(CaptureWorld, crate::minimap::MinimapQaScene)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -663,21 +697,20 @@ fn capture_qa(
             local.translation.z,
         );
     }
-    // The source overview is ~480 m from the board, beyond the normal follow
-    // shadow range. Only this explicitly captured view extends its cascades.
-    let shadow_range = if qa.view == 0 { 650.0 } else { 360.0 };
+    // Only the distant overview needs more range than the live battlefield.
+    let mut cascades = crate::world::battlefield_cascade_builder(false);
+    let overview_shadow_range_override =
+        view.position.distance(view.target) > cascades.maximum_distance;
+    if overview_shadow_range_override {
+        cascades.maximum_distance = 650.0;
+    }
     for mut shadow in &mut world.shadows {
         if shadow
             .bounds
             .last()
-            .is_none_or(|last| (*last - shadow_range).abs() > 0.1)
+            .is_none_or(|last| (*last - cascades.maximum_distance).abs() > 0.1)
         {
-            *shadow = CascadeShadowConfigBuilder {
-                first_cascade_far_bound: 35.0,
-                maximum_distance: shadow_range,
-                ..default()
-            }
-            .build();
+            *shadow = cascades.build();
         }
     }
     let Ok((mut transform, mut global, mut projection)) = world.camera.single_mut() else {
@@ -763,7 +796,7 @@ fn capture_qa(
             qa.stable_frames = 0;
             if qa.view == qa.views.len() {
                 let summary = serde_json::json!({ "version":env!("CARGO_PKG_VERSION"),
-                    "method":"Bevy Screenshot::primary_window + save_to_disk", "captures":qa.captures,
+                    "method":if offscreen.is_some() {"Bevy Screenshot::image + save_to_disk"} else {"Bevy Screenshot::primary_window + save_to_disk"}, "captures":qa.captures,
                     "elapsed_seconds":qa.started.elapsed().as_secs_f64(), "authoritative_structures":world.structures.iter().count(),
                     "qa_fixtures":world.fixtures.iter().count(), "manual_interaction_verified":false });
                 let result = std::fs::write(
@@ -787,6 +820,11 @@ fn capture_qa(
         }
         return;
     }
+    let local_destination = if qa.art {
+        art_destination(&MapLayout::default(), qa.view)
+    } else {
+        QA_DESTINATION
+    };
     let ready = Readiness {
         admitted: session.join_confirmed(),
         running: matches!(game.state, GameState::Running),
@@ -814,9 +852,11 @@ fn capture_qa(
             .count(),
         local_at_river: qa.jungle
             || world.local.single().is_ok_and(|(transform, stats)| {
-                stats.is_alive() && transform.translation.xz().distance(QA_DESTINATION.xz()) < 3.0
+                stats.is_alive()
+                    && transform.translation.xz().distance(local_destination.xz()) < 3.0
             }),
         peers_at_river: qa.jungle
+            || qa.art
             || world
                 .actors
                 .iter()
@@ -896,7 +936,7 @@ fn capture_qa(
         "target":view.target.to_array(),"orthographic_width":view.width,"pixels":view.pixels.to_array(),
         "ui_profile":format!("{:?}", crate::platform::ui_profile()),
         "hud":view.hud,"projection":if view.perspective {"production_default_perspective"} else {"source_orthographic"},
-        "shadow_maximum_distance":shadow_range,"overview_shadow_range_override":qa.view == 0,"ready_scenes":ready.ready_scenes,"scenes":ready.scenes,
+        "shadow_maximum_distance":cascades.maximum_distance,"overview_shadow_range_override":overview_shadow_range_override,"ready_scenes":ready.ready_scenes,"scenes":ready.scenes,
         "environment_roots":ready.environments,"foliage_roots":ready.foliage,"authoritative_structures":ready.structures,
         "styled_structure_visuals":ready.styled_structures,"network_player_entities":world.actors.iter().count(),
         "qa_render_fixtures":world.fixtures.iter().count(),"render_mesh_entities":ready.meshes,
@@ -905,14 +945,14 @@ fn capture_qa(
         "animation_players":world.animations.iter().count(),
         "playing_animation_nodes":world.animations.iter().map(|player| player.playing_animations().count()).sum::<usize>(),
         "asset_root":omoba_passport::assets::client_asset_root(),"version":env!("CARGO_PKG_VERSION"),
-        "source_camera":if qa.quality {"two shared-map quality cameras; authoritative dragon and live base structures"} else if qa.jungle {"shared jungle camp anchors and bounded QA closeup offsets"} else if view.perspective {"production follow offset with declared QA orbit/zoom"} else {"art/verdant-confluence/scripts/build_scene.py"},"stable_frames":qa.stable_frames,
+        "source_camera":if qa.art {"scenery cameras at the center crossing and allied sanctuary"} else if qa.quality {"two shared-map quality cameras; authoritative dragon and live base structures"} else if qa.jungle {"shared jungle camp anchors and bounded QA closeup offsets"} else if view.perspective {"production follow offset with declared QA orbit/zoom"} else {"art/verdant-confluence/scripts/build_scene.py"},"stable_frames":qa.stable_frames,
         "orbit_yaw_radians":view.orbit_yaw,"zoom":view.zoom,"minimap":minimap_summary,
         "butterfly_wings":world.wings.iter().filter(|(_, v)| v.get()).map(|(p, _)| p.translation().to_array()).collect::<Vec<_>>(),
         "forest_vfx_camera":std::env::var("OMOBA_VISUAL_QA_SCENARIO").as_deref() == Ok("forest-vfx"),
         "jungle_mobs":world.neutrals.iter().filter(|(_, kind, _, _, _)| !kind.0.is_boss()).map(|(id, kind, stats, scale, transform)|
             serde_json::json!({"id":id.0,"kind":format!("{:?}",kind.0),"hp":stats.hp,
                 "position":transform.translation.to_array(),"foot_local_y":scale.foot_local_y(),"head_local_y":scale.head_local_y})).collect::<Vec<_>>(),
-        "setup":if qa.quality {"ordinary hero movement; scheduled authoritative boss; no render fixtures"} else if qa.jungle {"all authoritative server camp creatures; no render fixtures"} else {"authoritative server structures and selected local avatar; five tagged render-only production creature fixtures"} });
+        "setup":if qa.art {"ordinary movement and network entities with the scripted scenery camera"} else if qa.quality {"ordinary hero movement; scheduled authoritative boss; no render fixtures"} else if qa.jungle {"all authoritative server camp creatures; no render fixtures"} else {"authoritative server structures and selected local avatar; five tagged render-only production creature fixtures"} });
     if qa.quality {
         capture["authoritative_bosses"] = serde_json::json!(world.neutrals.iter()
             .filter(|(_, kind, _, _, _)| kind.0.is_boss())
@@ -932,8 +972,9 @@ fn capture_qa(
     info!("VERDANT_QA capture_request={capture}");
     qa.captures.push(capture);
     qa.in_flight = true;
+    let target = offscreen.as_ref().map(|surface| &surface.image);
     commands
-        .spawn((Screenshot::primary_window(), QaShot(index)))
+        .spawn((super::offscreen::screenshot(target), QaShot(index)))
         .observe(save_to_disk(path))
         .observe(record_readback);
 }
