@@ -2,7 +2,7 @@
 //! OMOBA_FAIR_PLAY_QA_OUTPUT plus OMOBA_FAIR_PLAY_QA_SCENE; no live server.
 use crate::{
     career::CareerClient,
-    frontend::{AppScreen, ScreenDriverPaused},
+    frontend::{AppScreen, ScreenDriverPaused, party_stage::PartyStage},
     net::{ClientSession, GameStateSnapshot},
     ui::{Pressable, TestId},
 };
@@ -17,7 +17,7 @@ use shared::{
     map::Team,
     match_vote::{Active, Eligibility, Kind, View},
     party::{PartyInfo, PartyView},
-    prematch::{DraftPlayer, PrematchPhase, PrematchSnapshot, Role},
+    prematch::{DraftPlayer, PrematchPhase, PrematchSnapshot, RankedDraftStage, Role},
 };
 use std::{
     path::PathBuf,
@@ -28,6 +28,8 @@ use std::{
 enum Scene {
     Taken,
     WideDraft,
+    RankedPick,
+    RankedLoadout,
     WideLobby,
     Compatibility,
     PartyRestart,
@@ -43,6 +45,8 @@ impl Scene {
         Some(match value {
             "taken" => Self::Taken,
             "wide-draft" => Self::WideDraft,
+            "ranked-pick" => Self::RankedPick,
+            "ranked-loadout" => Self::RankedLoadout,
             "wide-lobby" => Self::WideLobby,
             "compatibility" => Self::Compatibility,
             "party-restart" => Self::PartyRestart,
@@ -57,7 +61,9 @@ impl Scene {
     }
     fn screen(self) -> AppScreen {
         match self {
-            Self::Taken | Self::WideDraft => AppScreen::Draft,
+            Self::Taken | Self::WideDraft | Self::RankedPick | Self::RankedLoadout => {
+                AppScreen::Draft
+            }
             Self::WideLobby => AppScreen::Lobby,
             Self::Compatibility | Self::PartyRestart => AppScreen::Home,
             Self::SearchRestart => AppScreen::Searching,
@@ -72,6 +78,8 @@ impl Scene {
                 "draft.class_taken",
                 &[("hero", &data::hero_name(HeroClass::Warrior))],
             ),
+            Self::RankedPick => tr("draft.ranked.title").into(),
+            Self::RankedLoadout => tr("draft.ranked.loadout").into(),
             Self::WideLobby => tr("lobby.title").into(),
             Self::Compatibility => tr("net.compatibility.unavailable").into(),
             Self::PartyRestart => tr("party.notice.lobby_restarted").into(),
@@ -85,6 +93,14 @@ impl Scene {
     fn controls(self) -> &'static [&'static str] {
         match self {
             Self::Taken | Self::WideDraft => &["DraftClass-warrior", "DraftLock"],
+            Self::RankedPick => &[
+                "DraftClass-warrior",
+                "RankedRole-All",
+                "RankedRole-Carry",
+                "DraftLock",
+                "DraftCancel",
+            ],
+            Self::RankedLoadout => &["DraftAvatar-set01-ranger", "DraftCancel"],
             Self::WideLobby => &["LobbyBack"],
             Self::Compatibility => &["HomeOfflinePractice"],
             Self::RemakeMenu => &["MatchVoteRemake"],
@@ -100,6 +116,7 @@ impl Scene {
     fn root(self) -> &'static str {
         match self {
             Self::Taken | Self::WideDraft => "DraftScreen",
+            Self::RankedPick | Self::RankedLoadout => "RankedDraft",
             Self::WideLobby => "LobbyScreen",
             Self::Compatibility | Self::PartyRestart => "HomeScreen",
             Self::SearchRestart => "SearchingScreen",
@@ -211,6 +228,7 @@ fn draft(wide: bool) -> PrematchSnapshot {
     PrematchSnapshot {
         join_remaining_ms: None,
         unique_classes_across_teams: true,
+        ranked_stage: None,
         generation: 1,
         phase: PrematchPhase::Draft,
         remaining_ms: 23_000,
@@ -243,6 +261,45 @@ fn draft(wide: bool) -> PrematchSnapshot {
             })
             .collect(),
     }
+}
+
+const RANKED_VIEWER: u64 = 7;
+
+fn ranked_draft(final_loadout: bool) -> PrematchSnapshot {
+    use HeroClass::*;
+    let classes = [
+        Warrior,
+        Mage,
+        Cleric,
+        Warden,
+        Adventurer,
+        Dawnweaver,
+        Ranger,
+        Wildspark,
+        Cinderforge,
+        Edgeweaver,
+    ];
+    let names = [
+        "Leona", "Niko", "Vela", "Cato", "Luma", "Kira", "Sana", "Ivo", "Rami", "Noor",
+    ];
+    let mut snapshot = draft(false);
+    snapshot.ranked_stage = Some(if final_loadout {
+        RankedDraftStage::Loadout
+    } else {
+        RankedDraftStage::Picking {
+            player_id: RANKED_VIEWER,
+        }
+    });
+    snapshot.remaining_ms = if final_loadout { 14_000 } else { 19_000 };
+    for (index, player) in snapshot.players.iter_mut().enumerate() {
+        let class = classes[index];
+        player.hero_class = class;
+        player.avatar = Some(class.default_avatar_slug().to_owned());
+        player.nickname = names[index].to_owned();
+        player.role = class.primary_role();
+        player.locked = final_loadout || matches!(player.player_id, 1 | 2 | 6);
+    }
+    snapshot
 }
 
 fn wide_party() -> PartyView {
@@ -389,6 +446,10 @@ fn prepare(
             if matches!(qa.scene, Scene::Taken | Scene::WideDraft) {
                 game.prematch = Some(draft(qa.scene == Scene::WideDraft));
             }
+            if matches!(qa.scene, Scene::RankedPick | Scene::RankedLoadout) {
+                game.your_id = RANKED_VIEWER;
+                game.prematch = Some(ranked_draft(qa.scene == Scene::RankedLoadout));
+            }
             if qa.scene == Scene::WideLobby {
                 game.state = crate::net::GameState::Lobby;
                 party.apply_view(11, 1, wide_party(), Instant::now());
@@ -451,15 +512,25 @@ fn capture(
     screen: Res<State<AppScreen>>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     nodes: Query<(
+        Entity,
         &TestId,
         &ComputedNode,
         &UiGlobalTransform,
         &InheritedVisibility,
         Option<&Pressable>,
     )>,
-    texts: Query<(&Text, &ComputedNode, &InheritedVisibility)>,
+    texts: Query<(Entity, &Text, &ComputedNode, &InheritedVisibility)>,
+    hierarchy: Query<&ChildOf>,
     toasts: Query<&Node, With<crate::ui::widgets::surfaces::ToastAge>>,
-    roots: Query<(super::QaName, &ComputedNode, &InheritedVisibility)>,
+    roots: Query<(
+        super::QaName,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &InheritedVisibility,
+    )>,
+    stage: Res<PartyStage>,
+    scenes: Query<(&Name, &WorldAssetRoot)>,
+    assets: Res<AssetServer>,
     modals: Option<Res<crate::ui::ModalStack>>,
     help: Res<crate::help_overlay::HelpOverlayVisible>,
     mut exit: MessageWriter<AppExit>,
@@ -472,8 +543,8 @@ fn capture(
             "status":"failed", "reason":"state/visible-text/readback deadline",
             "scene":format!("{:?}",qa.scene), "screen":format!("{:?}",screen.get()),
             "frames":qa.frames, "expected":qa.scene.expected(), "in_flight":qa.in_flight,
-            "visible_labels":texts.iter().filter(|(_,n,v)| n.size().min_element()>0. && v.get()).take(128).map(|(t,..)| t.0.as_str()).collect::<Vec<_>>(),
-            "present_controls":nodes.iter().map(|(id,..)| id.as_str()).take(128).collect::<Vec<_>>(),
+            "visible_labels":texts.iter().filter(|(_,_,n,v)| n.size().min_element()>0. && v.get()).take(128).map(|(_,t,..)| t.0.as_str()).collect::<Vec<_>>(),
+            "present_controls":nodes.iter().map(|(_,id,..)| id.as_str()).take(128).collect::<Vec<_>>(),
         });
         let _ = std::fs::create_dir_all(&qa.directory);
         let _ = std::fs::write(
@@ -514,6 +585,8 @@ fn capture(
         // Creator Loop publishes label geometry every 250 ms. Leave enough
         // settled frames for its final state to describe this exact screen.
         30
+    } else if matches!(qa.scene, Scene::RankedPick | Scene::RankedLoadout) {
+        60
     } else if qa.scene.restart() {
         8
     } else {
@@ -525,7 +598,7 @@ fn capture(
     let allowed_modal = (qa.scene == Scene::RemakeMenu).then_some(crate::ui::ModalId::Pause);
     if help.0
         || modals.as_ref().and_then(|m| m.top()) != allowed_modal
-        || !roots.iter().any(|(name, node, visible)| {
+        || !roots.iter().any(|(name, node, _, visible)| {
             name.as_str() == qa.scene.root() && node.size().min_element() > 0. && visible.get()
         })
     {
@@ -534,8 +607,94 @@ fn capture(
     let Ok((_, window)) = windows.single() else {
         return;
     };
+    let visible_x = |id: &str| {
+        roots
+            .iter()
+            .find(|(name, node, _, visibility)| {
+                name.as_str() == id && node.size().min_element() > 0. && visibility.get()
+            })
+            .map(|(_, _, transform, _)| transform.translation.x / window.scale_factor())
+    };
+    let named_control = |id: &str, expected: &str| {
+        let Some((target, ..)) = nodes.iter().find(|(_, test_id, ..)| test_id.as_str() == id)
+        else {
+            return false;
+        };
+        texts.iter().any(|(entity, text, node, visible)| {
+            text.0.eq_ignore_ascii_case(expected)
+                && node.size().min_element() > 0.
+                && visible.get()
+                && (entity == target || hierarchy.iter_ancestors(entity).any(|e| e == target))
+        })
+    };
+    let mut ranked_scene = serde_json::Value::Null;
+    if qa.scene == Scene::RankedPick {
+        let Some(allies_x) = visible_x("RankedAlliedTeam") else {
+            return;
+        };
+        let Some(opponents_x) = visible_x("RankedEnemyTeam") else {
+            return;
+        };
+        if allies_x >= opponents_x
+            || visible_x("RankedActivePick").is_none()
+            || visible_x("DraftSelectionClock").is_none()
+            || visible_x("PrematchStageImage").is_some()
+            || !named_control("RankedTurnLabel", crate::i18n::tr("draft.ranked.your_turn"))
+            || !HeroClass::ALL.iter().all(|&class| {
+                named_control(
+                    &format!("DraftClass-{}", class.id()),
+                    crate::i18n::data::hero_name(class),
+                )
+            })
+        {
+            return;
+        }
+        ranked_scene = serde_json::json!({
+            "viewer_team": "blue",
+            "allies_x": allies_x,
+            "opponents_x": opponents_x,
+            "named_hero_cards": HeroClass::ALL.len(),
+            "active_turn_label": "visible",
+            "team_scene_visible": false,
+        });
+    }
+    if qa.scene == Scene::RankedLoadout {
+        let ready_models = scenes
+            .iter()
+            .filter(|(name, root)| {
+                name.as_str().starts_with("PartyStageModel")
+                    && assets.is_loaded_with_dependencies(root.0.id())
+            })
+            .count();
+        let Some(viewer_x) = visible_x("PrematchStagePlayer-7") else {
+            return;
+        };
+        let Some(stage_x) = visible_x("PrematchStageImage") else {
+            return;
+        };
+        if stage.members.len() != 5
+            || ready_models != 5
+            || stage.members.first().map(|member| member.hero_class) != Some(HeroClass::Ranger)
+            || (viewer_x - stage_x).abs() > 2.
+            || (6..=10).any(|id| visible_x(&format!("PrematchStagePlayer-{id}")).is_none())
+            || visible_x("DraftSelectionClock").is_none()
+            || !named_control(
+                "DraftAvatar-set01-ranger",
+                &crate::passport::avatar_display_name(Some("set01-ranger")),
+            )
+        {
+            return;
+        }
+        ranked_scene = serde_json::json!({
+            "viewer_team": "blue",
+            "allied_models_loaded": ready_models,
+            "viewer_centred": true,
+            "named_skin_card": true,
+            "team_scene_visible": true,
+        });
+    }
     let expected = qa.scene.expected();
-    let visible = texts.iter().any(|(t, n, v)| {
+    let visible = texts.iter().any(|(_, t, n, v)| {
         t.0.to_lowercase() == expected.to_lowercase() && n.size().min_element() > 0. && v.get()
     });
     if !visible || (qa.scene.restart() && !toasts.iter().any(|n| n.top == Val::Px(0.))) {
@@ -543,8 +702,8 @@ fn capture(
     }
     let mut controls = Vec::new();
     for wanted in qa.scene.controls() {
-        let Some((_, node, transform, visibility, pressable)) =
-            nodes.iter().find(|(id, ..)| id.as_str() == *wanted)
+        let Some((_, _, node, transform, visibility, pressable)) =
+            nodes.iter().find(|(_, id, ..)| id.as_str() == *wanted)
         else {
             return;
         };
@@ -559,8 +718,10 @@ fn capture(
             && max.cmple(qa.pixels.as_vec2() + Vec2::ONE).all();
         let disabled = pressable.is_some_and(|p| p.disabled);
         if !fit
-            || (matches!(qa.scene, Scene::Taken | Scene::WideDraft)
-                && *wanted == "DraftClass-warrior"
+            || (matches!(
+                qa.scene,
+                Scene::Taken | Scene::WideDraft | Scene::RankedPick
+            ) && *wanted == "DraftClass-warrior"
                 && !disabled)
         {
             return;
@@ -575,6 +736,12 @@ fn capture(
         controls.push(serde_json::json!({"id":wanted,"size":size.to_array(),"min":min.to_array(),"fits":fit,"disabled":disabled}));
     }
     qa.report = serde_json::json!({"scene":format!("{:?}",qa.scene),"screen":format!("{:?}",screen.get()),"viewport":qa.pixels.to_array(),"locale":crate::i18n::active().code(),"ui_profile":format!("{:?}",crate::platform::ui_profile()),"debug_assertions":cfg!(debug_assertions),"expected_visible_text":expected,"controls":controls,"synthetic_state":true,"real_admission_or_gameplay":false,"physical_device":false,"method":"production renderer, real UI-kit class-tab press and party epoch-change reaction; other server views are fixtures"});
+    if !ranked_scene.is_null() {
+        qa.report["ranked_scene"] = ranked_scene;
+        qa.report["method"] =
+            "production Ranked renderer and server snapshot fixture with asset readiness checks"
+                .into();
+    }
     qa.report["render_surface"] = if qa.target.is_some() {
         "offscreen image with virtual window metrics"
     } else {

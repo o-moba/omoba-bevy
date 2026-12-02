@@ -988,6 +988,7 @@ mod tests {
         app.world_mut().resource_mut::<GameStateSnapshot>().prematch = Some(PrematchSnapshot {
             join_remaining_ms: None,
             unique_classes_across_teams: false,
+            ranked_stage: None,
             generation: 1,
             phase: PrematchPhase::Draft,
             remaining_ms: 0,
