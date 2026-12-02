@@ -40,5 +40,22 @@
   "draft.class_taken": "{hero} · Занят",
   "draft.error.hero_taken": "Союзник подтвердил этот класс. Выберите другой или дождитесь отмены выбора.",
   "draft.error.hero_taken_ranked": "Этот класс уже подтверждён в матче. Выберите свободный класс.",
-  "draft.error.hero_auto_picked": "Ваш класс занят. Доступный класс выбран автоматически."
+  "draft.error.hero_auto_picked": "Ваш класс занят. Доступный класс выбран автоматически.",
+  "draft.ranked.title": "Рейтинговый драфт",
+  "draft.ranked.subtitle": "Каждого героя можно выбрать один раз",
+  "draft.ranked.enemy_team": "СОПЕРНИКИ",
+  "draft.ranked.waiting": "Ожидание",
+  "draft.ranked.seat": "Игрок {seat}",
+  "draft.ranked.your_turn": "Ваш ход",
+  "draft.ranked.active_turn": "{player} выбирает героя",
+  "draft.ranked.turn_clock": "ВЫБОР · {seconds} с",
+  "draft.ranked.loadout": "Подготовка к матчу",
+  "draft.ranked.loadout_hint": "Выберите скин и оружие до начала загрузки",
+  "draft.ranked.loadout_clock": "ДО ЗАГРУЗКИ · {seconds} с",
+  "draft.ranked.skin": "Скин · {skin}",
+  "draft.ranked.taken": "Занят",
+  "draft.error.ranked_turn_unavailable": "Дождитесь своего хода, чтобы выбрать героя.",
+  "draft.error.ranked_pick_locked": "Выбор героя уже подтверждён.",
+  "draft.error.ranked_hero_frozen": "Можно изменить скин и оружие выбранного героя.",
+  "draft.error.ranked_loadout_closed": "Время настройки скина и оружия истекло."
 }

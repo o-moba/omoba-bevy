@@ -1,6 +1,13 @@
 {
   "team.back": "Back",
   "team.title": "Choose your hero",
+  "team.practice.title": "Offline Practice",
+  "team.practice.all": "All",
+  "team.practice.adc": "ADC",
+  "team.practice.skin": "Skin",
+  "team.practice.skin_default": "Default",
+  "team.practice.previous_skin": "Previous skin",
+  "team.practice.next_skin": "Next skin",
   "team.section.class": "01  CHOOSE YOUR CLASS",
   "team.section.class_phone": "01  CLASS",
   "team.section.avatar": "02  CHOOSE YOUR AVATAR",

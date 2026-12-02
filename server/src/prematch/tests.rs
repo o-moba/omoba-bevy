@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use shared::HeroClass;
 use shared::map::Team;
+use shared::prematch::{RANKED_LOADOUT_MS, RANKED_PICK_MS};
 use shared::wire::{CharacterChoice, ClientPacket, GameState, ServerPacket};
 
 use super::*;
@@ -1171,6 +1172,13 @@ fn late_avatar_authorization_cannot_modify_a_new_roster_generation() {
 fn allocated_draft_roster(
     preference: shared::match_service::MatchPreference,
 ) -> (ServerRuntime, Instant, std::path::PathBuf) {
+    allocated_draft_roster_with_count(preference, 10)
+}
+
+fn allocated_draft_roster_with_count(
+    preference: shared::match_service::MatchPreference,
+    joined: usize,
+) -> (ServerRuntime, Instant, std::path::PathBuf) {
     use crate::match_allocation::{AllocatedHuman, Manifest, Worker, unix_ms};
     let mode = if preference.rated() {
         MatchMode::Release
@@ -1213,7 +1221,7 @@ fn allocated_draft_roster(
         released: Vec::new(),
         last_release_scan: None,
     });
-    for (i, human) in humans.into_iter().enumerate() {
+    for (i, human) in humans.into_iter().take(joined).enumerate() {
         let addr = address(i as u16 + 1);
         rt.career.backend.test_authenticated(
             addr,
@@ -1255,6 +1263,7 @@ fn allocated_loading_roster(
         p.draft.loaded = addr != address(10);
     }
     rt.prematch.phase = Some(PrematchPhase::Loading);
+    rt.prematch.ranked_stage = None;
     rt.prematch.deadline = Some(now + Duration::from_secs(1));
     (rt, now, directory)
 }
@@ -1310,6 +1319,26 @@ fn ranked_loading_timeout_aborts_for_requeue_without_resetting_the_other_nine_pi
                 && p.draft.error.as_deref() == Some("allocation_cancelled_or_expired"))
     );
     assert_eq!(rt.match_started_at, None);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn missing_ranked_loading_seat_does_not_blame_present_players_for_generation_reset() {
+    let (mut rt, now, directory) =
+        allocated_loading_roster(shared::match_service::MatchPreference::Ranked);
+    rt.world.players.get_mut(&address(10)).unwrap().last_seen = now - Duration::from_secs(6);
+    rt.maintain_roster(now);
+    assert_eq!(rt.prematch.phase, Some(PrematchPhase::Loading));
+    rt.tick_prematch(now + Duration::from_secs(2));
+    assert!(!rt.match_service.worker().unwrap().aborted);
+    assert!(!directory.join("cancel.json").exists());
+    assert!(
+        rt.world
+            .players
+            .values()
+            .filter(|p| p.joined)
+            .all(|p| p.draft.locked && !p.draft.loaded)
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1423,102 +1452,137 @@ fn locked_teammate_class_rejects_select_and_lock_but_opponent_can_mirror() {
     );
 }
 
+fn ranked_picker(rt: &ServerRuntime, at: SocketAddr) -> Option<RankedDraftStage> {
+    Some(RankedDraftStage::Picking {
+        player_id: rt.world.players[&at].hero.identity.id,
+    })
+}
+
 #[test]
-fn ranked_class_reservation_covers_both_teams_and_is_rechecked_after_admission() {
+fn ranked_requests_can_only_reserve_a_unique_hero_in_their_own_turn() {
     use shared::match_service::MatchPreference;
     let (mut rt, now, directory) = allocated_draft_roster(MatchPreference::Ranked);
-    let (owner, opponent, pending) = (address(1), address(6), address(7));
-    assert!(view(&rt, opponent, now).unique_classes_across_teams);
-    for player in [owner, opponent] {
-        // Tentative choices do not reserve a class. A successful lock does.
-        send(&mut rt, player, 1, select(Role::Mid, HeroClass::Mage), now);
-        assert_eq!(
-            rt.world.players[&player].hero.identity.hero_class,
-            HeroClass::Mage
-        );
-    }
-
-    let request = PrematchRequest {
-        server_epoch: rt.server_epoch,
-        match_id: rt.match_id,
-        generation: rt.prematch.generation,
-        request_id: 1,
-        action: select(Role::Mid, HeroClass::Mage),
-    };
-    let p = rt.world.players.get_mut(&pending).unwrap();
-    p.draft.request_id = request.request_id;
-    rt.prematch
-        .pending
-        .insert(pending, (p.hero.identity.id, request.request_id));
-    send(
-        &mut rt,
-        owner,
-        2,
-        PrematchAction::Lock { locked: true },
-        now,
-    );
-    send(
-        &mut rt,
-        opponent,
-        2,
-        PrematchAction::Lock { locked: true },
-        now,
-    );
-    assert!(rt.world.players[&owner].draft.locked);
-    assert!(!rt.world.players[&opponent].draft.locked);
+    let (first, second) = (address(1), address(6));
+    let opening = view(&rt, second, now);
+    assert!(opening.unique_classes_across_teams);
+    assert_eq!(opening.ranked_stage, ranked_picker(&rt, first));
+    assert_eq!(opening.remaining_ms, RANKED_PICK_MS);
+    send(&mut rt, second, 1, select(Role::Mid, HeroClass::Mage), now);
     assert_eq!(
-        view(&rt, opponent, now).error.as_deref(),
-        Some("hero_taken_ranked")
+        view(&rt, second, now).error.as_deref(),
+        Some("ranked_turn_unavailable")
     );
-    rt.complete_prematch_admission(pending, request, true, now);
     assert_eq!(
-        rt.world.players[&pending].hero.identity.hero_class,
+        rt.world.players[&second].hero.identity.hero_class,
         HeroClass::Warrior
     );
-    assert_eq!(
-        view(&rt, pending, now).error.as_deref(),
-        Some("hero_taken_ranked")
-    );
 
+    send(&mut rt, first, 1, select(Role::Mid, HeroClass::Mage), now);
     send(
         &mut rt,
-        owner,
+        first,
+        2,
+        PrematchAction::Lock { locked: true },
+        now,
+    );
+    assert_eq!(
+        view(&rt, first, now).ranked_stage,
+        ranked_picker(&rt, second)
+    );
+    send(
+        &mut rt,
+        first,
         3,
         PrematchAction::Lock { locked: false },
         now,
     );
+    assert_eq!(
+        view(&rt, first, now).error.as_deref(),
+        Some("ranked_pick_locked")
+    );
+    assert!(rt.world.players[&first].draft.locked);
+    send(&mut rt, second, 2, select(Role::Mid, HeroClass::Mage), now);
+    assert_eq!(
+        view(&rt, second, now).error.as_deref(),
+        Some("hero_taken_ranked")
+    );
+    assert_eq!(
+        rt.world.players[&second].hero.identity.hero_class,
+        HeroClass::Warrior
+    );
+
+    // A high request ID in a stale namespace cannot steal the current turn.
+    let stale = PrematchRequest {
+        server_epoch: rt.server_epoch,
+        match_id: rt.match_id,
+        generation: rt.prematch.generation - 1,
+        request_id: 99,
+        action: PrematchAction::Lock { locked: true },
+    };
+    rt.handle_packet(second, ClientPacket::Prematch { request: stale }, now);
+    assert_eq!(
+        view(&rt, first, now).ranked_stage,
+        ranked_picker(&rt, second)
+    );
     send(
         &mut rt,
-        opponent,
+        second,
+        3,
+        select(Role::Carry, HeroClass::Ranger),
+        now,
+    );
+    send(
+        &mut rt,
+        second,
         3,
         PrematchAction::Lock { locked: true },
         now,
     );
-    send(&mut rt, owner, 4, select(Role::Mid, HeroClass::Mage), now);
-    assert!(rt.world.players[&opponent].draft.locked);
+    assert!(!rt.world.players[&second].draft.locked);
+    send(
+        &mut rt,
+        second,
+        4,
+        PrematchAction::Lock { locked: true },
+        now,
+    );
     assert_eq!(
-        view(&rt, owner, now).error.as_deref(),
-        Some("hero_taken_ranked")
+        view(&rt, second, now).ranked_stage,
+        ranked_picker(&rt, address(2))
+    );
+    assert_eq!(
+        rt.world.players[&second].hero.identity.hero_class,
+        HeroClass::Ranger
     );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
-fn ranked_draft_expiry_assigns_ten_unique_classes_and_preserves_a_confirmed_pick() {
+fn ranked_turn_expiry_keeps_the_tentative_hero_then_fills_ten_distinct_seats() {
     use shared::match_service::MatchPreference;
     let (mut rt, now, directory) = allocated_draft_roster(MatchPreference::Ranked);
-    let owner = address(10);
-    send(
-        &mut rt,
-        owner,
-        1,
-        PrematchAction::Lock { locked: true },
-        now,
-    );
-    rt.tick_prematch(now + Duration::from_millis(u64::from(DRAFT_SELECTION_MS) + 1));
-    assert_eq!(rt.prematch.phase, Some(PrematchPhase::Countdown));
+    let first = address(1);
+    send(&mut rt, first, 1, select(Role::Mid, HeroClass::Mage), now);
+    let turn = Duration::from_millis(RANKED_PICK_MS.into());
+    let order = [1, 6, 2, 7, 3, 8, 4, 9, 5, 10];
+    for (index, seat) in order.into_iter().enumerate() {
+        let at = now + turn * index as u32;
+        assert_eq!(
+            view(&rt, first, at).ranked_stage,
+            ranked_picker(&rt, address(seat))
+        );
+        assert_eq!(view(&rt, first, at).remaining_ms, RANKED_PICK_MS);
+        rt.tick_prematch(at + turn - Duration::from_millis(1));
+        assert!(!rt.world.players[&address(seat)].draft.locked);
+        rt.tick_prematch(at + turn);
+        assert!(rt.world.players[&address(seat)].draft.locked);
+    }
     assert_eq!(
-        rt.world.players[&owner].hero.identity.hero_class,
+        rt.world.players[&first].hero.identity.hero_class,
+        HeroClass::Mage
+    );
+    assert_eq!(
+        rt.world.players[&address(6)].hero.identity.hero_class,
         HeroClass::Warrior
     );
     let unique: std::collections::HashSet<_> = rt
@@ -1526,12 +1590,303 @@ fn ranked_draft_expiry_assigns_ten_unique_classes_and_preserves_a_confirmed_pick
         .players
         .values()
         .filter(|p| p.joined)
-        .map(|p| {
-            assert!(p.draft.locked);
-            p.hero.identity.hero_class
-        })
+        .map(|p| p.hero.identity.hero_class)
         .collect();
     assert_eq!(unique.len(), 10);
+    let loadout = view(&rt, first, now + turn * 10);
+    assert_eq!(loadout.phase, PrematchPhase::Draft);
+    assert_eq!(loadout.ranked_stage, Some(RankedDraftStage::Loadout));
+    assert_eq!(loadout.remaining_ms, RANKED_LOADOUT_MS);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn ranked_loadout_freezes_heroes_and_admits_equipment_until_the_fifteen_second_deadline() {
+    use ekza_bevy_sdk::passport::{ProjectSupport, ProtectedAvatar, Rendition};
+    use omoba_passport::avatars::{AvatarDefinition, register_store_avatar};
+    use shared::handheld::HandheldSelection;
+    use shared::match_service::MatchPreference;
+    let (mut rt, now, directory) = allocated_draft_roster(MatchPreference::Ranked);
+    for (index, seat) in [1, 6, 2, 7, 3, 8, 4, 9, 5, 10].into_iter().enumerate() {
+        let class = HeroClass::ALL[index];
+        send(
+            &mut rt,
+            address(seat),
+            1,
+            select(class.primary_role(), class),
+            now,
+        );
+        send(
+            &mut rt,
+            address(seat),
+            2,
+            PrematchAction::Lock { locked: true },
+            now,
+        );
+    }
+    let first = address(1);
+    let last = address(10);
+    let cutoff = now + Duration::from_millis(RANKED_LOADOUT_MS.into());
+    assert_eq!(
+        view(&rt, first, now).ranked_stage,
+        Some(RankedDraftStage::Loadout)
+    );
+    send(
+        &mut rt,
+        first,
+        3,
+        select(Role::Mid, HeroClass::Adventurer),
+        now,
+    );
+    assert_eq!(
+        view(&rt, first, now).error.as_deref(),
+        Some("ranked_hero_frozen")
+    );
+    let mut equip = select(Role::Mid, HeroClass::Warrior);
+    let PrematchAction::Select { handheld, .. } = &mut equip else {
+        unreachable!()
+    };
+    let accepted = HandheldSelection::Item("forge-hammer".into());
+    *handheld = accepted.clone();
+    send(&mut rt, first, 4, equip, now);
+    let player = &rt.world.players[&first];
+    assert_eq!(player.hero.identity.handheld, accepted);
+    assert_eq!(player.draft.role, HeroClass::Warrior.primary_role());
+    assert!(player.draft.locked);
+
+    let protected = ProtectedAvatar {
+        avatar_id: format!("solana:devnet:avatar-data:{}", "3".repeat(32)),
+        support: ProjectSupport {
+            project_id: "omoba".into(),
+            platform: "desktop".into(),
+            profile: "humanoid-glb-v1".into(),
+            status: "approved".into(),
+            rendition: Rendition {
+                id: "ranked-loadout-test".into(),
+                url: "https://example.test/ranked-loadout.glb".into(),
+                sha256: format!("{:064x}", rt.server_epoch),
+                size_bytes: 4096,
+                format: "glb".into(),
+            },
+        },
+    };
+    let skin = omoba_passport::protected_slug(&protected);
+    register_store_avatar(AvatarDefinition {
+        slug: skin.clone(),
+        display_name: "Ranked loadout test".into(),
+        collection: "Fixture".into(),
+        license: "CC0".into(),
+        source_url: protected.support.rendition.url.clone(),
+        author: None,
+        attribution: None,
+        thumbnail: None,
+        passport: Some(protected),
+        free: false,
+    })
+    .unwrap();
+    let mut skin_action = select(HeroClass::Warrior.primary_role(), HeroClass::Warrior);
+    let PrematchAction::Select {
+        avatar, handheld, ..
+    } = &mut skin_action
+    else {
+        unreachable!()
+    };
+    *avatar = Some(skin.clone());
+    *handheld = accepted.clone();
+    let approved = PrematchRequest {
+        server_epoch: rt.server_epoch,
+        match_id: rt.match_id,
+        generation: rt.prematch.generation,
+        request_id: 5,
+        action: skin_action,
+    };
+    let player = rt.world.players.get_mut(&first).unwrap();
+    player.draft.request_id = approved.request_id;
+    rt.prematch
+        .pending
+        .insert(first, (player.hero.identity.id, approved.request_id));
+    rt.complete_prematch_admission(first, approved, true, now + Duration::from_secs(1));
+    assert_eq!(
+        rt.world.players[&first].hero.identity.avatar.as_deref(),
+        Some(skin.as_str())
+    );
+
+    // One callback arrives exactly at the cutoff before the formation tick;
+    // another is still pending when the server hands off to Loading.
+    let late_requests = [
+        (first, 6, HeroClass::Warrior),
+        (last, 3, HeroClass::Stormfist),
+    ]
+    .map(|(addr, request_id, class)| {
+        let request = PrematchRequest {
+            server_epoch: rt.server_epoch,
+            match_id: rt.match_id,
+            generation: rt.prematch.generation,
+            request_id,
+            action: select(class.primary_role(), class),
+        };
+        let p = rt.world.players.get_mut(&addr).unwrap();
+        p.draft.request_id = request_id;
+        rt.prematch
+            .pending
+            .insert(addr, (p.hero.identity.id, request_id));
+        (addr, request)
+    });
+    let [(addr, request), (last, pending)] = late_requests;
+    rt.tick_prematch(cutoff - Duration::from_millis(1));
+    assert_eq!(
+        view(&rt, first, now).ranked_stage,
+        Some(RankedDraftStage::Loadout)
+    );
+    rt.complete_prematch_admission(addr, request, true, cutoff);
+    assert_eq!(
+        view(&rt, first, cutoff).error.as_deref(),
+        Some("ranked_loadout_closed")
+    );
+    assert_eq!(rt.world.players[&first].hero.identity.handheld, accepted);
+    assert_eq!(
+        rt.world.players[&first].hero.identity.avatar.as_deref(),
+        Some(skin.as_str())
+    );
+    rt.tick_prematch(cutoff);
+    assert_eq!(view(&rt, first, cutoff).phase, PrematchPhase::Loading);
+    assert_eq!(view(&rt, last, cutoff).last_request_id, pending.request_id);
+    rt.complete_prematch_admission(last, pending, true, cutoff);
+    assert!(rt.match_started_at.is_none());
+    assert!(
+        rt.world
+            .players
+            .values()
+            .filter(|p| p.joined)
+            .all(|p| p.draft.locked)
+    );
+
+    for player in rt.world.players.values_mut() {
+        player.last_seen = cutoff;
+    }
+    for i in 1..=10 {
+        send(&mut rt, address(i), 10, PrematchAction::Loaded, cutoff);
+    }
+    let allocation = rt.career_allocation_for_test().unwrap();
+    assert!(rt.match_started_at.is_none());
+    rt.career.backend.test_ack_start(&allocation.result_id);
+    rt.tick_prematch(cutoff + Duration::from_millis(1));
+    rt.career.backend.test_ack_gameplay(&allocation.result_id);
+    rt.tick_prematch(cutoff + Duration::from_millis(2));
+    assert_eq!(rt.world.game_state, GameState::Running);
+    assert_eq!(rt.world.players[&first].hero.identity.handheld, accepted);
+    assert_eq!(
+        rt.world.players[&first].hero.identity.avatar.as_deref(),
+        Some(skin.as_str())
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn ranked_picks_extend_start_but_missing_seats_keep_the_initial_deadline() {
+    use crate::match_allocation::unix_ms;
+    use crate::match_service::MatchService;
+    use shared::match_service::MatchPreference;
+    for joined in [9, 10] {
+        let (mut rt, now, directory) =
+            allocated_draft_roster_with_count(MatchPreference::Ranked, joined);
+        let original = unix_ms().saturating_sub(1);
+        let MatchService::Worker(worker) = &mut rt.match_service else {
+            panic!("expected ranked worker");
+        };
+        worker.manifest.join_deadline_ms = original;
+        let expected = if joined == 10 {
+            worker.manifest.round_start_deadline_ms()
+        } else {
+            original
+        };
+        assert_eq!(rt.allocated_prestart_deadline_ms(), Some(expected));
+        if joined == 10 {
+            rt.tick_match_service(now);
+            assert!(!rt.match_service.worker().unwrap().aborted);
+            rt.world.players.get_mut(&address(10)).unwrap().last_seen =
+                now - Duration::from_secs(6);
+            rt.maintain_roster(now);
+            assert_eq!(
+                view(&rt, address(1), now).ranked_stage,
+                Some(RankedDraftStage::Gathering)
+            );
+            assert_eq!(rt.allocated_prestart_deadline_ms(), Some(original));
+        }
+        rt.tick_match_service(now);
+        assert!(rt.match_service.worker().unwrap().aborted);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[test]
+fn ranked_reclaim_preserves_locks_equipment_and_the_original_loadout_deadline() {
+    use shared::handheld::HandheldSelection;
+    use shared::match_service::MatchPreference;
+    let (mut rt, now, directory) = allocated_draft_roster(MatchPreference::Ranked);
+    for (index, seat) in [1, 6, 2, 7, 3, 8, 4, 9, 5, 10].into_iter().enumerate() {
+        let class = HeroClass::ALL[index];
+        send(
+            &mut rt,
+            address(seat),
+            1,
+            select(class.primary_role(), class),
+            now,
+        );
+        send(
+            &mut rt,
+            address(seat),
+            2,
+            PrematchAction::Lock { locked: true },
+            now,
+        );
+    }
+    let at = now + Duration::from_secs(4);
+    let original = address(1);
+    let observer = address(2);
+    let generation = rt.prematch.generation;
+    let player = rt.world.players.get_mut(&original).unwrap();
+    let equipped = HandheldSelection::Item("forge-hammer".into());
+    player.hero.identity.handheld = equipped.clone();
+    let player_id = player.hero.identity.id;
+    player.last_seen = at - Duration::from_secs(6);
+    rt.maintain_roster(at);
+    assert!(rt.prematch.generation > generation);
+    assert_eq!(
+        view(&rt, observer, at).ranked_stage,
+        Some(RankedDraftStage::Gathering)
+    );
+    assert_eq!(view(&rt, observer, at).remaining_ms, 0);
+    assert!(
+        rt.world
+            .players
+            .values()
+            .filter(|p| p.joined)
+            .all(|p| p.draft.locked)
+    );
+
+    let resumed = address(11);
+    rt.career.backend.test_authenticated(
+        resumed,
+        shared::career::ProfileSummary::new(format!("{:064x}", 1), "Returning player".into()),
+        "seat-1",
+    );
+    hello(&mut rt, resumed, at);
+    // This Join requests the default weapon, but the accepted ranked item
+    // remains equipped until a valid loadout selection changes it.
+    join(&mut rt, resumed, "seat-1", at, true);
+    rt.tick_prematch(at);
+    assert_eq!(rt.world.players[&resumed].hero.identity.id, player_id);
+    assert_eq!(rt.world.players[&resumed].hero.identity.handheld, equipped);
+    assert!(rt.world.players[&resumed].draft.locked);
+    assert_eq!(
+        view(&rt, observer, at).ranked_stage,
+        Some(RankedDraftStage::Loadout)
+    );
+    assert_eq!(
+        view(&rt, observer, at).remaining_ms,
+        RANKED_LOADOUT_MS - 4_000
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 

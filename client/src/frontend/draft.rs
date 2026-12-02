@@ -11,13 +11,14 @@ use omoba_passport::weapon_store;
 use shared::{
     HeroClass,
     prematch::{
-        DraftPlayer, PrematchAction, PrematchPhase, PrematchRequest, PrematchSnapshot, Role,
-        hero_pick_conflicts,
+        DraftPlayer, PrematchAction, PrematchPhase, PrematchRequest, PrematchSnapshot,
+        RankedDraftStage, Role, hero_pick_conflicts,
     },
 };
 
 use super::{AppScreen, widgets};
 
+mod ranked;
 pub(super) mod stage;
 use crate::{
     i18n::{Locale, data, tr, trf},
@@ -167,6 +168,8 @@ pub(super) struct DraftClient {
     next_request_id: u64,
     choice: Option<Choice>,
     picker_tab: PickerTab,
+    role_filter: Option<Role>,
+    ranked_stage: Option<RankedDraftStage>,
     pending: Option<PendingRequest>,
     desired_lock: Option<bool>,
     wants_loaded: bool,
@@ -219,6 +222,7 @@ fn sync_draft(
         state.choice = local.map(Choice::from);
         state.notice = draft.error.as_deref().map(error_text);
     }
+    let previous_ranked_stage = state.ranked_stage;
     if let Some(pending) = state
         .pending
         .take_if(|pending| draft.last_request_id >= pending.request.request_id)
@@ -255,9 +259,21 @@ fn sync_draft(
         }
     }
     state.next_request_id = state.next_request_id.max(draft.last_request_id);
+    if previous_ranked_stage != draft.ranked_stage {
+        state.ranked_stage = draft.ranked_stage;
+        state.choice = local.map(Choice::from);
+        state.desired_lock = None;
+        if draft.phase == PrematchPhase::Loading {
+            // Late ownership replies cannot change the match roster or delay
+            // this client's asset acknowledgement.
+            state.pending = None;
+        }
+    }
     if state.choice.is_none()
         || draft.phase != PrematchPhase::Draft
-        || (local.is_some_and(|player| player.locked) && state.pending.is_none())
+        || (draft.ranked_stage != Some(RankedDraftStage::Loadout)
+            && local.is_some_and(|player| player.locked)
+            && state.pending.is_none())
     {
         state.choice = local.map(Choice::from);
     }
@@ -269,12 +285,38 @@ fn sync_draft(
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DraftAction {
     Picker(PickerTab),
+    Filter(Option<Role>),
     Class(HeroClass),
     Role(Role),
     Avatar(String),
     Handheld(shared::handheld::HandheldSelection),
     Lock,
     Leave,
+}
+
+fn may_pick(draft: &PrematchSnapshot, local: &DraftPlayer) -> bool {
+    draft.phase == PrematchPhase::Draft
+        && !local.locked
+        && draft.ranked_stage.is_none_or(|stage| {
+            matches!(stage, RankedDraftStage::Picking { player_id } if player_id == local.player_id)
+        })
+}
+
+fn may_edit_loadout(draft: &PrematchSnapshot, local: &DraftPlayer) -> bool {
+    draft.phase == PrematchPhase::Draft
+        && match draft.ranked_stage {
+            None => !local.locked,
+            Some(RankedDraftStage::Loadout) => local.locked,
+            _ => false,
+        }
+}
+
+fn may_change_lock(draft: &PrematchSnapshot, local: &DraftPlayer) -> bool {
+    if draft.ranked_stage.is_some() {
+        may_pick(draft, local)
+    } else {
+        draft.phase == PrematchPhase::Draft
+    }
 }
 
 fn draft_actions(
@@ -304,7 +346,8 @@ fn draft_actions(
                 session.write(SessionUiCommand::LeaveMatch);
             }
             DraftAction::Picker(tab) => state.picker_tab = *tab,
-            DraftAction::Lock if draft.phase == PrematchPhase::Draft => {
+            DraftAction::Filter(role) => state.role_filter = *role,
+            DraftAction::Lock if may_change_lock(draft, local) => {
                 let class = state
                     .choice
                     .as_ref()
@@ -317,10 +360,7 @@ fn draft_actions(
                 state.notice = None;
                 state.desired_lock = Some(!local.locked);
             }
-            _ if draft.phase != PrematchPhase::Draft || local.locked => {
-                state.notice = Some(tr("draft.notice.unlock_first").into());
-            }
-            DraftAction::Avatar(slug) => {
+            DraftAction::Avatar(slug) if may_edit_loadout(draft, local) => {
                 let class = state
                     .choice
                     .as_ref()
@@ -334,21 +374,25 @@ fn draft_actions(
                 }
                 state.notice = None;
             }
-            DraftAction::Class(class) => {
+            DraftAction::Class(class) if may_pick(draft, local) => {
                 if class_pick_taken(draft, game.your_id, *class) {
                     state.notice = Some(class_taken_notice(draft).into());
                     continue;
                 }
                 if let Some(choice) = &mut state.choice {
-                    let handheld = selection
-                        .as_ref()
-                        .map(|selection| selection.match_handheld_for(*class))
-                        .unwrap_or_default();
+                    let handheld = if draft.ranked_stage.is_some() {
+                        shared::handheld::HandheldSelection::ClassDefault
+                    } else {
+                        selection
+                            .as_ref()
+                            .map(|selection| selection.match_handheld_for(*class))
+                            .unwrap_or_default()
+                    };
                     choice.pick_class(*class, handheld);
                 }
                 state.notice = None;
             }
-            DraftAction::Handheld(value) => {
+            DraftAction::Handheld(value) if may_edit_loadout(draft, local) => {
                 let choice = state.choice.get_or_insert_with(|| Choice::from(local));
                 if !value.allowed_in_match() || !value.compatible(choice.hero_class) {
                     state.notice = Some(tr("draft.notice.weapon_incompatible").into());
@@ -364,13 +408,16 @@ fn draft_actions(
                 choice.handheld = value.clone();
                 state.notice = None;
             }
-            DraftAction::Role(role) => {
+            DraftAction::Role(role) if may_pick(draft, local) => {
                 if let Some(choice) = &mut state.choice {
                     choice.role = *role;
                 }
                 state.notice = None;
             }
-            DraftAction::Lock => {}
+            _ if draft.ranked_stage.is_none() => {
+                state.notice = Some(tr("draft.notice.unlock_first").into());
+            }
+            _ => {}
         }
     }
 }
@@ -407,7 +454,8 @@ fn send_requests(
         Some(PrematchAction::Loaded)
     } else if draft.phase == PrematchPhase::Draft {
         let desired = state.choice.clone();
-        if !local.locked
+        let picking = may_pick(draft, local);
+        if picking
             && desired
                 .as_ref()
                 .is_some_and(|c| class_pick_taken(draft, game.your_id, c.hero_class))
@@ -415,7 +463,7 @@ fn send_requests(
             state.desired_lock = None;
             return;
         }
-        if !local.locked
+        if (picking || may_edit_loadout(draft, local))
             && desired
                 .as_ref()
                 .is_some_and(|choice| *choice != Choice::from(local))
@@ -452,7 +500,7 @@ fn send_requests(
         } else {
             state
                 .desired_lock
-                .filter(|locked| *locked != local.locked)
+                .filter(|locked| may_change_lock(draft, local) && *locked != local.locked)
                 .map(|locked| PrematchAction::Lock { locked })
         }
     } else {
@@ -484,7 +532,7 @@ fn class_pick_taken(draft: &PrematchSnapshot, local_id: u64, class: HeroClass) -
     };
     draft.players.iter().any(|p| {
         p.player_id != local_id
-            && !p.is_bot
+            && (!p.is_bot || draft.ranked_stage.is_some())
             && p.locked
             && hero_pick_conflicts(
                 draft.unique_classes_across_teams,
@@ -756,19 +804,26 @@ fn render_draft(
     crate::passport::poll_account();
     crate::passport::poll_wallet();
     if let Some(stage) = party_stage.as_mut() {
-        let mut preview_roster = draft.clone();
-        if let (Some(choice), Some(local)) = (
-            state.choice.as_ref(),
-            preview_roster
-                .players
-                .iter_mut()
-                .find(|p| p.player_id == game.your_id && !p.locked),
+        if matches!(
+            draft.ranked_stage,
+            Some(RankedDraftStage::Gathering | RankedDraftStage::Picking { .. })
         ) {
-            local.avatar = choice.avatar.clone();
-            local.hero_class = choice.hero_class;
-            local.handheld = choice.handheld.clone();
+            stage.members.clear();
+        } else {
+            let mut preview_roster = draft.clone();
+            if let (Some(choice), Some(local)) = (
+                state.choice.as_ref(),
+                preview_roster.players.iter_mut().find(|p| {
+                    p.player_id == game.your_id
+                        && (!p.locked || draft.ranked_stage == Some(RankedDraftStage::Loadout))
+                }),
+            ) {
+                local.avatar = choice.avatar.clone();
+                local.hero_class = choice.hero_class;
+                local.handheld = choice.handheld.clone();
+            }
+            stage::sync_members(stage, &preview_roster, game.your_id);
         }
-        stage::sync_members(stage, &preview_roster, game.your_id);
     }
     let catalogue = crate::passport::avatar_catalogue();
     let studio_available =
@@ -776,6 +831,7 @@ fn render_draft(
     // A ticking server clock must not tear down an active picker/drag.
     let mut render_snapshot = draft.clone();
     render_snapshot.remaining_ms = 0;
+    render_snapshot.join_remaining_ms = None;
     let key = format!(
         "{}:{:?}:{:?}:{:?}:{}:{}:{}",
         serde_json::to_string(&render_snapshot).unwrap_or_default(),
@@ -787,8 +843,9 @@ fn render_draft(
         window.width()
     );
     let key = format!(
-        "{key}:{:?}:{}:{}:{}:{}:{badge:?}",
+        "{key}:{:?}:{:?}:{}:{}:{}:{}:{badge:?}",
         state.picker_tab,
+        state.role_filter,
         omoba_passport::weapon_store::snapshot().0,
         studio_available,
         window.height(),
@@ -807,6 +864,22 @@ fn render_draft(
                 .0
                 .insert(entry.avatar.slug.clone(), assets.load(path));
         }
+    }
+    if draft.ranked_stage.is_some() {
+        ranked::spawn(
+            &mut commands,
+            draft,
+            game.your_id,
+            &state,
+            &thumbnails,
+            &scroll,
+            &catalogue.entries,
+            studio_available,
+            window,
+            party_stage.as_deref(),
+            &assets,
+        );
+        return;
     }
     let compact = window.height() < 500.0;
     let side = if compact { 32.0 } else { 28.0 };
@@ -1335,7 +1408,9 @@ fn update_selection_clock(
     let Some(draft) = &game.prematch else {
         return;
     };
-    let value = if draft.remaining_ms == 0 {
+    let value = if draft.remaining_ms == 0
+        && matches!(draft.ranked_stage, None | Some(RankedDraftStage::Gathering))
+    {
         draft.join_remaining_ms.map_or_else(
             || tr("draft.timer.gathering").to_owned(),
             |ms| {
@@ -1346,10 +1421,12 @@ fn update_selection_clock(
             },
         )
     } else {
-        trf(
-            "draft.timer.remaining",
-            &[("seconds", &draft.remaining_ms.div_ceil(1000))],
-        )
+        let key = match draft.ranked_stage {
+            Some(RankedDraftStage::Picking { .. }) => "draft.ranked.turn_clock",
+            Some(RankedDraftStage::Loadout) => "draft.ranked.loadout_clock",
+            _ => "draft.timer.remaining",
+        };
+        trf(key, &[("seconds", &draft.remaining_ms.div_ceil(1000))])
     };
     for mut text in &mut clocks {
         if text.0 != value {
@@ -1501,6 +1578,7 @@ mod tests {
         game.meta.match_id = 3;
         game.prematch = Some(shared::prematch::PrematchSnapshot {
             unique_classes_across_teams: false,
+            ranked_stage: None,
             join_remaining_ms: None,
             generation: 4,
             phase: PrematchPhase::Draft,
@@ -1547,6 +1625,81 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn ranked_client_only_confirms_on_its_own_turn() {
+        let mut app = request_app();
+        let set_picker = |app: &mut App, player_id| {
+            app.world_mut()
+                .resource_mut::<GameStateSnapshot>()
+                .prematch
+                .as_mut()
+                .unwrap()
+                .ranked_stage = Some(RankedDraftStage::Picking { player_id });
+            app.update();
+        };
+        set_picker(&mut app, 8);
+        app.world_mut().resource_mut::<DraftClient>().desired_lock = Some(true);
+        app.update();
+        assert!(drain_requests(&mut app).is_empty());
+        set_picker(&mut app, 7);
+        app.world_mut().resource_mut::<DraftClient>().desired_lock = Some(true);
+        app.update();
+        assert!(matches!(
+            drain_requests(&mut app).as_slice(),
+            [PrematchRequest {
+                action: PrematchAction::Lock { locked: true },
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn ranked_loading_discards_unacknowledged_cosmetics_and_can_signal_ready() {
+        let mut app = request_app();
+        {
+            let mut game = app.world_mut().resource_mut::<GameStateSnapshot>();
+            let draft = game.prematch.as_mut().unwrap();
+            draft.ranked_stage = Some(RankedDraftStage::Loadout);
+            draft.players[0].locked = true;
+            draft.players[0].avatar = Some(HeroClass::Warrior.default_avatar_slug().into());
+        }
+        app.update();
+        {
+            let mut state = app.world_mut().resource_mut::<DraftClient>();
+            state.choice.as_mut().unwrap().handheld =
+                shared::handheld::HandheldSelection::Item("forge-sword".into());
+        }
+        app.update();
+        assert!(matches!(
+            drain_requests(&mut app).as_slice(),
+            [PrematchRequest {
+                action: PrematchAction::Select {
+                    hero_class: HeroClass::Warrior,
+                    ..
+                },
+                ..
+            }]
+        ));
+        assert!(app.world().resource::<DraftClient>().pending.is_some());
+        {
+            let mut game = app.world_mut().resource_mut::<GameStateSnapshot>();
+            let draft = game.prematch.as_mut().unwrap();
+            draft.ranked_stage = None;
+            draft.phase = PrematchPhase::Loading;
+        }
+        app.world_mut()
+            .resource_mut::<DraftClient>()
+            .request_loaded();
+        app.update();
+        assert!(matches!(
+            drain_requests(&mut app).as_slice(),
+            [PrematchRequest {
+                action: PrematchAction::Loaded,
+                ..
+            }]
+        ));
     }
 
     /// Every prematch request the app has sent, in the order it sent them.
@@ -2301,6 +2454,7 @@ mod tests {
         };
         game.prematch = Some(shared::prematch::PrematchSnapshot {
             unique_classes_across_teams: false,
+            ranked_stage: None,
             join_remaining_ms: None,
             generation: 1,
             phase: PrematchPhase::Draft,

@@ -11,15 +11,18 @@ use shared::protocol::SnapshotMeta;
 use shared::wire::{MinionState, NeutralState, PlayerState, ProjectileState, StructureState};
 
 use crate::bosses::BossVisual;
-use crate::camera::{CameraState, MainCamera, locked_camera_offset_for_team};
+use crate::camera::{CameraState, MainCamera};
 use crate::combat::CombatStats;
 use crate::debug::DebugToggles;
 use crate::domain::RoundId;
+use crate::maps::MapLayout;
 use crate::model_scale::{ModelScaleSource, NormalizeModelScale, model_scale_key};
-use crate::player::{DEBUG_SPEED_MULTIPLIER, PLAYER_SIZE, Player, PlayerBody, VerticalVelocity};
+use crate::player::{DEBUG_SPEED_MULTIPLIER, Player, PlayerBody, VerticalVelocity};
 use crate::sprite::PlayerVisualMode;
 use crate::team::{Team, TeamSelection};
-use crate::world::{PlayerAssets, PlayerModelResolver};
+use crate::world::{
+    PlayerAssets, PlayerModelResolver, initialize_match_camera, match_spawn_layout,
+};
 
 use super::components::*;
 use super::ingest::{PendingServerSnapshotFrame, PendingSnapshotData};
@@ -446,6 +449,7 @@ fn apply_snapshot_local_player(
     mut camera_transforms: Query<&mut Transform, (With<MainCamera>, Without<Player>)>,
     action_query: Query<Option<&PlayerCosmeticAction>>,
     player_assets: Res<PlayerAssets>,
+    map_layout: Res<MapLayout>,
     mut models: PlayerModelResolver,
     mut cam_state: ResMut<CameraState>,
     mut team_selection: ResMut<TeamSelection>,
@@ -674,18 +678,14 @@ fn apply_snapshot_local_player(
         network_state.local_team = Some(local_player_state.team.into());
         accept_dash_ack(&mut network_state.local_dash_ack, meta, local_player_state);
         if let Ok(mut camera_transform) = camera_transforms.single_mut() {
-            cam_state.locked = true;
-            if *visual_mode == PlayerVisualMode::Sprite2d {
-                let xy = crate::world2d::simulation_xz_to_render_xy(spawn);
-                camera_transform.translation.x = xy.x;
-                camera_transform.translation.y = xy.y;
-            } else {
-                let zoom = cam_state.zoom;
-                camera_transform.translation =
-                    spawn + locked_camera_offset_for_team(zoom, local_player_state.team.into());
-                let look_target = Vec3::new(spawn.x, PLAYER_SIZE * 0.5, spawn.z);
-                *camera_transform = camera_transform.looking_at(look_target, Vec3::Y);
-            }
+            initialize_match_camera(
+                &mut camera_transform,
+                &mut cam_state,
+                match_spawn_layout(*map_layout, &client_session),
+                spawn,
+                assigned_team,
+                *visual_mode,
+            );
         }
         *local = LocalHeroApply::Spawned {
             entity,
@@ -1577,6 +1577,69 @@ mod tests {
                 vec![Some(1)],
                 "the admitted snapshot must be the sole creator; no transient untagged world duplicate"
             );
+        }
+    }
+
+    #[test]
+    fn first_snapshot_uses_the_confirmed_side_and_session_map_for_camera() {
+        use crate::camera::battlefield_offset;
+        for aram in [false, true] {
+            let (mut app, incoming) = snapshot_app();
+            let layout = if aram {
+                let mut session = app.world_mut().resource_mut::<ClientSession>();
+                session.offline_return_addr = Some("127.0.0.1:4000".into());
+                session.set_server_addr_for_test(crate::net::offline::ARAM_ADDRESS);
+                MapLayout::aram()
+            } else {
+                MapLayout::default()
+            };
+            // The camera immediately uses the admitted ARAM session even when
+            // the layout resource still has its default Verdant geometry.
+            assert!(!app.world().resource::<MapLayout>().is_aram());
+            let camera_entity = app
+                .world_mut()
+                .spawn((MainCamera, Transform::default()))
+                .id();
+            app.insert_resource(CameraState {
+                locked: false,
+                zoom: 0.75,
+                orbit_yaw: 0.6,
+                orbit_height: 1.4,
+                ..default()
+            });
+            let spawn = layout.team_spawn(Team::Blue);
+            let mut snapshot = serde_json::to_value(admission_snapshot(1, 1, true, None)).unwrap();
+            if aram {
+                snapshot["geometry_id"] = json!(shared::map::ARAM_GEOMETRY_ID);
+            }
+            let mut hero = snapshot["players"][0].clone();
+            hero["team"] = json!(Team::Blue);
+            hero["x"] = json!(spawn.x);
+            hero["y"] = json!(spawn.y);
+            hero["z"] = json!(spawn.z);
+            hero["avatar"] = serde_json::Value::Null;
+            snapshot["players"] = json!([hero]);
+            for field in ["structures", "minions", "neutrals", "projectiles"] {
+                snapshot[field] = json!([]);
+            }
+            incoming
+                .send(serde_json::from_value(snapshot).unwrap())
+                .unwrap();
+            app.update();
+
+            let state = app.world().resource::<CameraState>();
+            assert!(state.locked);
+            assert_eq!(state.orbit_yaw, 0.0);
+            assert_eq!(state.orbit_height, 1.0);
+            assert_eq!(state.zoom, 0.75);
+            assert_eq!(
+                app.world().resource::<TeamSelection>().team,
+                Some(Team::Blue)
+            );
+            let transform = app.world().get::<Transform>(camera_entity).unwrap();
+            let expected = spawn + battlefield_offset(layout, state.zoom, Team::Blue);
+            assert!(transform.translation.abs_diff_eq(expected, 0.001));
+            assert!(transform.forward().dot((spawn - expected).normalize()) > 0.999);
         }
     }
 
