@@ -90,6 +90,57 @@ fn aram_keeps_every_class_and_its_kit_on_join_and_rematch() {
 }
 
 #[test]
+fn aram_fills_distinct_roles_and_keeps_support_on_both_teams() {
+    for local_team in [Team::Green, Team::Blue] {
+        for class in HeroClass::ALL {
+            let mut practice = PracticeSession::new_aram(Instant::now());
+            let mut packet = join(class);
+            let ClientPacket::Join { team, .. } = &mut packet else {
+                unreachable!()
+            };
+            *team = local_team;
+            practice.command(packet);
+            for rematch in [false, true] {
+                if rematch {
+                    practice.world.game_state = GameState::Victory { winner: local_team };
+                    practice.command(ClientPacket::RequestRematch);
+                }
+                let local = &practice.world.players[&LOCAL_ADDR];
+                assert_eq!(local.hero.identity.team, local_team);
+                assert_eq!(local.hero.identity.hero_class, class);
+
+                let players = practice.world.players.values().filter(|p| p.joined);
+                let (allies, mut enemies): (Vec<_>, Vec<_>) =
+                    players.partition(|p| p.hero.identity.team == local_team);
+                assert_eq!(allies.len(), 3);
+                let roles: Vec<_> = allies.iter().map(|p| p.draft.role).collect();
+                assert_eq!(local.draft.role, class.primary_role());
+                assert!(
+                    roles.contains(&Role::Support),
+                    "{class:?} on {local_team:?} must have support: {roles:?}"
+                );
+                assert!(
+                    roles
+                        .iter()
+                        .enumerate()
+                        .all(|(i, role)| !roles[..i].contains(role)),
+                    "{class:?} on {local_team:?} must have distinct roles: {roles:?}"
+                );
+
+                enemies.sort_by_key(|p| p.hero.identity.id);
+                assert_eq!(
+                    enemies
+                        .iter()
+                        .map(|p| p.hero.identity.hero_class)
+                        .collect::<Vec<_>>(),
+                    shared::aram::STARTER_CLASSES
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn aram_rejects_an_incompatible_handheld() {
     let mut practice = PracticeSession::new_aram(Instant::now());
     let mut packet = join(HeroClass::Mage);

@@ -1486,12 +1486,19 @@ impl CombatHost<'_> {
             .collect();
         if self.world.map_layout.is_aram() {
             let lineup = shared::aram::STARTER_CLASSES;
+            let role_taken = |role| teammates.iter().any(|p| p.draft.role == role);
+            let needs_support =
+                teammates.len() + 1 == self.rules.team_size as usize && !role_taken(Role::Support);
             let class = lineup
                 .into_iter()
-                .find(|class| {
+                .filter(|class| {
                     !teammates
                         .iter()
                         .any(|p| p.hero.identity.hero_class == *class)
+                })
+                .min_by_key(|class| {
+                    let role = class.primary_role();
+                    (needs_support && role != Role::Support, role_taken(role))
                 })
                 .unwrap_or(lineup[teammates.len() % lineup.len()]);
             return (class, Lane::Mid, false, class.primary_role());
