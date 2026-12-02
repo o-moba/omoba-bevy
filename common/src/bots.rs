@@ -1648,6 +1648,10 @@ impl CombatHost<'_> {
             &self.world.map_layout,
             now,
         );
+        if self.world.map_layout.is_aram() {
+            player.hero.identity.handheld = crate::aram::handheld(class, Default::default());
+            crate::offline::prepare_practice_kit(player);
+        }
         self.world.separate_spawn(addr);
         let profile = BotProfile::for_level(self.bots.difficulty(team));
         self.bots

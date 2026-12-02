@@ -90,7 +90,10 @@ pub(super) fn mobile_cast_system(
     mut pending: ResMut<PendingCast>,
     mut feedback: ResMut<ActionFeedback>,
     mut commands: MessageWriter<NetworkCommand>,
-    world: super::aim_preview::AimWorld,
+    (world, game): (
+        super::aim_preview::AimWorld,
+        Option<Res<crate::net::GameStateSnapshot>>,
+    ),
 ) {
     let Some(mobile) = mobile.as_deref_mut().filter(|mobile| mobile.enabled) else {
         return;
@@ -172,7 +175,12 @@ pub(super) fn mobile_cast_system(
         let Ok((camera, camera_transform)) = camera.single() else {
             return;
         };
-        let range = scaled_cast_range(definition, prog.ranks[intent.slot].max(1));
+        let range = shared::aram::cast_range(
+            class,
+            definition,
+            prog.ranks[intent.slot].max(1),
+            game.as_ref().is_some_and(|game| game.is_aram()),
+        );
         let pick = if intent.aim.is_none() && target.selected_entity.is_some() {
             // An explicit lock wins even when currently out of range. The skill
             // resolver reports that range error instead of hitting another foe.

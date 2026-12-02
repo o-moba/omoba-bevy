@@ -118,3 +118,20 @@ or its verified extension. Use one English desktop viewport on Mac and record
 the revision and viewport once. Pair real match footage with the checked
 snapshot/receipt results. Server tests, isolated animation previews and
 ordinary offline-practice tests provide supporting evidence.
+
+## Reproduce the desktop evidence
+
+From the revision under review, build and run the checks on the Mac desktop
+with a logged-in graphical session. Use a new directory outside the checkout
+for the captures.
+
+```sh
+cargo test --locked -p common -p shared --lib
+cargo build --locked -p client
+python3 scripts/smoke_aram_roles.py --client target/debug/client --evidence /tmp/aram-role-evidence
+```
+
+The script uses an isolated client configuration. It runs all three roles
+in the same English 1280×720 viewport and checks the four HUD ability IDs at
+join and after rematch. Open `frames.html` for the labeled captures and
+`evidence.json` for the revision, platform, client hash and receipts.

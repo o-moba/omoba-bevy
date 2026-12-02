@@ -3,15 +3,15 @@
 use shared::clock::Instant;
 use std::net::SocketAddr;
 
-use shared::combat::{CombatEntityKind, ProjectileStyle};
+use shared::combat::{CombatEntity, CombatEntityKind, CombatEvent, ProjectileStyle};
 use shared::wire::{GameState, ProjectileState, TargetId};
 use shared::{
     AllyEffect, PlayerActionKind, SkillSlot, TargetingMode, ability_for_class_slot,
-    rank_effect_scale, scaled_cast_range, scaled_mana_cost, unlocked_slots_for_level,
+    rank_effect_scale, scaled_mana_cost, unlocked_slots_for_level,
 };
 
 use crate::balance::{CAST_SPAWN_HEIGHT, PROJECTILE_LIFETIME, PROJECTILE_RADIUS, PROJECTILE_SPEED};
-use crate::basic_attack::resolve_hostile_target;
+use crate::basic_attack::{can_attack, resolve_hostile_target, within_reach};
 use crate::entities::{ConnectedPlayer, Projectile, Vec3f};
 use crate::game_world::GameWorld;
 use crate::{hero_stats, hero_timers, vision};
@@ -100,22 +100,9 @@ pub fn handle_cast_request(
     let Some(caster) = world.players.get(&caster_addr) else {
         return;
     };
-    if !caster.joined || caster.hero.hp <= 0.0 || caster.hero.skills.loadout.is_some() {
-        return;
-    }
-    if caster
-        .hero
-        .skills
-        .control
-        .stun_until
-        .is_some_and(|until| until > now)
-        || caster
-            .hero
-            .skills
-            .advanced
-            .charm
-            .is_some_and(|(_, until)| until > now)
-        || caster.hero.skills.advanced.immune(now)
+    if !can_attack(caster, now)
+        || caster.hero.skills.loadout.is_some()
+        || world.aram_strikes.contains_key(&caster_addr)
     {
         return;
     }
@@ -161,18 +148,21 @@ pub fn handle_cast_request(
         }
         caster_mut.timers.last_cast_at[skill_slot.index()] = Some(now);
         record_player_action(caster_mut, skill_slot);
-        if let Some(heal) = def.self_heal {
-            caster_mut.hero.hp =
-                (caster_mut.hero.hp + heal * effect_scale).min(caster_mut.hero.max_hp);
-        }
+        let owner = caster_mut.hero.identity.id;
+        let self_heal = def
+            .self_heal
+            .and_then(|heal| heal_receipt(caster_mut, owner, slot, heal * effect_scale));
         if let Some(restore) = def.self_mana_restore {
             caster_mut.hero.mana =
                 (caster_mut.hero.mana + restore * effect_scale).min(caster_mut.hero.max_mana);
         }
-        let owner = caster_mut.hero.identity.id;
-        if let Some((ally, amount)) = ally_to_heal {
-            let hero = &mut world.players.get_mut(&ally).unwrap().hero;
-            hero.hp = (hero.hp + amount).min(hero.max_hp);
+        let ally_heal = ally_to_heal.and_then(|(ally, amount)| {
+            heal_receipt(world.players.get_mut(&ally).unwrap(), owner, slot, amount)
+        });
+        if world.map_layout.is_aram() {
+            world
+                .skill_runtime
+                .queue_combat_events(self_heal.into_iter().chain(ally_heal));
         }
         if let Some(AllyEffect::ShieldNearby {
             radius,
@@ -230,10 +220,13 @@ pub fn handle_cast_request(
         return;
     }
 
-    let dx = target_position.x - caster_position.x;
-    let dz = target_position.z - caster_position.z;
-    let horizontal_distance = (dx * dx + dz * dz).sqrt();
-    if horizontal_distance > scaled_cast_range(def, rank) + target_radius {
+    let reach = shared::aram::cast_range(
+        caster.hero.identity.hero_class,
+        def,
+        rank,
+        world.map_layout.is_aram(),
+    );
+    if !within_reach(caster_position, target_position, reach, target_radius) {
         return;
     }
 
@@ -254,6 +247,10 @@ pub fn handle_cast_request(
         * hero_stats::combat_bonuses(caster_mut).damage_multiplier
         * world.team_buffs.damage_multiplier(caster_team, now);
 
+    if crate::aram::queue_strike(world, caster_addr, target, rank_damage, reach, now) {
+        return;
+    }
+    let caster_mut = &world.players[&caster_addr];
     let projectile_id = world.next_projectile_id;
     world.next_projectile_id += 1;
 
@@ -285,6 +282,35 @@ pub fn handle_cast_request(
             expires_at: now + PROJECTILE_LIFETIME,
         },
     );
+}
+
+fn heal_receipt(
+    player: &mut ConnectedPlayer,
+    owner: u64,
+    slot: u8,
+    amount: f32,
+) -> Option<CombatEvent> {
+    let hero = &mut player.hero;
+    let before = hero.hp;
+    hero.hp = (hero.hp + amount).min(hero.max_hp);
+    let restored = hero.hp - before;
+    (restored > 0.0).then_some(CombatEvent {
+        source: CombatEntity {
+            id: owner,
+            kind: CombatEntityKind::Player,
+        },
+        target: CombatEntity {
+            id: hero.identity.id,
+            kind: CombatEntityKind::Player,
+        },
+        action_slot: Some(slot),
+        healing: Some(restored),
+        style: ProjectileStyle::Holy,
+        x: hero.x,
+        y: hero.y + crate::balance::AIM_HEIGHT,
+        z: hero.z,
+        ..Default::default()
+    })
 }
 
 pub fn record_player_action(player: &mut ConnectedPlayer, slot: SkillSlot) {
