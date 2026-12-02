@@ -40,5 +40,22 @@
   "draft.class_taken": "{hero} · 已选",
   "draft.error.hero_taken": "队友已锁定此职业。请选择其他职业，或等待队友解锁。",
   "draft.error.hero_taken_ranked": "此职业已被锁定。请选择可用职业。",
-  "draft.error.hero_auto_picked": "此职业已被选择，已自动分配可用职业。"
+  "draft.error.hero_auto_picked": "此职业已被选择，已自动分配可用职业。",
+  "draft.ranked.title": "排位选人",
+  "draft.ranked.subtitle": "每位英雄只能被选择一次",
+  "draft.ranked.enemy_team": "对方队伍",
+  "draft.ranked.waiting": "等待中",
+  "draft.ranked.seat": "玩家 {seat}",
+  "draft.ranked.your_turn": "轮到你了",
+  "draft.ranked.active_turn": "{player} 正在选择英雄",
+  "draft.ranked.turn_clock": "选人 · {seconds}秒",
+  "draft.ranked.loadout": "最终配置",
+  "draft.ranked.loadout_hint": "在加载前选择皮肤和装备",
+  "draft.ranked.loadout_clock": "即将加载 · {seconds}秒",
+  "draft.ranked.skin": "皮肤 · {skin}",
+  "draft.ranked.taken": "已选",
+  "draft.error.ranked_turn_unavailable": "请等到你的回合再选择英雄。",
+  "draft.error.ranked_pick_locked": "已确认的英雄无法更换。",
+  "draft.error.ranked_hero_frozen": "可以更换已确认英雄的皮肤和装备。",
+  "draft.error.ranked_loadout_closed": "装备配置时间已结束。"
 }

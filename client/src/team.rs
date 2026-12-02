@@ -1,4 +1,4 @@
-//! Pre-join selection flow: hero class -> roster avatar -> team.
+//! Hero and appearance selection before a match.
 //!
 //! Each class has a bundled model and can equip an eligible hosted skin.
 //! Picking a team commits the class, appearance and team in one packet.
@@ -7,6 +7,7 @@
 use crate::ui::Button;
 use bevy::prelude::*;
 use omoba_passport::avatars::avatar_roster;
+use shared::prematch::Role;
 use shared::{HeroClass, handheld::HandheldSelection};
 use std::collections::HashMap;
 
@@ -22,6 +23,9 @@ use crate::ui::tokens::{Metric, TextRole};
 use crate::ui::widgets::ButtonStyle;
 use crate::ui::{Activated, FocusEntry, TestId, UiAction, UiActionAppExt, UiSet};
 pub use shared::wire::CharacterChoice;
+
+mod practice_input;
+mod practice_picker;
 
 const TEAM_BUTTON_SIZE: f32 = 64.0;
 const TEAM_BUTTON_GAP: f32 = 28.0;
@@ -46,9 +50,56 @@ const SELECT_BUTTON_SELECTED_COLOR: Color = crate::ui::theme::TILE_SELECTED;
 enum HeroSelectAction {
     Back,
     Class(HeroClass),
+    PracticeFilter(Option<Role>),
+    PracticeSkin(i8),
     Avatar(String),
     Sprite(String),
     LockIn(Team),
+}
+
+#[derive(Default, Resource)]
+struct PracticePickerState {
+    active: bool,
+    filter: Option<Role>,
+    skin_index: usize,
+    skins: Vec<&'static str>,
+}
+
+impl PracticePickerState {
+    fn select_hero(&mut self, class: HeroClass) {
+        // The current practice catalog ships one admitted skin per hero.
+        self.skins.clear();
+        self.skins.push(class.default_avatar_slug());
+        self.skin_index = 0;
+    }
+
+    fn skin_count(&self) -> usize {
+        self.skins.len()
+    }
+
+    fn selected_skin(&self) -> Option<&'static str> {
+        self.skins.get(self.skin_index).copied()
+    }
+
+    fn step_skin(&mut self, direction: i8) {
+        let count = self.skin_count();
+        if count > 1 {
+            self.skin_index = (self.skin_index as isize + isize::from(direction.signum()))
+                .rem_euclid(count as isize) as usize;
+        }
+    }
+
+    fn join_avatar<'a>(
+        &self,
+        selection: &'a TeamSelection,
+        sandbox: bool,
+        offline: bool,
+    ) -> Option<&'a str> {
+        self.active
+            .then(|| self.selected_skin())
+            .flatten()
+            .or_else(|| selection.join_avatar(sandbox, offline))
+    }
 }
 
 #[derive(Resource)]
@@ -190,6 +241,7 @@ pub struct TeamSelectPlugin;
 impl Plugin for TeamSelectPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TeamSelection>()
+            .init_resource::<PracticePickerState>()
             .init_resource::<AvatarThumbnails>()
             .add_ui_action::<HeroSelectAction>()
             // Thumbnails are loaded up front so the collection and the profile
@@ -209,10 +261,14 @@ impl Plugin for TeamSelectPlugin {
                     // Before the network send: the join written by a lock-in is
                     // committed in the same frame, so the search screen never
                     // opens on an uncommitted join.
+                    practice_input::practice_skin_input
+                        .after(UiSet::Dispatch)
+                        .before(team_select_ui_system),
                     team_select_ui_system
                         .after(UiSet::Dispatch)
                         .before(crate::net::ClientNetPipeline::SendCommands),
                     sync_hero_panel.after(team_select_ui_system),
+                    practice_picker::sync_selection.after(team_select_ui_system),
                     sync_hero_select_status,
                     apply_phone_copy,
                 )
@@ -228,7 +284,7 @@ impl Plugin for TeamSelectPlugin {
             .add_systems(Update, (autojoin_from_env, sync_practice_picker));
         app.add_systems(
             PostUpdate,
-            layout_spacious_picker
+            (layout_spacious_picker, practice_picker::layout)
                 .after(crate::mobile_ui::MobileUiLayout)
                 .before(bevy::ui::UiSystems::Layout)
                 .run_if(in_state(AppScreen::HeroSelect)),
@@ -392,6 +448,7 @@ fn update_sprite_selection(selection: &mut TeamSelection, requested: &str) -> bo
 
 fn setup_team_select_ui(
     mut selection: ResMut<TeamSelection>,
+    mut practice: ResMut<PracticePickerState>,
     visual_mode: Res<PlayerVisualMode>,
     sprite_assets: Res<SpriteVisualAssets>,
     asset_server: Res<AssetServer>,
@@ -404,21 +461,35 @@ fn setup_team_select_ui(
     // Entering the picker always means "not committed yet", even when the
     // player backed out of a queue with a team already chosen.
     selection.team = None;
+    let sandbox = crate::sandbox::requested();
+    *practice = PracticePickerState::default();
+    practice.active = session.is_offline()
+        && !session.is_aram()
+        && !sandbox
+        && *visual_mode == PlayerVisualMode::Models3d;
+    if practice.active {
+        practice.select_hero(selection.hero_class);
+    }
     load_avatar_thumbnails(&asset_server, *visual_mode, &mut thumbnails);
-    if let Some(slug) = selection.join_avatar(crate::sandbox::requested(), session.is_offline()) {
+    if let Some(slug) = practice.join_avatar(&selection, sandbox, session.is_offline()) {
         preview.show_portrait(slug);
     } else {
         preview.slug = None;
     }
     let image = preview.image.clone();
-    spawn_team_select_ui(
-        &mut commands,
-        &selection,
-        *visual_mode,
-        &sprite_assets,
-        image,
-        is_compact(&windows),
-    );
+    let compact = is_compact(&windows);
+    if practice.active {
+        practice_picker::spawn(&mut commands, &selection, &thumbnails, image, compact);
+    } else {
+        spawn_team_select_ui(
+            &mut commands,
+            &selection,
+            *visual_mode,
+            &sprite_assets,
+            image,
+            compact,
+        );
+    }
 }
 
 /// A short window gets the compact picker layout.
@@ -1051,6 +1122,7 @@ fn sync_hero_select_status(
 fn sync_hero_panel(
     selection: Res<TeamSelection>,
     session: Res<ClientSession>,
+    practice: Res<PracticePickerState>,
     locale: Option<Res<Locale>>,
     mut preview: ResMut<crate::frontend::preview::AvatarPreview>,
     mut names: Query<&mut Text, (With<HeroPanelAvatarName>, Without<HeroPanelClassName>)>,
@@ -1060,9 +1132,14 @@ fn sync_hero_panel(
         (Without<HeroPanelAvatarName>, Without<HeroPanelClassName>),
     >,
 ) {
-    let slug = selection.join_avatar(crate::sandbox::requested(), session.is_offline());
+    let slug = practice.join_avatar(
+        &selection,
+        crate::sandbox::requested(),
+        session.is_offline(),
+    );
     if !selection.is_changed()
         && !session.is_changed()
+        && !practice.is_changed()
         && !locale_changed(&locale)
         && preview.slug.as_deref() == slug
     {
@@ -1465,6 +1542,7 @@ fn team_select_ui_system(
     mut commands: Commands,
     client_session: Res<ClientSession>,
     mut selection: ResMut<TeamSelection>,
+    mut practice: ResMut<PracticePickerState>,
     mut activated: MessageReader<Activated<HeroSelectAction>>,
     mut styles: Query<(&UiAction<HeroSelectAction>, &mut ButtonStyle)>,
     overlay_query: Query<Entity, With<TeamSelectRoot>>,
@@ -1494,8 +1572,21 @@ fn team_select_ui_system(
                 if client_session.is_aram() && !common::offline::ARAM_CLASSES.contains(class) {
                     continue;
                 }
+                if practice.active && selection.hero_class != *class {
+                    practice.select_hero(*class);
+                }
                 selection.pick_class(*class);
                 selection_changed = true;
+            }
+            HeroSelectAction::PracticeFilter(role) => {
+                if practice.active && practice.filter != *role {
+                    practice.filter = *role;
+                }
+            }
+            HeroSelectAction::PracticeSkin(direction) => {
+                if practice.active && practice.skin_count() > 1 {
+                    practice.step_skin(*direction);
+                }
             }
             HeroSelectAction::Avatar(slug) => {
                 if !combat_avatar_available(selection.hero_class, slug) {
@@ -1520,13 +1611,17 @@ fn team_select_ui_system(
                 {
                     continue;
                 }
+                let sandbox = crate::sandbox::requested();
+                let offline = client_session.is_offline();
+                let avatar = practice.join_avatar(&selection, sandbox, offline);
                 let (join, next_screen) = match lock_in(
                     *team,
                     &selection,
                     client_session.join_in_flight(),
                     client_session.state(),
-                    crate::sandbox::requested(),
-                    client_session.is_offline(),
+                    sandbox,
+                    offline,
+                    practice.active.then(|| practice.selected_skin()).flatten(),
                 ) {
                     LockIn::Ignore => continue,
                     LockIn::Reconnect => {
@@ -1539,7 +1634,6 @@ fn team_select_ui_system(
                     }
                     LockIn::Join { command, screen } => (command, screen),
                 };
-                selection.team = Some(*team);
                 // A new attempt: the previous failure is no longer the story.
                 if let Some(notice) = notice.as_deref_mut() {
                     notice.0 = None;
@@ -1548,9 +1642,10 @@ fn team_select_ui_system(
                     "[omoba:cli] event=join_request team={:?} class={} avatar={:?} character={:?}",
                     team,
                     selection.hero_class.id(),
-                    selection.join_avatar(crate::sandbox::requested(), client_session.is_offline()),
+                    avatar,
                     selection.character
                 );
+                selection.team = Some(*team);
                 command_writer.write(join);
                 if let Ok(overlay) = overlay_query.single() {
                     commands
@@ -1606,6 +1701,7 @@ fn lock_in(
     connection: ClientConnectionState,
     sandbox: bool,
     offline: bool,
+    practice_skin: Option<&str>,
 ) -> LockIn {
     if join_in_flight {
         return LockIn::Ignore;
@@ -1619,7 +1715,9 @@ fn lock_in(
     } else {
         selection.effective_handheld()
     };
-    let avatar = selection.join_avatar(sandbox, offline).map(str::to_owned);
+    let avatar = practice_skin
+        .or_else(|| selection.join_avatar(sandbox, offline))
+        .map(str::to_owned);
     let command = if sandbox || offline {
         NetworkCommand::Join {
             handheld,
@@ -1774,6 +1872,7 @@ fn layout_spacious_picker(
     scale: Res<UiScale>,
     session: Res<ClientSession>,
     selection: Res<TeamSelection>,
+    practice: Res<PracticePickerState>,
     mobile: Option<Res<crate::mobile_controls::MobileControls>>,
     mut nodes: Query<(
         Option<&Name>,
@@ -1783,6 +1882,9 @@ fn layout_spacious_picker(
         &mut Node,
     )>,
 ) {
+    if practice.active {
+        return;
+    }
     let Ok(window) = windows.single() else {
         return;
     };
@@ -2173,7 +2275,15 @@ mod tests {
         let connected = ClientConnectionState::Connected;
         for (sandbox, offline) in [(false, false), (true, false), (false, true)] {
             assert!(matches!(
-                lock_in(Team::Blue, &selection, true, connected, sandbox, offline),
+                lock_in(
+                    Team::Blue,
+                    &selection,
+                    true,
+                    connected,
+                    sandbox,
+                    offline,
+                    None
+                ),
                 LockIn::Ignore
             ));
             assert!(
@@ -2184,7 +2294,8 @@ mod tests {
                         true,
                         ClientConnectionState::Disconnected,
                         sandbox,
-                        offline
+                        offline,
+                        None
                     ),
                     LockIn::Ignore
                 ),
@@ -2197,14 +2308,15 @@ mod tests {
                     false,
                     ClientConnectionState::Disconnected,
                     sandbox,
-                    offline
+                    offline,
+                    None
                 ),
                 LockIn::Reconnect
             ));
         }
 
         let LockIn::Join { command, screen } =
-            lock_in(Team::Blue, &selection, false, connected, false, false)
+            lock_in(Team::Blue, &selection, false, connected, false, false, None)
         else {
             panic!("online lock-in joins");
         };
@@ -2222,9 +2334,15 @@ mod tests {
         ));
 
         for (sandbox, expected) in [(true, AppScreen::InMatch), (false, AppScreen::Searching)] {
-            let LockIn::Join { command, screen } =
-                lock_in(Team::Blue, &selection, false, connected, sandbox, !sandbox)
-            else {
+            let LockIn::Join { command, screen } = lock_in(
+                Team::Blue,
+                &selection,
+                false,
+                connected,
+                sandbox,
+                !sandbox,
+                None,
+            ) else {
                 panic!("sandbox and offline lock-ins join");
             };
             assert_eq!(screen, expected);
@@ -2239,6 +2357,69 @@ mod tests {
                 } if a == HeroClass::Mage.default_avatar_slug()
             ));
         }
+    }
+
+    #[test]
+    fn practice_picker_uses_the_same_admitted_skin_for_preview_and_join() {
+        for hero in HeroClass::ALL {
+            let selection = TeamSelection {
+                hero_class: hero,
+                avatar: Some("agnes".into()),
+                ..default()
+            };
+            let mut practice = PracticePickerState {
+                active: true,
+                ..default()
+            };
+            practice.select_hero(hero);
+            practice.step_skin(-1);
+            practice.step_skin(1);
+            let slug = hero.default_avatar_slug();
+            assert_eq!(practice.skin_count(), 1);
+            assert_eq!(practice.join_avatar(&selection, false, true), Some(slug));
+            assert!(included_practice_avatar(slug));
+            assert_eq!(
+                omoba_passport::avatars::match_avatar_slug(hero, Some(slug)),
+                slug
+            );
+            let LockIn::Join { command, .. } = lock_in(
+                Team::Green,
+                &selection,
+                false,
+                ClientConnectionState::Connected,
+                false,
+                true,
+                practice.selected_skin(),
+            ) else {
+                panic!("practice hero can join");
+            };
+            assert!(matches!(
+                command,
+                NetworkCommand::Join { hero_class, avatar: Some(avatar), .. }
+                    if hero_class == hero && avatar == slug
+            ));
+            assert_eq!(selection.avatar.as_deref(), Some("agnes"));
+        }
+    }
+
+    #[test]
+    fn practice_picker_skin_carousel_wraps_and_resets_on_hero_change() {
+        let mut practice = PracticePickerState {
+            active: true,
+            skins: vec!["classic", "forest", "sunrise"],
+            ..default()
+        };
+        practice.step_skin(-1);
+        assert_eq!(practice.selected_skin(), Some("sunrise"));
+        practice.step_skin(1);
+        assert_eq!(practice.selected_skin(), Some("classic"));
+        practice.step_skin(1);
+        assert_eq!(practice.selected_skin(), Some("forest"));
+        practice.select_hero(HeroClass::Ranger);
+        assert_eq!(
+            practice.selected_skin(),
+            Some(HeroClass::Ranger.default_avatar_slug())
+        );
     }
 
     #[test]
@@ -2422,6 +2603,7 @@ mod tests {
 
         // The live layout filters the mounted tiles as players switch classes.
         app.init_resource::<ClientSession>()
+            .init_resource::<PracticePickerState>()
             .init_resource::<UiScale>()
             .add_systems(PostUpdate, layout_spacious_picker);
         app.update();
@@ -2582,6 +2764,7 @@ mod tests {
             .init_state::<AppScreen>()
             .insert_resource(session)
             .init_resource::<TeamSelection>()
+            .init_resource::<PracticePickerState>()
             .init_resource::<crate::frontend::JoinNotice>()
             .add_message::<NetworkCommand>()
             .add_message::<SessionUiCommand>()

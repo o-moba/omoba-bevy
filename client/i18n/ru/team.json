@@ -1,6 +1,13 @@
 {
   "team.back": "Назад",
   "team.title": "Выберите героя",
+  "team.practice.title": "Офлайн-тренировка",
+  "team.practice.all": "Все",
+  "team.practice.adc": "Стрелок",
+  "team.practice.skin": "Скин",
+  "team.practice.skin_default": "Базовый",
+  "team.practice.previous_skin": "Предыдущий скин",
+  "team.practice.next_skin": "Следующий скин",
   "team.section.class": "01 ВЫБЕРИТЕ КЛАСС",
   "team.section.class_phone": "01 КЛАСС",
   "team.section.avatar": "02 ВЫБЕРИТЕ АВАТАРА",

@@ -377,7 +377,11 @@ impl Pool {
                         .is_some_and(|at| at.elapsed() >= FIRST_STATUS_DEADLINE)
                     || slot.status.as_ref().is_some_and(|s| {
                         matches!(s.phase, Phase::Ready | Phase::Forming)
-                            && now > slot.manifest.join_deadline_ms + JOIN_DEADLINE_GRACE_MS
+                            && now
+                                > slot
+                                    .manifest
+                                    .round_start_deadline_ms()
+                                    .saturating_add(JOIN_DEADLINE_GRACE_MS)
                     }));
             if wedged && let Some(child) = slot.child.as_mut() {
                 let _ = child.kill();
