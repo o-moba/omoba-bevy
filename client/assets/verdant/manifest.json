@@ -10,23 +10,23 @@
     {
       "id": "environment",
       "path": "environment.glb",
-      "sha256": "c7149011b05fb544a140512729604eb66058706842b78172b72c273def267c8e",
-      "bytes": 3654576,
-      "nodes": 509,
-      "meshes": 422,
-      "primitives": 452,
-      "materials": 20,
+      "sha256": "b1b5d4984e4d880d60f1f162def47919b9e332d88957a695a8b9a4cfe7c55f5d",
+      "bytes": 4993268,
+      "nodes": 510,
+      "meshes": 423,
+      "primitives": 458,
+      "materials": 30,
       "source": "art/verdant-confluence/exports/verdant-confluence.glb"
     },
     {
       "id": "foliage",
       "path": "foliage.glb",
-      "sha256": "6c44678f30713f3aa64557ac9e3655c410fdd82d9c5fc0e1115ed1cd9d0d1a73",
-      "bytes": 3856584,
+      "sha256": "825679e0ff197aa294e4cf83f5bf8484d1d300e9274e89210dd3dbe6d97fddee",
+      "bytes": 5259520,
       "nodes": 1792,
-      "meshes": 13,
-      "primitives": 55,
-      "materials": 20,
+      "meshes": 21,
+      "primitives": 75,
+      "materials": 21,
       "source": "art/verdant-confluence/exports/verdant-confluence.glb"
     },
     {
@@ -1496,7 +1496,9 @@
     "Recover three disconnected armillary rings as independently animated NexusOrbit nodes around their shared crystal pivot; preserve all source triangles, normals and materials.",
     "Runtime sanctuaries rotate 45 degrees around Y to clear original diagonal spawn points.",
     "Reduce decorative reed height by 50% and grass-fan height by 35% around their ground pivots; preserve XZ footprints and all solid geometry.",
-    "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets."
+    "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets.",
+    "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, and crossing inlays to the original terrain.",
+    "Reuse the project-authored Shard Causeway flower and plant kit to dress selected Verdant crowns and understory with original root pivots and solid meshes."
   ],
   "layout": {
     "half_extent": 108.54951288348659,
