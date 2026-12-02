@@ -859,6 +859,89 @@ fn ui_ready(world: &mut World, id: &str) -> bool {
         })
 }
 
+fn drive_practice_picker(world: &mut World, qa: &mut Qa, screen: AppScreen) {
+    use crate::frontend::preview::{AvatarPreview, PreviewStatus};
+    use crate::net::{NetworkAvatar, NetworkHeroClass};
+    use shared::HeroClass;
+
+    const SCREENSHOT: &str = "practice-picker.png";
+    let ranger = HeroClass::Ranger;
+    let age = qa.since.elapsed();
+    let advance = match qa.stage {
+        0 if screen == AppScreen::Home && ui_ready(world, "HomeOfflinePractice") => {
+            press(world, "HomeOfflinePractice")
+        }
+        1 if screen == AppScreen::HeroSelect
+            && HeroClass::ALL
+                .into_iter()
+                .all(|class| ui_ready(world, &format!("ClassButton-{}", class.id()))) =>
+        {
+            press(world, "PracticeRole-Carry")
+        }
+        2 if ui_ready(world, "ClassButton-ranger")
+            && !ui_ready(world, "ClassButton-mage")
+            && world.resource::<crate::team::TeamSelection>().hero_class
+                == HeroClass::default() =>
+        {
+            press(world, "ClassButton-ranger")
+        }
+        3 if world.resource::<crate::team::TeamSelection>().hero_class == ranger => {
+            press(world, "PracticeRole-All")
+        }
+        4 if age > Duration::from_millis(400) && ui_ready(world, "ClassButton-mage") => {
+            let skin_label_matches = world
+                .query::<(&crate::ui::TestId, &Text)>()
+                .iter(world)
+                .any(|(id, text)| id.as_str() == "PracticeSkinName" && text.0 == "Olive Ranger");
+            let preview = world.resource::<AvatarPreview>();
+            if skin_label_matches
+                && preview.slug.as_deref() == Some(ranger.default_avatar_slug())
+                && matches!(
+                    preview.status,
+                    PreviewStatus::Ready | PreviewStatus::NoAnimations
+                )
+            {
+                capture(world, qa, SCREENSHOT);
+                true
+            } else {
+                false
+            }
+        }
+        5 if qa.completed_captures.contains(SCREENSHOT) => press(world, "FindMatchButton"),
+        6 if screen == AppScreen::InMatch && world.resource::<ClientSession>().join_confirmed() => {
+            let selected_hero_joined = world
+                .query_filtered::<(&NetworkHeroClass, &NetworkAvatar), With<Player>>()
+                .single(world)
+                .is_ok_and(|(class, skin)| {
+                    class.0 == ranger && skin.0.as_deref() == Some(ranger.default_avatar_slug())
+                });
+            if selected_hero_joined {
+                std::fs::write(
+                    qa.directory.join("result.json"),
+                    serde_json::json!({
+                        "pass": true,
+                        "roster_count": HeroClass::ALL.len(),
+                        "role_filter": "ADC",
+                        "joined_class": ranger.id(),
+                        "joined_skin": ranger.default_avatar_slug(),
+                        "skin_label": "Olive Ranger",
+                        "screenshot": SCREENSHOT,
+                    })
+                    .to_string(),
+                )
+                .expect("practice picker QA result");
+                world.write_message(AppExit::Success);
+            }
+            false
+        }
+        _ => false,
+    };
+    if advance {
+        qa.stage += 1;
+        qa.since = Instant::now();
+    }
+}
+
 fn gameplay_ready(world: &mut World, require_mobile: bool) -> bool {
     let mobile = world.resource::<crate::mobile_controls::MobileControls>();
     let session = world.resource::<ClientSession>();
@@ -1444,7 +1527,8 @@ fn drive(world: &mut World) {
     let Some(mut qa) = world.remove_resource::<Qa>() else {
         return;
     };
-    if qa.started.elapsed() > Duration::from_secs(180) {
+    let picker_only = std::env::var("OMOBA_OFFLINE_PICKER_QA_ONLY").as_deref() == Ok("1");
+    if qa.started.elapsed() > Duration::from_secs(if picker_only { 65 } else { 180 }) {
         std::fs::write(
             qa.directory.join("result.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -1494,6 +1578,11 @@ fn drive(world: &mut World) {
         }
     }
     let screen = *world.resource::<State<AppScreen>>().get();
+    if picker_only {
+        drive_practice_picker(world, &mut qa, screen);
+        world.insert_resource(qa);
+        return;
+    }
     // First-run accounts show the normal controls guide after admission.
     // Dismiss it through its production button before attempting gameplay.
     if qa.stage == 5

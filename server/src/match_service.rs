@@ -2500,14 +2500,16 @@ impl ServerRuntime {
         let nobody_came = !worker.saw_human
             && !recovery
             && now.saturating_duration_since(worker.booted_at) >= NO_SHOW_ABORT;
+        let deadline = if worker.manifest.preference.rated() {
+            self.allocated_prestart_deadline_ms()
+                .unwrap_or(worker.manifest.join_deadline_ms)
+        } else {
+            worker.manifest.join_deadline_ms.saturating_add(60_000)
+        };
         let abort = worker.aborted
             || recovery
             || (self.match_started_at.is_none()
-                && (worker.cancelled()
-                    || nobody_came
-                    || (unix_ms() > worker.manifest.join_deadline_ms
-                        && worker.manifest.preference.rated())
-                    || unix_ms() > worker.manifest.join_deadline_ms.saturating_add(60_000)));
+                && (worker.cancelled() || nobody_came || unix_ms() > deadline));
         if abort {
             self.finish_career_round(shared::career::MatchOutcome::Abandoned, None, now);
         }
