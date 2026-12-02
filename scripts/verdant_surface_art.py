@@ -85,6 +85,7 @@ def material_maps(document, binary):
     return {
         "lane": finish("sandstone lane", generated["sandstone"], "F1E9E3", .87),
         "plaza": finish("slate sanctuary paving", generated["sandstone"], "AFC6E3", .88),
+        "clearing": finish("weathered camp floor", generated["sandstone"], "A89781", .94),
         "meadow": finish("meadow sunlight", generated["meadow"], "FEF7E4", .93),
         "meadow_shadow": finish("meadow shade", generated["meadow"], "E7E9D9", .94),
         "meadow_light": finish("meadow verge", generated["meadow"], "FFFDE9", .94),
@@ -191,6 +192,43 @@ def bridge_inlays(document, binary, bridge, amber):
     bridge["children"].append(node_index)
 
 
+def add_shore_stones(document, binary):
+    # The gameplay channel ends at 7.5 authored meters, followed by a shallow
+    # 1.5m bank cap. Small rock groups break that edge around the mid crossing.
+    rock_tones = (
+        ("wet shale", "454D50"),
+        ("bank granite", "62696A"),
+        ("sunlit bank gravel", "858780"),
+        ("shale stratum", "535963"),
+        ("bank moss", "596446"),
+        ("stone lichen", "768169"),
+    )
+    materials = tuple(material(document, f"Verdant / {name}", color) for name, color in rock_tones)
+    shapes = Masonry()
+    rng = random.Random(87241)
+    diagonal = math.sqrt(.5)
+    for bank in (-1, 1):
+        for direction in (-1, 1):
+            for anchor in (9.75, 13.0, 17.8, 25.4, 32.5):
+                start = direction * (anchor + rng.uniform(-.45, .45))
+                verge = bank * rng.uniform(8.05, 9.10)
+                size = rng.uniform(.66, 1.10)
+                for along_delta, bank_delta, scale in (
+                    (0, 0, 1), (-.95, .42, .58), (.81, .22, .72),
+                    (.54, -.52, .62), (-.32, -.78, .49), (1.25, -.16, .43),
+                ):
+                    along = start + direction * along_delta
+                    across = verge + bank * bank_delta
+                    x, z = (along - across) * diagonal, (-along - across) * diagonal
+                    radius = size * scale
+                    shapes.rock(x, z, radius, radius * rng.uniform(.63, .93), radius * .36,
+                                materials, rng, base=-.065)
+    name = "Verdant / low riverbank stones"
+    document["scenes"][0]["nodes"].append(len(document["nodes"]))
+    document["nodes"].append({"name": name, "mesh": len(document["meshes"])})
+    document["meshes"].append({"name": name, "primitives": shapes.export(document, binary)})
+
+
 def apply_surface_art(document, binary, read):
     maps = material_maps(document, binary)
     amber = material(document, "Verdant / amber lantern glass", "FBC580", "FFB352", brightness=2.3)
@@ -224,4 +262,9 @@ def apply_surface_art(document, binary, read):
             elif original == "VC / worn ceremonial paving":
                 style = "plaza" if name.startswith("Base ") else "lane"
                 assign_texture(document, binary, primitive, maps[style], "stone", read)
+            elif name.startswith(("River crossing / corner watergate", "Boss / stone dial")):
+                assign_texture(document, binary, primitive, maps["plaza"], "stone", read)
+            elif name.startswith("Camp ") and " / clearing" in name:
+                assign_texture(document, binary, primitive, maps["clearing"], "stone", read)
+    add_shore_stones(document, binary)
     document["buffers"][0]["byteLength"] = len(binary)
