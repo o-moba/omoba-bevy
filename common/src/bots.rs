@@ -947,6 +947,7 @@ mod motion_tests {
 /// combatants only move when actually overlapping, so avoidance cannot make an
 /// otherwise settled attack stance oscillate.
 fn steer_bot_step(
+    nav: &shared::navigation::NavigationMap,
     id: u64,
     origin: [f32; 2],
     desired: [f32; 2],
@@ -971,7 +972,6 @@ fn steer_bot_step(
     } else {
         max_step.min(distance)
     };
-    let nav = shared::navigation::world_navigation();
     let straight = clip_hero_step(
         origin,
         [
@@ -1484,6 +1484,21 @@ impl CombatHost<'_> {
             .copied()
             .filter(|p| p.hero.identity.team == team)
             .collect();
+        if self.world.map_layout.is_aram() {
+            let composition = [
+                (HeroClass::Warrior, Lane::Mid, false, Role::Solo),
+                (HeroClass::Ranger, Lane::Mid, false, Role::Carry),
+                (HeroClass::Cleric, Lane::Mid, false, Role::Support),
+            ];
+            return composition
+                .into_iter()
+                .find(|(class, ..)| {
+                    !teammates
+                        .iter()
+                        .any(|p| p.hero.identity.hero_class == *class)
+                })
+                .unwrap_or(composition[teammates.len() % composition.len()]);
+        }
         let (fallback, lane, jungle, role) = BOT_COMPOSITION
             .into_iter()
             .find(|(_, _, _, role)| !teammates.iter().any(|p| p.draft.role == *role))
@@ -1663,6 +1678,7 @@ impl CombatHost<'_> {
         if !matches!(self.world.game_state, GameState::Running) || dt <= 0.0 {
             return;
         }
+        let nav = self.world.map_layout.navigation();
         let mut addresses: Vec<_> = self.bots.controllers.keys().copied().collect();
         addresses.sort_unstable();
         let mut discs: Vec<_> = self
@@ -1728,8 +1744,7 @@ impl CombatHost<'_> {
                         from[0] + (goal[0] - from[0]) / distance * step,
                         from[1] + (goal[1] - from[1]) / distance * step,
                     ];
-                    let clipped =
-                        shared::navigation::world_navigation().clip_movement(from, desired);
+                    let clipped = nav.clip_movement(from, desired);
                     let clipped = shared::navigation::clip_discs(from, clipped, &discs);
                     let dummy = self.world.players.get_mut(&addr).unwrap();
                     dummy.hero.x = clipped[0];
@@ -1778,8 +1793,7 @@ impl CombatHost<'_> {
                             origin[0] + dx / distance * step,
                             origin[1] + dz / distance * step,
                         ];
-                        let next =
-                            shared::navigation::world_navigation().clip_movement(origin, desired);
+                        let next = nav.clip_movement(origin, desired);
                         let next = shared::navigation::clip_discs(origin, next, &discs);
                         handle_transform_request_with_structures(
                             self.world.players.get_mut(&addr).unwrap(),
@@ -2417,11 +2431,7 @@ impl CombatHost<'_> {
                 {
                     controller.next_route = now + ROUTE_INTERVAL;
                     controller.goal = Some(destination);
-                    let route = shared::navigation::world_navigation().plan_route(
-                        origin,
-                        destination,
-                        &safe_discs,
-                    );
+                    let route = nav.plan_route(origin, destination, &safe_discs);
                     sim_probe::record(|| sim_probe::Event::Route {
                         bot: addr,
                         found: route.is_some(),
@@ -2441,11 +2451,7 @@ impl CombatHost<'_> {
                     desired = point;
                 } else if !arrived
                     && (goal_changed || !controller.unreachable)
-                    && shared::navigation::world_navigation().segment_clear_with_discs(
-                        origin,
-                        destination,
-                        &discs,
-                    )
+                    && nav.segment_clear_with_discs(origin, destination, &discs)
                 {
                     // Until the next plan, walk a clear line straight to the
                     // destination. The turret clip below still stops the
@@ -2470,7 +2476,7 @@ impl CombatHost<'_> {
             let step = hero_stats::move_speed(&self.world.players[&addr])
                 * self.world.players[&addr].hero.skills.movement(now)
                 * dt;
-            let accepted = steer_bot_step(id, origin, desired, step, &others, &discs);
+            let accepted = steer_bot_step(nav, id, origin, desired, step, &others, &discs);
             let accepted = shared::navigation::clip_discs(origin, accepted, &danger);
             let movement = [accepted[0] - origin[0], accepted[1] - origin[1]];
             if movement[0].hypot(movement[1]) > 0.000_1 {
