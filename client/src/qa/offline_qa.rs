@@ -82,6 +82,8 @@ impl Plugin for OfflineQaPlugin {
                 moved: 0.0,
                 opening_hotbar: None,
                 desktop: crate::platform::ui_profile() == crate::platform::UiProfile::Desktop,
+                bridge_view: role == Some(shared::HeroClass::Ranger)
+                    && std::env::var("OMOBA_ARAM_SMOKE_BRIDGE").as_deref() == Ok("1"),
                 haste_acknowledged: false,
                 dash_sequence: 0,
                 dash_from: Vec2::ZERO,
@@ -168,6 +170,7 @@ struct AramQa {
     moved: f32,
     opening_hotbar: Option<[&'static str; 4]>,
     desktop: bool,
+    bridge_view: bool,
     haste_acknowledged: bool,
     dash_sequence: u64,
     dash_from: Vec2,
@@ -491,8 +494,12 @@ fn drive_aram(world: &mut World) {
     } else {
         [852, 393]
     };
-    let opening = if qa.role.is_some() { 26.0 } else { 17.0 };
-    let evidence_distance = if qa.role.is_some() { 23.0 } else { 8.0 };
+    // Walk closer for the opt-in art capture, using the normal follow camera.
+    let (opening, evidence_distance) = match (qa.bridge_view, qa.role) {
+        (true, _) => (40.0, 38.0),
+        (false, Some(_)) => (26.0, 23.0),
+        (false, None) => (17.0, 8.0),
+    };
     let advanced = match qa.step {
         0 => {
             if let Ok(mut window) = world
