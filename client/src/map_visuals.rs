@@ -1,6 +1,6 @@
 //! Local map cosmetics bound to authored instance roots, never simulation state.
 mod aram_river;
-mod river;
+pub(crate) mod river;
 
 use std::collections::{HashMap, HashSet};
 
