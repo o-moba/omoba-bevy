@@ -30,6 +30,37 @@ const MAX_HITS: usize = 96;
 const MAX_NUMBERS: usize = 48;
 const NUMBER_LIFETIME: f32 = 0.95;
 
+fn healing_amount(event: &CombatEvent) -> Option<f32> {
+    event.healing.filter(|amount| {
+        event.target.kind == CombatEntityKind::Player && amount.is_finite() && *amount > 0.0
+    })
+}
+
+fn healing_burst(id: u64, origin: Vec3) -> Vec<ParticleSpec> {
+    use crate::game_vfx::{Curve, ParticleSource, Tint};
+    (0..8)
+        .map(|index| {
+            let angle = index as f32 * std::f32::consts::TAU / 8.0;
+            let radial = Vec3::new(angle.cos(), 0.0, angle.sin());
+            ParticleSpec {
+                event_id: id,
+                origin: origin + radial * 0.7 - Vec3::Y * 0.55,
+                velocity: Vec3::Y * 2.8 + radial * 0.4,
+                delay: (index % 3) as f32 * 0.045,
+                lifetime: 0.62,
+                size: 0.44,
+                color: Tint {
+                    color: Color::srgb(0.28, 1.0, 0.44),
+                    gain: 2.0,
+                },
+                curve: Curve::Grow,
+                source: ParticleSource::Impact,
+                ..ParticleSpec::BASE
+            }
+        })
+        .collect()
+}
+
 fn vital_break(event: &CombatEvent, target_visible: bool) -> bool {
     event.near_lethal
         && target_visible
@@ -92,7 +123,9 @@ impl HitCursor {
             }
             if !event.amount.is_finite()
                 || event.amount < 0.0
-                || (event.amount == 0.0 && !event.area_impact.is_some_and(|area| area.valid()))
+                || (event.amount == 0.0
+                    && !event.area_impact.is_some_and(|area| area.valid())
+                    && healing_amount(event).is_none())
                 || !Vec3::new(event.x, event.y, event.z).is_finite()
                 || event.target.kind == CombatEntityKind::Unknown
             {
@@ -253,6 +286,9 @@ fn hit_burst(
 /// The strike a receipt belongs to: the hero and the action that dealt it. The pop of a
 /// detonated mark is not part of the strike that set it off.
 fn strike(event: &CombatEvent) -> Option<(u64, u8, bool)> {
+    if event.healing.is_some() {
+        return None;
+    }
     let slot = event
         .action_slot
         .filter(|_| event.source.kind == CombatEntityKind::Player)?;
@@ -492,8 +528,27 @@ fn collect_hits(
     }
     let crowds = strike_crowds(&mut events);
     for event in events {
-        let position = Vec3::new(event.x, event.y, event.z);
+        let healing = healing_amount(&event);
+        let mut position = Vec3::new(event.x, event.y, event.z);
+        if healing.is_some() {
+            // Attach the start of the cue to the recipient's rendered position.
+            if let Some((_, target, _)) = positions
+                .iter()
+                .find(|(id, _, visible)| id.0 == event.target.id && visible.get())
+            {
+                position = target.translation + Vec3::Y * common::balance::AIM_HEIGHT;
+            }
+        }
         if !on_screen(position) {
+            continue;
+        }
+        if let Some(amount) = healing {
+            out.confirmed
+                .write(ConfirmedBurst(healing_burst(event.id, position)));
+            if number_count < MAX_NUMBERS {
+                spawn_number(&mut commands, &event, position, local_id.0, amount, true);
+                number_count += 1;
+            }
             continue;
         }
         let source = source_of(&event);
@@ -623,52 +678,75 @@ fn collect_hits(
         if number_count >= MAX_NUMBERS {
             continue;
         }
-        let incoming =
-            event.target.kind == CombatEntityKind::Player && event.target.id == local_id.0;
-        let outgoing =
-            event.source.kind == CombatEntityKind::Player && event.source.id == local_id.0;
-        let color = if incoming {
-            Color::srgb(1.0, 0.28, 0.23)
-        } else if outgoing {
-            Color::srgb(1.0, 0.9, 0.45)
-        } else {
-            Color::srgb(0.85, 0.9, 1.0)
-        };
-        let text = if event.amount < 1.0 {
-            format!("{:.1}", event.amount)
-        } else {
-            format!("{:.0}", event.amount)
-        };
-        commands.spawn((
-            Name::new("ConfirmedDamageNumber"),
-            DamageNumber {
-                #[cfg(feature = "qa")]
-                event_id: event.id,
-                position,
-                age: 0.0,
-                lane: (event.id % 5) as f32 - 2.0,
-                color,
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                display: Display::None,
-                ..default()
-            },
-            Text::new(text),
-            TextFont {
-                font_size: (if outgoing || incoming { 23.0 } else { 16.0 }).into(),
-                ..default()
-            },
-            TextColor(color),
-            TextShadow {
-                offset: Vec2::splat(1.0),
-                color: Color::srgba(0.0, 0.0, 0.0, 0.8),
-            },
-            FocusPolicy::Pass,
-            ZIndex(45),
-        ));
+        spawn_number(
+            &mut commands,
+            &event,
+            position,
+            local_id.0,
+            event.amount,
+            false,
+        );
         number_count += 1;
     }
+}
+
+fn spawn_number(
+    commands: &mut Commands,
+    event: &CombatEvent,
+    position: Vec3,
+    local_id: u64,
+    amount: f32,
+    healing: bool,
+) {
+    let incoming = event.target.kind == CombatEntityKind::Player && event.target.id == local_id;
+    let outgoing = event.source.kind == CombatEntityKind::Player && event.source.id == local_id;
+    let color = if healing {
+        Color::srgb(0.45, 1.0, 0.55)
+    } else if incoming {
+        Color::srgb(1.0, 0.28, 0.23)
+    } else if outgoing {
+        Color::srgb(1.0, 0.9, 0.45)
+    } else {
+        Color::srgb(0.85, 0.9, 1.0)
+    };
+    let units = if amount < 1.0 {
+        format!("{amount:.1}")
+    } else {
+        format!("{amount:.0}")
+    };
+    let text = if healing { format!("+{units}") } else { units };
+    commands.spawn((
+        Name::new(if healing {
+            "ConfirmedHealNumber"
+        } else {
+            "ConfirmedDamageNumber"
+        }),
+        DamageNumber {
+            #[cfg(feature = "qa")]
+            event_id: event.id,
+            position,
+            age: 0.0,
+            lane: (event.id % 5) as f32 - 2.0,
+            color,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            ..default()
+        },
+        Text::new(text),
+        TextFont {
+            font_size: (if outgoing || incoming { 23.0 } else { 16.0 }).into(),
+            ..default()
+        },
+        TextColor(color),
+        TextShadow {
+            offset: Vec2::splat(1.0),
+            color: Color::srgba(0.0, 0.0, 0.0, 0.8),
+        },
+        FocusPolicy::Pass,
+        ZIndex(45),
+    ));
 }
 
 fn place_numbers(

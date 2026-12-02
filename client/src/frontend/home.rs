@@ -1032,7 +1032,7 @@ fn spawn_home(
                 // Keep both local modes reachable alongside server matchmaking
                 // in the fixed-height phone composition.
                 let gap = space::S8 * unit;
-                let aram_width = if phone { 82.0 * unit } else { 90.0 };
+                let aram_width = if phone { 114.0 * unit } else { 146.0 };
                 column
                     .spawn((
                         Node {

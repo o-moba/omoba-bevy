@@ -38,6 +38,7 @@ fn requested(
         "OMOBA_FAIR_PLAY_QA_OUTPUT",
         "OMOBA_CREATOR_LOOP_QA",
         "OMOBA_RECORD_DIR",
+        "OMOBA_ARAM_SMOKE_DIR",
     ]
     .into_iter()
     .any(&mut output_is_set)
@@ -161,6 +162,7 @@ mod tests {
             "OMOBA_FAIR_PLAY_QA_OUTPUT",
             "OMOBA_CREATOR_LOOP_QA",
             "OMOBA_RECORD_DIR",
+            "OMOBA_ARAM_SMOKE_DIR",
         ] {
             assert_eq!(
                 requested(Some("1"), false, false, |name| name == harness),

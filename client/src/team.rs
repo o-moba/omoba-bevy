@@ -404,9 +404,7 @@ struct ModelAvatarGrid;
 struct StudioAvatarRow;
 
 #[derive(Component)]
-struct PickerScrollbar;
-#[derive(Component)]
-struct PickerScrollThumb;
+struct PickerScrollbar(Entity);
 
 #[derive(Component)]
 struct SpriteAvatarGrid;
@@ -713,7 +711,7 @@ pub fn spawn_team_select_ui(
                 "ClassSelectTitle",
             );
 
-            parent
+            let class_grid = parent
                 .spawn((
                     Node {
                         flex_direction: FlexDirection::Row,
@@ -735,7 +733,9 @@ pub fn spawn_team_select_ui(
                     for class in HeroClass::ALL {
                         spawn_class_button(row, class, selection.hero_class == class);
                     }
-                });
+                })
+                .id();
+            spawn_picker_scrollbar(parent, class_grid, "ClassPickerScrollbar");
 
             spawn_section_title(
                 parent,
@@ -752,7 +752,7 @@ pub fn spawn_team_select_ui(
                 Name::new("RendererStatus"),
             ));
 
-            parent
+            let avatar_grid = parent
                 .spawn((
                     Node {
                         display: if visual_mode == PlayerVisualMode::Models3d {
@@ -819,33 +819,9 @@ pub fn spawn_team_select_ui(
                             &crate::passport::avatar_catalogue().entries,
                         );
                     }
-                });
-
-            parent
-                .spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(3.0),
-                        border_radius: BorderRadius::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(theme::EDGE),
-                    PickerScrollbar,
-                    Name::new("PickerScrollbar"),
-                ))
-                .with_children(|track| {
-                    track.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(40.0),
-                            border_radius: BorderRadius::all(Val::Px(2.0)),
-                            ..default()
-                        },
-                        BackgroundColor(theme::GOLD),
-                        PickerScrollThumb,
-                    ));
-                });
+                })
+                .id();
+            spawn_picker_scrollbar(parent, avatar_grid, "PickerScrollbar");
 
             parent
                 .spawn((
@@ -1190,26 +1166,57 @@ fn roster_scroll() -> crate::ui::ScrollArea {
         .keyed(0x4845524f)
 }
 
+fn spawn_picker_scrollbar(parent: &mut ChildSpawnerCommands, grid: Entity, name: &'static str) {
+    parent
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                border_radius: BorderRadius::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(theme::EDGE),
+            PickerScrollbar(grid),
+            Pickable::IGNORE,
+            Name::new(name),
+        ))
+        .with_children(|track| {
+            track.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    border_radius: BorderRadius::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(theme::GOLD),
+                Pickable::IGNORE,
+            ));
+        });
+}
+
 fn sync_picker_scrollbar(
-    grid: Query<(&ComputedNode, &ScrollPosition), With<ModelAvatarGrid>>,
-    mut tracks: Query<&mut Visibility, With<PickerScrollbar>>,
-    mut thumbs: Query<&mut Node, With<PickerScrollThumb>>,
+    grids: Query<(&ComputedNode, &ScrollPosition)>,
+    mut tracks: Query<(&PickerScrollbar, &Children, &mut Visibility)>,
+    mut thumbs: Query<&mut Node>,
 ) {
-    let Ok((computed, scroll)) = grid.single() else {
-        return;
-    };
-    let viewport = computed.size().y * computed.inverse_scale_factor();
-    let content = computed.content_size().y * computed.inverse_scale_factor();
-    let overflow = (content - viewport).max(0.0);
-    for mut visibility in &mut tracks {
+    for (&PickerScrollbar(grid), children, mut visibility) in &mut tracks {
+        let Ok((computed, scroll)) = grids.get(grid) else {
+            continue;
+        };
+        let viewport = computed.size().y * computed.inverse_scale_factor();
+        let content = computed.content_size().y * computed.inverse_scale_factor();
+        let overflow = (content - viewport).max(0.0);
         *visibility = if overflow > 1.0 {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
-    }
-    let ratio = (viewport / content.max(1.0)).clamp(0.08, 1.0);
-    for mut node in &mut thumbs {
+        let Some(&thumb) = children.first() else {
+            continue;
+        };
+        let Ok(mut node) = thumbs.get_mut(thumb) else {
+            continue;
+        };
+        let ratio = (viewport / content.max(1.0)).clamp(0.08, 1.0);
         node.height = Val::Percent(ratio * 100.0);
         node.top =
             Val::Percent((scroll.y / overflow.max(1.0)).clamp(0.0, 1.0) * (1.0 - ratio) * 100.0);
@@ -1569,9 +1576,6 @@ fn team_select_ui_system(
                 }
             }
             HeroSelectAction::Class(class) => {
-                if client_session.is_aram() && !common::offline::ARAM_CLASSES.contains(class) {
-                    continue;
-                }
                 if practice.active && selection.hero_class != *class {
                     practice.select_hero(*class);
                 }
@@ -1606,11 +1610,6 @@ fn team_select_ui_system(
                 selection_changed |= update_sprite_selection(&mut selection, id);
             }
             HeroSelectAction::LockIn(team) => {
-                if client_session.is_aram()
-                    && !common::offline::ARAM_CLASSES.contains(&selection.hero_class)
-                {
-                    continue;
-                }
                 let sandbox = crate::sandbox::requested();
                 let offline = client_session.is_offline();
                 let avatar = practice.join_avatar(&selection, sandbox, offline);
@@ -1826,7 +1825,6 @@ fn autojoin_from_env(
 fn sync_practice_picker(
     session: Res<ClientSession>,
     mut labels: Query<&mut Text, With<JoinActionLabel>>,
-    mut classes: Query<(&UiAction<HeroSelectAction>, &mut Node), With<ClassSelectButton>>,
     mut class_labels: Query<(&ClassSelectLabel, &mut Localized)>,
 ) {
     let aram = session.is_aram();
@@ -1842,14 +1840,6 @@ fn sync_practice_picker(
     for mut text in &mut labels {
         if text.0 != label {
             text.0 = label.into();
-        }
-    }
-    for (action, mut node) in &mut classes {
-        let hidden = aram
-            && matches!(action.0, HeroSelectAction::Class(class) if !common::offline::ARAM_CLASSES.contains(&class));
-        let display = if hidden { Display::None } else { Display::Flex };
-        if node.display != display {
-            node.display = display;
         }
     }
     for (&ClassSelectLabel(class), mut label) in &mut class_labels {
@@ -1928,6 +1918,11 @@ fn layout_spacious_picker(
         node.min_height = Val::Px(0.0);
     };
     let hide_ekza = ekza_rows_hidden(session.is_offline(), crate::account_region::features().ekza);
+    let class_height = if phone {
+        bottom - class_y
+    } else {
+        layout.class_height()
+    };
     for (name, id, class, action, mut node) in &mut nodes {
         let key = crate::ui::test_id::node_key(name, id).unwrap_or_default();
         if class.is_some() {
@@ -2006,17 +2001,7 @@ fn layout_spacious_picker(
             }
             "ClassSelectTitle" => absolute(&mut node, inset, class_y - 24.0, left_w, 20.0),
             "ClassButtonsRow" => {
-                absolute(
-                    &mut node,
-                    inset,
-                    class_y,
-                    left_w,
-                    if phone {
-                        bottom - class_y
-                    } else {
-                        layout.class_height()
-                    },
-                );
+                absolute(&mut node, inset, class_y, left_w, class_height);
                 node.flex_direction = if phone {
                     FlexDirection::Column
                 } else {
@@ -2031,6 +2016,9 @@ fn layout_spacious_picker(
                     FlexWrap::Wrap
                 };
                 node.overflow = Overflow::scroll_y();
+            }
+            "ClassPickerScrollbar" => {
+                absolute(&mut node, inset + left_w + 3.0, class_y, 3.0, class_height)
             }
             "AvatarSelectTitle" => absolute(&mut node, grid_x, grid_y - 24.0, grid_w, 20.0),
             "RendererStatus" => node.display = Display::None,

@@ -184,9 +184,9 @@ projectile skins have their own [combat registry](combat-cosmetics.md).
 
 ## Geometry is a separate versioned contract
 
-Online matches use `verdant-confluence-compact-v2`. The local ARAM 3×3 mode
-uses `single-lane-aram-v1` and starts from the client's ARAM button. Its
-single lane, towers and embedded art are documented in the [ARAM prototype](../prototypes/low-poly/README.md).
+Online matches use `verdant-confluence-compact-v2`. The local Shard Causeway 3×3 mode
+uses `single-lane-aram-v1` and starts from the client's Shard Causeway button. Its
+single lane, towers and embedded art are documented in the [Shard Causeway prototype](../prototypes/low-poly/README.md).
 
 Shared layout coordinates,
 static collision and authored terrain must agree. Snapshots identify the arena;
