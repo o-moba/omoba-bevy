@@ -46,17 +46,20 @@ def merge_meshes(arena, binary):
     return combined, trees, ground
 
 
-def add_flowering_scenery(arena, binary, terrain):
-    """Replace the kit's flat canopies and populate the four river gardens.
+def add_flowering_scenery(arena, binary, terrain, bank_x):
+    """Replace the kit's flat canopies and populate the four cliff gardens.
 
     The sole caller places this geometry below the battlefield's existing XZ
-    scale. The original extent of the lane is |z| <= 3.13 in this space.
+    scale. The extent of the lane is |z| <= 3.20 in this space.
     """
     binary, trees, ground = merge_meshes(arena, binary)
     nodes = arena["nodes"]
     rng = Random(2048)
 
-    def add(name, mesh, translation, scale):
+    def add(name, mesh, translation, scale, setback=0):
+        x, y, z = translation
+        side = -1 if x < 0 else 1
+        translation = [side * max(side * x, side * bank_x(side, z) + setback), y, z]
         angle = rng.uniform(-math.pi, math.pi)
         terrain.append(len(nodes))
         nodes.append({"name": name, "mesh": mesh, "translation": translation, "scale": scale,
@@ -81,8 +84,8 @@ def add_flowering_scenery(arena, binary, terrain):
     for index, (x, z, scale) in enumerate(((-4.35, -5.8, 1.08), (-5.0, 5.55, .88),
                                           (5.25, -5.65, .91), (5.85, 5.65, 1.06))):
         shape = "broad" if index % 2 == 0 else "windswept"
-        add(f"River blossom tree {index + 1}", trees["rose", shape], [x, 0, z],
-            [.32 * scale, .40 * scale, .31 * scale])
+        add(f"Clifftop blossom tree {index + 1}", trees["rose", shape], [x, 0, z],
+            [.34 * scale, .43 * scale, .33 * scale], setback=.66)
 
     flower_beds = (
         (-2.5, -4.18), (-3.56, -4.80), (-5.08, -4.84), (-5.69, -6.03), (-7.25, -4.75), (-2.54, -7.5),
@@ -96,7 +99,7 @@ def add_flowering_scenery(arena, binary, terrain):
     for index, (x, z) in enumerate(flower_beds):
         scale = rng.uniform(.50, .86)
         verge = math.copysign(max(abs(z), 4.14), z)
-        add(f"Wildflowers {index + 1:02}", ground["wildflowers"], [x, .018, verge], [scale, .58 * scale, scale])
+        add(f"Wildflowers {index + 1:02}", ground["wildflowers"], [x, .018, verge], [scale, .58 * scale, scale], setback=.29 + .2 * (index % 3))
 
     fern_beds = (
         (-2.18, -5.47), (-2.78, -6.24), (-3.97, -5.21), (-4.78, -7.09),
@@ -108,7 +111,7 @@ def add_flowering_scenery(arena, binary, terrain):
     )
     for index, (x, z) in enumerate(fern_beds, start=1):
         scale = rng.uniform(.42, .75)
-        add(f"Bank fern {index:02}", ground["fern"], [x, .015, z], [scale, scale, scale])
+        add(f"Bank fern {index:02}", ground["fern"], [x, .015, z], [scale, scale, scale], setback=.24 + .24 * (index % 3))
 
     for side in (-1, 1):
         for direction in (-1, 1):
@@ -117,5 +120,5 @@ def add_flowering_scenery(arena, binary, terrain):
                 z = side * rng.uniform(3.75, 4.21)
                 scale = rng.uniform(.29, .58)
                 add(f"Meadow tuft {side:+}/{direction:+}/{index:02}", ground["meadow-tuft"],
-                    [x, .015, z], [scale, scale, scale])
+                    [x, .015, z], [scale, scale, scale], setback=.24 + .24 * (index % 3))
     return binary
