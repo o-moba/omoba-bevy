@@ -5,6 +5,10 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Play local ARAM 3×3 from Home with five bots, three hero choices and a
+  single bridge lane. Destroy the enemy tower to expose its nexus. Rematches
+  stay on the bridge.
+
 - Fix an Android startup crash on Mali GPUs. Save the device key in private
   storage and open the regional VK ID authorization page in the system browser.
 
