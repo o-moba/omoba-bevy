@@ -10,12 +10,12 @@
     {
       "id": "environment",
       "path": "environment.glb",
-      "sha256": "b1b5d4984e4d880d60f1f162def47919b9e332d88957a695a8b9a4cfe7c55f5d",
-      "bytes": 4993268,
-      "nodes": 510,
-      "meshes": 423,
-      "primitives": 458,
-      "materials": 30,
+      "sha256": "65cad3df6ae8bfd538a94abf76f63b506668d4a90fccf94bad694c8cb864c4c5",
+      "bytes": 5920948,
+      "nodes": 511,
+      "meshes": 424,
+      "primitives": 464,
+      "materials": 37,
       "source": "art/verdant-confluence/exports/verdant-confluence.glb"
     },
     {
@@ -1497,7 +1497,7 @@
     "Runtime sanctuaries rotate 45 degrees around Y to clear original diagonal spawn points.",
     "Reduce decorative reed height by 50% and grass-fan height by 35% around their ground pivots; preserve XZ footprints and all solid geometry.",
     "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets.",
-    "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, and crossing inlays to the original terrain.",
+    "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, bank stones, and crossing inlays to the original terrain.",
     "Reuse the project-authored Shard Causeway flower and plant kit to dress selected Verdant crowns and understory with original root pivots and solid meshes."
   ],
   "layout": {

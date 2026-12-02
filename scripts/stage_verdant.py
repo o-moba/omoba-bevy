@@ -396,7 +396,7 @@ def derive(output):
                                  "Runtime sanctuaries rotate 45 degrees around Y to clear original diagonal spawn points.",
                                  "Reduce decorative reed height by 50% and grass-fan height by 35% around their ground pivots; preserve XZ footprints and all solid geometry.",
                                  "Two scenes split static architecture from F4-controlled foliage; eight live structures are separate assets.",
-                                 "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, and crossing inlays to the original terrain.",
+                                 "Apply patterned stone and meadow textures, timber deck shading, amber lanterns, bank stones, and crossing inlays to the original terrain.",
                                  "Reuse the project-authored Shard Causeway flower and plant kit to dress selected Verdant crowns and understory with original root pivots and solid meshes."],
                     layout=json.loads((ART / "manifest.json").read_text())["layout"])
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

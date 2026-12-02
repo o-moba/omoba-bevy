@@ -15882,7 +15882,7 @@
     "sources": [
       {
         "path": "client/assets/verdant/environment.glb",
-        "sha256": "b1b5d4984e4d880d60f1f162def47919b9e332d88957a695a8b9a4cfe7c55f5d",
+        "sha256": "65cad3df6ae8bfd538a94abf76f63b506668d4a90fccf94bad694c8cb864c4c5",
         "selected_roots": 20
       },
       {
@@ -15891,7 +15891,7 @@
         "selected_roots": 216
       }
     ],
-    "runtime_manifest_sha256": "e531218b8c7db14a971a5ceb4865dbdd9dabcbd00fbb20cbc3a04d2c1954edd1"
+    "runtime_manifest_sha256": "f80754460e9a0fcd9b090a3e30a5f8bb42cc268243309148cff69fd2e4fe6251"
   },
   "rules": {
     "coordinates": "physical XZ = fully composed shipped glTF world (x,z), meters; no axis conversion",

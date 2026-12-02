@@ -42,13 +42,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let swell = river_noise(vec2(drift * 0.28, cross * 0.72));
     let chop = river_noise(vec2(drift * 0.76, cross * 1.28) + swell * 1.1);
     let eddies = river_noise(vec2(drift * 0.83 + chop * 0.75, cross * 0.96 - swell));
-    let phase = drift * 0.35 + cross * 1.38 + swell * 2.1 + chop * 0.63 + eddies * 0.65;
-    let second_phase = drift * 0.52 - cross * 1.03 + swell * 1.35 + chop * 0.7;
-    let crest = river_line(abs(fract(phase) - 0.5), 0.072, fwidth(phase));
-    let seam = river_line(abs(fract(second_phase) - 0.5), 0.057, fwidth(second_phase));
-    let glints = crest * smoothstep(0.53, 0.76, chop) * smoothstep(0.45, 0.70, eddies)
-        * smoothstep(0.47, 2.0, shore);
-    let reflected_light = seam * smoothstep(0.39, 0.69, swell) * smoothstep(0.27, 0.60, eddies);
+    // Broader patches stretch the crests and break up their reflections.
+    let patches = river_noise(vec2(drift * 0.21 + cross * 0.13, cross * 0.38));
+    let phase = drift * 0.31 + cross * 0.94 + swell * 2.0 + chop * 0.49 + eddies * 0.70 + patches * 1.6;
+    let second_phase = drift * 0.46 - cross * 1.08 + swell * 1.43 + chop * 0.54;
+    let crest = river_line(abs(fract(phase) - 0.5), mix(0.038, 0.075, eddies), fwidth(phase));
+    let seam = river_line(abs(fract(second_phase) - 0.5), 0.045, fwidth(second_phase));
+    let deep = smoothstep(1.65, 5.5, shore);
+    let glints = crest * smoothstep(0.51, 0.75, chop) * smoothstep(0.46, 0.73, patches)
+        * smoothstep(0.47, 2.0, shore) * mix(0.43, 0.26, deep);
+    let reflected_light = seam * smoothstep(0.42, 0.72, swell) * smoothstep(0.33, 0.63, eddies);
 
     let bank_side = select(24.1, 0.0, cross < 0.0);
     let bank = river_noise(vec2(along * 0.66 + bank_side, shore * 0.6));
@@ -69,9 +72,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let shelf_color = mix(vec3(0.006, 0.235, 0.235), vec3(0.013, 0.44, 0.40), chop);
     let ripples = sin(phase * 6.2831853);
     let blue_green = mix(depth_color, shelf_color, shelf) * (0.73 + chop * 0.54 + ripples * 0.045);
-    let light = blue_green + vec3(0.020, 0.18, 0.20) * reflected_light * (0.20 + 0.38 * shelf);
-    let albedo = mix(light, vec3(0.82, 0.94, 0.93), max(foam, glints * 0.57));
-    let slope = vec2(ripples * 0.033, sin(second_phase * 6.2831853) * 0.026);
+    let light = blue_green + vec3(0.020, 0.18, 0.20) * reflected_light * (0.14 + 0.32 * shelf);
+    let highlights = mix(light, vec3(0.46, 0.72, 0.75), glints);
+    let albedo = mix(highlights, vec3(0.82, 0.94, 0.93), foam);
+    let slope = vec2(ripples * 0.029, sin(second_phase * 6.2831853) * 0.021);
     let normal_fade = 1.0 - smoothstep(0.15, 0.54, fwidth(phase));
     if in.uv.y >= 0.0 {
         pbr.material.base_color = vec4(albedo, 1.0);
@@ -80,6 +84,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rotate the two slopes into the Verdant river's diagonal world axes.
         pbr.N = normalize(pbr.N + vec3(slope.x + slope.y, 0.0, slope.y - slope.x) * normal_fade);
     } else {
+        // Static patches of exposed clay and moss carry the meadow up to the bank.
+        let earth = river_noise(vec2(along * 0.57, cross * 1.62));
+        let grit = river_noise(vec2(along, cross) * 3.7 + earth * 0.52);
+        let clay = mix(vec3(0.12, 0.088, 0.055), vec3(0.18, 0.145, 0.095), grit);
+        let moss = mix(vec3(0.066, 0.115, 0.041), vec3(0.111, 0.20, 0.071), grit);
+        let cover = smoothstep(0.34, 0.70, earth + (grit - 0.5) * 0.29);
+        pbr.material.base_color = vec4(mix(clay, moss, cover), 1.0);
         pbr.material.perceptual_roughness = 0.91;
     }
 
