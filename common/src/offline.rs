@@ -8,9 +8,12 @@ use crate::{
     match_rules::{MatchMode, MatchRules},
 };
 use shared::clock::Instant;
+#[cfg(any(test, feature = "test-support"))]
+use shared::{HeroClass, map::Team, prematch::Role};
 use shared::{
     bot_profile::BotDifficulty,
     debug::{DebugAccess, DebugCommand, OFFLINE_PRACTICE_MODE},
+    handheld::HandheldSelection,
     protocol::{JoinRejection, SnapshotMeta},
     wire::{ClientPacket, GameState, ServerPacket},
 };
@@ -141,7 +144,11 @@ impl PracticeSession {
                     &self.world.map_layout,
                     self.now,
                 );
-                p.hero.identity.handheld = handheld;
+                p.hero.identity.handheld = if handheld.allowed_in_match() {
+                    handheld
+                } else {
+                    HandheldSelection::ClassDefault
+                };
                 // Explicit practice configuration: all four slots available; authoritative stats/ranks.
                 while p.hero.progress.level < START_LEVEL {
                     let xp = p.hero.progress.next_level_xp;
@@ -193,6 +200,9 @@ impl PracticeSession {
     /// boss schedule and the started ledger, then the practice bots, each on
     /// the scoreboard.
     fn start_round(&mut self) {
+        self.start_round_with(|host, now| host.fill_practice_bots(now));
+    }
+    fn start_round_with(&mut self, spawn_bots: impl FnOnce(&mut CombatHost<'_>, Instant)) {
         self.world.game_state = GameState::Running;
         self.world.last_wave_spawn_at = self.now
             - (crate::balance::MINION_WAVE_INTERVAL - crate::balance::FIRST_MINION_WAVE_DELAY);
@@ -202,7 +212,7 @@ impl PracticeSession {
             .begin(Vec::new())
             .expect("fresh practice ledger");
         let now = self.now;
-        self.host().fill_practice_bots(now);
+        spawn_bots(&mut self.host(), now);
         self.register_scoreboard();
     }
     /// A human-less round for the difficulty simulator
@@ -212,16 +222,40 @@ impl PracticeSession {
     /// Leave or Rematch.
     #[cfg(any(test, feature = "test-support"))]
     pub fn bots_only(now: Instant, levels: [BotDifficulty; 2]) -> Self {
+        let mut practice = Self::with_team_levels(now, levels);
+        practice.start_round();
+        practice
+    }
+
+    /// A human-less 5v5 round with explicit picks for Green then Blue.
+    /// Each roster follows `Role::ALL` order and each pick must match its role.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bots_with_rosters(
+        now: Instant,
+        levels: [BotDifficulty; 2],
+        rosters: [[HeroClass; 5]; 2],
+    ) -> Self {
+        let mut practice = Self::with_team_levels(now, levels);
+        practice.start_round_with(|host, now| {
+            for (team, roster) in [Team::Green, Team::Blue].into_iter().zip(rosters) {
+                for (role, class) in Role::ALL.into_iter().zip(roster) {
+                    assert_eq!(class.primary_role(), role, "{class:?} in {team:?} roster");
+                    host.spawn_roster_bot(team, class, role, now)
+                        .expect("fresh practice roster has room for both teams");
+                }
+            }
+        });
+        practice
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn with_team_levels(now: Instant, levels: [BotDifficulty; 2]) -> Self {
         let mut practice = Self::new(now);
-        for (team, level) in [shared::map::Team::Green, shared::map::Team::Blue]
-            .into_iter()
-            .zip(levels)
-        {
+        for (team, level) in [Team::Green, Team::Blue].into_iter().zip(levels) {
             practice
                 .bots
                 .set_difficulty(team, level, &practice.world.players);
         }
-        practice.start_round();
         practice
     }
     pub fn advance(&mut self, dt: f32) {
@@ -395,6 +429,40 @@ mod tests {
     }
 
     #[test]
+    fn cleric_legacy_cast_packets_protect_allies_offline() {
+        let mut practice = PracticeSession::new(Instant::now());
+        practice.command(join(HeroClass::Cleric));
+        let local = &practice.world.players[&LOCAL_ADDR].hero;
+        let target = TargetId {
+            kind: TargetKind::Player,
+            id: local.identity.id,
+        };
+        let (x, z) = (local.x, local.z);
+        let ally_addr = practice
+            .world
+            .players
+            .iter()
+            .filter(|(addr, player)| {
+                **addr != LOCAL_ADDR && player.hero.identity.team == Team::Green
+            })
+            .min_by_key(|(_, player)| player.hero.identity.id)
+            .map(|(&addr, _)| addr)
+            .unwrap();
+        let ally = &mut practice.world.players.get_mut(&ally_addr).unwrap().hero;
+        ally.x = x + 2.0;
+        ally.z = z;
+        ally.hp = 20.0;
+        practice.command(ClientPacket::Cast { target, slot: 1 });
+        assert!(practice.world.players[&ally_addr].hero.hp > 20.0);
+        practice.now += Duration::from_secs(1);
+        practice.command(ClientPacket::Cast { target, slot: 3 });
+        assert!(
+            crate::skills::state(&practice.world.players[&ally_addr], practice.now)
+                .is_some_and(|state| state.shield_hp > 0.0)
+        );
+    }
+
+    #[test]
     fn incompatible_handheld_is_rejected_before_join_and_can_be_retried() {
         use shared::handheld::HandheldSelection;
         let mut practice = PracticeSession::new(Instant::now());
@@ -416,6 +484,25 @@ mod tests {
             practice.world.players[&LOCAL_ADDR].hero.identity.handheld,
             HandheldSelection::Item("wildspark-repeater".into())
         );
+    }
+
+    #[test]
+    fn offline_join_with_empty_equipment_uses_the_class_default() {
+        for (class, expected) in [
+            (HeroClass::Warrior, Some("forge-sword")),
+            (HeroClass::Stormfist, None),
+        ] {
+            let mut practice = PracticeSession::new(Instant::now());
+            let mut packet = join(class);
+            let ClientPacket::Join { handheld, .. } = &mut packet else {
+                unreachable!()
+            };
+            *handheld = HandheldSelection::Unequipped;
+            practice.command(packet);
+            let equipped = &practice.world.players[&LOCAL_ADDR].hero.identity.handheld;
+            assert_eq!(*equipped, HandheldSelection::ClassDefault);
+            assert_eq!(equipped.resolve(class), expected);
+        }
     }
 
     #[test]
@@ -492,9 +579,31 @@ mod tests {
     fn repeated_practice_keeps_roster_separated_and_movable() {
         let mut p = PracticeSession::new(Instant::now());
         p.command(join(HeroClass::Wildspark));
+        let mut previous = Vec::new();
         for _ in 0..3 {
             assert_eq!(p.world.players.values().filter(|p| p.joined).count(), 10);
             let players: Vec<_> = p.world.players.values().filter(|p| p.joined).collect();
+            let mut roster: Vec<_> = players
+                .iter()
+                .map(|p| (p.hero.identity.id, p.hero.identity.hero_class))
+                .collect();
+            roster.sort_unstable_by_key(|(id, _)| *id);
+            let classes: Vec<_> = roster.into_iter().map(|(_, class)| class).collect();
+            assert_eq!(
+                classes
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                10
+            );
+            // The selected human keeps the chosen class as bot pools rotate.
+            assert_eq!(
+                p.world.players[&LOCAL_ADDR].hero.identity.hero_class,
+                HeroClass::Wildspark
+            );
+            assert_ne!(classes, previous);
+            previous = classes;
             for (i, a) in players.iter().enumerate() {
                 for b in players.iter().skip(i + 1) {
                     assert!(
