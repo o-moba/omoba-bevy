@@ -1,6 +1,6 @@
 # Verdant Confluence
 
-Original offline 3D environment for OMOBA, art-directed as **Verdant Concord: ruins of a living observatory**. This package stages the next 3D art pass; it is not yet loaded by the game.
+Original 3D environment for OMOBA, art-directed as **Verdant Concord: ruins of a living observatory**. The game uses a staged derivative of this source with native lighting, animated water, and vegetation from the Shard Causeway art pass.
 
 ## Open and inspect
 
@@ -27,7 +27,19 @@ python3 art/verdant-confluence/scripts/validate_art.py --output art-validation.j
 
 On macOS the executable may be `/Applications/Blender.app/Contents/MacOS/Blender`. Run as the desktop user so Blender can write the project files. `render_scene.py` accepts specific output filenames after `--` to rerender individual cameras. Builder seed is `260905`.
 
-## Next-stage Bevy handoff
+## Native runtime art
+
+To rebuild the textured terrain and foliage used by the game, run from the repository root:
+
+```sh
+python3 scripts/stage_verdant.py
+python3 scripts/generate_verdant_collision.py
+python3 scripts/validate_verdant_assets.py
+```
+
+The derivation shares the original OMOBA vegetation kit from `prototypes/low-poly`. Its blossom crowns and understory follow the existing Verdant placement pivots. The collision generator verifies the original solid footprints and updates their asset references.
+
+## Source coordinates and integration
 
 One Blender meter equals one current game unit. Blender authoring is Z-up. Export converts `(Blender x, y, z)` to `(Bevy/glTF x, z, -y)`; do **not** rotate the GLB a second time. Asset roots are ground pivots, with a deliberate exception for bridge abutments extending below the walking datum. Actor forward direction is not assigned to static environment props. Architecture `bridge` spans local Blender X, with a 12m-wide traversal deck and a 28m length.
 

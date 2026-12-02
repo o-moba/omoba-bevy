@@ -278,7 +278,7 @@
     }
   },
   "environment_manifest": "verdant/manifest.json",
-  "environment_manifest_sha256": "8c24af0b7a3e695429980ce2324bab931be257c12466f4891e651d3b0a3f5988",
+  "environment_manifest_sha256": "e531218b8c7db14a971a5ceb4865dbdd9dabcbd00fbb20cbc3a04d2c1954edd1",
   "environment_provenance": "Original project-authored geometry; see art/verdant-confluence/PROVENANCE.md",
   "prop_manifest": "map-props/provenance.json",
   "prop_manifest_sha256": "f7992da07e1439f282b11e702471cca478585ac60b7795e32feaa06560b66f22",
