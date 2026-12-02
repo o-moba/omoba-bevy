@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Place the Blender grove meshes on the native Shard Causeway board."""
+
+import math
+from pathlib import Path
+from random import Random
+
+from export_vrm import read_glb
+
+
+ASSET = Path(__file__).with_name("flowering-foliage.glb")
+
+
+def merge_meshes(arena, binary):
+    props, payload = read_glb(ASSET)
+    offset = len(binary)
+    assert offset % 4 == 0
+    combined = binary + payload
+    arena["buffers"][0]["byteLength"] = len(combined)
+    first_view = len(arena["bufferViews"])
+    first_accessor = len(arena["accessors"])
+    first_material = len(arena["materials"])
+    arena["bufferViews"].extend({**view, "byteOffset": view.get("byteOffset", 0) + offset}
+                               for view in props["bufferViews"])
+    arena["accessors"].extend({**accessor, "bufferView": accessor["bufferView"] + first_view}
+                              for accessor in props["accessors"])
+    arena["materials"].extend(props["materials"])
+
+    primitives = {}
+    for mesh in props["meshes"]:
+        part, = mesh["primitives"]
+        primitives[mesh["name"]] = {
+            "attributes": {key: index + first_accessor for key, index in part["attributes"].items()},
+            "indices": part["indices"] + first_accessor,
+            "material": part["material"] + first_material,
+        }
+
+    def add_mesh(name, *parts):
+        index = len(arena["meshes"])
+        arena["meshes"].append({"name": name, "primitives": [primitives[part] for part in parts]})
+        return index
+
+    trees = {(color, shape): add_mesh(f"{color} {shape} tree", f"wood-{shape}", f"{color}-{shape}")
+             for color in ("green", "rose") for shape in ("broad", "windswept")}
+    return combined, trees, add_mesh("Wildflower patch", "wildflowers")
+
+
+def add_flowering_scenery(arena, binary, terrain):
+    """Replace the kit's flat canopies and populate the four river gardens.
+
+    The sole caller places this geometry below the battlefield's existing XZ
+    scale. The original extent of the lane is |z| <= 3.13 in this space.
+    """
+    binary, trees, flowers = merge_meshes(arena, binary)
+    nodes = arena["nodes"]
+    rng = Random(2048)
+
+    def add(name, mesh, translation, scale):
+        angle = rng.uniform(-math.pi, math.pi)
+        terrain.append(len(nodes))
+        nodes.append({"name": name, "mesh": mesh, "translation": translation, "scale": scale,
+                      "rotation": [0, math.sin(angle * .5), 0, math.cos(angle * .5)]})
+
+    source_stems = [i for i in terrain if nodes[i]["name"].startswith("Tree stem")]
+    source_canopies = [i for i in terrain if nodes[i]["name"].startswith("Canopy")]
+    if len(source_stems) != 18 or len(source_canopies) != len(source_stems):
+        raise ValueError("Expected 18 authored grove trees in the Shard source art")
+    old_trees = set(source_stems + source_canopies)
+    terrain[:] = [index for index in terrain if index not in old_trees]
+    for index, stem in enumerate(source_stems):
+        primitive = arena["meshes"][nodes[stem]["mesh"]]["primitives"][0]
+        bounds = arena["accessors"][primitive["attributes"]["POSITION"]]
+        low, high = bounds["min"], bounds["max"]
+        position = [(low[0] + high[0]) * .5, low[1], (low[2] + high[2]) * .5]
+        scale = (high[1] - low[1]) / 1.48
+        color = "rose" if index in (1, 3, 7, 10) else "green"
+        shape = "broad" if index % 2 == 0 else "windswept"
+        add(f"Grove tree {index + 1:02}", trees[color, shape], position, [.25 * scale, .33 * scale, .23 * scale])
+
+    for index, (x, z, scale) in enumerate(((-4.35, -5.8, 1.08), (-5.0, 5.55, .88),
+                                          (5.25, -5.65, .91), (5.85, 5.65, 1.06))):
+        shape = "broad" if index % 2 == 0 else "windswept"
+        add(f"River blossom tree {index + 1}", trees["rose", shape], [x, 0, z],
+            [.32 * scale, .40 * scale, .31 * scale])
+
+    flower_beds = (
+        (-2.5, -4.18), (-3.56, -4.80), (-5.08, -4.84), (-5.69, -6.03), (-7.25, -4.75), (-2.54, -7.5),
+        (-2.10, 4.78), (-3.39, 4.15), (-4.35, 4.48), (-5.8, 4.31), (-5.9, 6.14), (-2.1, 7.6),
+        (2.35, -4.34), (3.55, -4.63), (4.60, -4.29), (5.81, -4.56), (6.5, -5.86), (3.71, -7.5),
+        (3.35, 4.55), (4.5, 4.13), (5.79, 4.59), (6.81, 4.84), (7.92, 4.22), (3.44, 6.94),
+        (-13.74, -3.92), (-12.81, 3.9), (-20.04, -3.87), (13.4, -3.92), (12.61, 3.88), (19.4, 3.93),
+    )
+    for index, (x, z) in enumerate(flower_beds):
+        scale = rng.uniform(.50, .86)
+        verge = math.copysign(max(abs(z), 4.14), z)
+        add(f"Wildflowers {index + 1:02}", flowers, [x, .018, verge], [scale, .58 * scale, scale])
+    return binary

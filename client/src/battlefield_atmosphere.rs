@@ -1,5 +1,7 @@
 //! Cosmetic edge mist. Deliberately does not change team vision or network visibility.
-use crate::net::{GameState, GameStateSnapshot};
+use crate::maps::MapLayout;
+use crate::net::{ClientNetPipeline, GameState, GameStateSnapshot};
+use crate::sprite::PlayerVisualMode;
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -10,8 +12,10 @@ use bevy::{
 pub(crate) struct BattlefieldAtmospherePlugin;
 impl Plugin for BattlefieldAtmospherePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
-            .add_systems(Update, sync_visibility);
+        app.add_systems(Startup, setup).add_systems(
+            Update,
+            sync_visibility.after(ClientNetPipeline::IngestSnapshot),
+        );
     }
 }
 #[derive(Component)]
@@ -65,15 +69,31 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 }
 fn sync_visibility(
     game: Option<Res<GameStateSnapshot>>,
-    mut mist: Query<&mut Node, With<BattlefieldMist>>,
+    layout: Option<Res<MapLayout>>,
+    mode: Option<Res<PlayerVisualMode>>,
+    mut mist: Query<(&mut Node, &mut ImageNode), With<BattlefieldMist>>,
 ) {
     let visible = game.is_some_and(|g| matches!(g.state, GameState::Running));
-    for mut node in &mut mist {
-        node.display = if visible {
-            Display::Flex
-        } else {
-            Display::None
-        };
+    let display = if visible {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    let tint = if layout.is_some_and(|map| map.is_aram())
+        && mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d)
+    {
+        // Keep the causeway's shoreline and foreground flowers visible.
+        Color::srgba(1.0, 1.0, 1.0, 0.55)
+    } else {
+        Color::WHITE
+    };
+    for (mut node, mut image) in &mut mist {
+        if node.display != display {
+            node.display = display;
+        }
+        if image.color != tint {
+            image.color = tint;
+        }
     }
 }
 #[cfg(test)]

@@ -2,10 +2,10 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::{Gltf, GltfLoaderSettings};
-use bevy::light::CascadeShadowConfigBuilder;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
-use bevy::render::view::{ColorGrading, ColorGradingGlobal};
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::world_serialization::WorldAssetRoot;
 #[cfg(not(target_os = "android"))]
 use ekza_bevy_sdk::bevy::EkzaModelCatalog;
@@ -34,6 +34,10 @@ pub const MAX_LIGHT_PITCH_DEG: f32 = 85.0;
 pub const DEFAULT_LIGHT_YAW_DEG: f32 = -45.0;
 pub const MIN_LIGHT_YAW_DEG: f32 = -180.0;
 pub const MAX_LIGHT_YAW_DEG: f32 = 180.0;
+const VERDANT_SUN: Color = Color::srgb(1.0, 0.98, 0.94);
+const VERDANT_AMBIENT: Color = Color::srgb(0.62, 0.80, 0.88);
+const VERDANT_SKY: Color = Color::srgb(0.12, 0.19, 0.20);
+const VERDANT_FOG: Color = Color::srgb(0.32, 0.46, 0.46);
 
 #[derive(Resource, Clone)]
 pub struct PlayerAssets {
@@ -218,7 +222,7 @@ impl Plugin for SetupPlugin {
             (
                 sync_selected_player_assets,
                 force_vrm_models_double_sided,
-                apply_lighting_settings_system,
+                apply_lighting_settings_system.after(crate::net::ClientNetPipeline::IngestSnapshot),
             )
                 .run_if(in_models3d()),
         );
@@ -257,6 +261,61 @@ impl Default for LightingSettings {
 
 #[derive(Component)]
 struct SceneDirectionalLight;
+
+fn sun_rotation(settings: &LightingSettings, aram: bool) -> Quat {
+    let pitch = settings
+        .light_pitch_deg
+        .clamp(MIN_LIGHT_PITCH_DEG, MAX_LIGHT_PITCH_DEG);
+    let mut yaw = settings
+        .light_yaw_deg
+        .clamp(MIN_LIGHT_YAW_DEG, MAX_LIGHT_YAW_DEG);
+    if aram {
+        // The lane runs along X here. Rotate the sun in the map's frame so
+        // long shadows read across the causeway from its diagonal camera.
+        yaw -= 64.0;
+    }
+    Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.to_radians(), 0.0)
+}
+
+fn battlefield_cascades(aram: bool) -> CascadeShadowConfig {
+    let (first, far) = if aram { (43.0, 180.0) } else { (35.0, 360.0) };
+    CascadeShadowConfigBuilder {
+        first_cascade_far_bound: first,
+        maximum_distance: far,
+        ..default()
+    }
+    .build()
+}
+
+fn battlefield_grade(aram: bool) -> ColorGrading {
+    if aram {
+        ColorGrading {
+            global: ColorGradingGlobal {
+                exposure: 0.12,
+                post_saturation: 1.15,
+                ..default()
+            },
+            shadows: ColorGradingSection {
+                gain: 0.89,
+                ..default()
+            },
+            midtones: ColorGradingSection {
+                contrast: 1.025,
+                saturation: 1.03,
+                ..default()
+            },
+            ..default()
+        }
+    } else {
+        ColorGrading {
+            global: ColorGradingGlobal {
+                post_saturation: 1.08,
+                ..default()
+            },
+            ..default()
+        }
+    }
+}
 
 fn setup_scene(
     mut commands: Commands,
@@ -298,21 +357,11 @@ fn setup_scene(
         return;
     }
 
-    let pitch_rad = lighting_settings
-        .light_pitch_deg
-        .clamp(MIN_LIGHT_PITCH_DEG, MAX_LIGHT_PITCH_DEG)
-        .to_radians();
-    let yaw_rad = lighting_settings
-        .light_yaw_deg
-        .clamp(MIN_LIGHT_YAW_DEG, MAX_LIGHT_YAW_DEG)
-        .to_radians();
-    let light_transform =
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw_rad, -pitch_rad, 0.0));
     commands.spawn((
         DirectionalLight {
             // Near-neutral daylight preserves the cool slate floor and the
             // distinction between warm spell cores and cyan electricity.
-            color: Color::srgb(1.0, 0.98, 0.94),
+            color: VERDANT_SUN,
             illuminance: lighting_settings
                 .illuminance
                 .clamp(MIN_LIGHT_ILLUMINANCE, MAX_LIGHT_ILLUMINANCE),
@@ -320,18 +369,13 @@ fn setup_scene(
             shadow_maps_enabled: !cfg!(target_os = "android"),
             ..default()
         },
-        light_transform,
-        CascadeShadowConfigBuilder {
-            first_cascade_far_bound: 35.0,
-            maximum_distance: 360.0,
-            ..default()
-        }
-        .build(),
+        Transform::from_rotation(sun_rotation(&lighting_settings, false)),
+        battlefield_cascades(false),
         SceneDirectionalLight,
-        Name::new("Verdant / warm afternoon sun"),
+        Name::new("Battlefield sun"),
     ));
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.62, 0.80, 0.88),
+        color: VERDANT_AMBIENT,
         brightness: lighting_settings
             .ambient_brightness
             .clamp(MIN_AMBIENT_BRIGHTNESS, MAX_AMBIENT_BRIGHTNESS),
@@ -375,18 +419,12 @@ fn setup_main_camera(
         #[cfg(target_os = "android")]
         Msaa::Off,
         Camera {
-            clear_color: ClearColorConfig::Custom(Color::srgb(0.12, 0.19, 0.20)),
+            clear_color: ClearColorConfig::Custom(VERDANT_SKY),
             ..default()
         },
         Hdr,
         Tonemapping::TonyMcMapface,
-        ColorGrading {
-            global: ColorGradingGlobal {
-                post_saturation: 1.08,
-                ..default()
-            },
-            ..default()
-        },
+        battlefield_grade(false),
         // Only HDR skill cores/rims feed the glow. Broad LDR floor and field
         // fills stay readable; increasing global exposure would wash them out.
         Bloom {
@@ -401,7 +439,7 @@ fn setup_main_camera(
             ..default()
         },
         DistanceFog {
-            color: Color::srgb(0.32, 0.46, 0.46),
+            color: VERDANT_FOG,
             falloff: FogFalloff::Linear {
                 start: 260.0,
                 end: 850.0,
@@ -415,35 +453,66 @@ fn setup_main_camera(
 }
 
 fn apply_lighting_settings_system(
-    mode: Res<PlayerVisualMode>,
     settings: Res<LightingSettings>,
+    layout: Res<MapLayout>,
     mut ambient_light: ResMut<GlobalAmbientLight>,
-    mut light_query: Query<(&mut DirectionalLight, &mut Transform), With<SceneDirectionalLight>>,
+    mut light_query: Query<
+        (
+            &mut DirectionalLight,
+            &mut Transform,
+            &mut CascadeShadowConfig,
+        ),
+        With<SceneDirectionalLight>,
+    >,
+    mut camera: Query<(&mut Camera, &mut ColorGrading, &mut DistanceFog), With<MainCamera>>,
 ) {
-    if *mode != PlayerVisualMode::Models3d {
+    let layout_changed = layout.is_changed();
+    if !settings.is_changed() && !layout_changed {
         return;
     }
-    if !settings.is_changed() {
-        return;
-    }
+    let aram = layout.is_aram();
 
     ambient_light.brightness = settings
         .ambient_brightness
         .clamp(MIN_AMBIENT_BRIGHTNESS, MAX_AMBIENT_BRIGHTNESS);
 
-    if let Ok((mut light, mut transform)) = light_query.single_mut() {
+    if let Ok((mut light, mut transform, mut cascades)) = light_query.single_mut() {
         light.illuminance = settings
             .illuminance
             .clamp(MIN_LIGHT_ILLUMINANCE, MAX_LIGHT_ILLUMINANCE);
-        let pitch_rad = settings
-            .light_pitch_deg
-            .clamp(MIN_LIGHT_PITCH_DEG, MAX_LIGHT_PITCH_DEG)
-            .to_radians();
-        let yaw_rad = settings
-            .light_yaw_deg
-            .clamp(MIN_LIGHT_YAW_DEG, MAX_LIGHT_YAW_DEG)
-            .to_radians();
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw_rad, -pitch_rad, 0.0);
+        transform.rotation = sun_rotation(&settings, aram);
+        if layout_changed {
+            light.color = if aram {
+                Color::srgb(1.0, 0.91, 0.79)
+            } else {
+                VERDANT_SUN
+            };
+            *cascades = battlefield_cascades(aram);
+        }
+    }
+
+    if layout_changed {
+        ambient_light.color = if aram {
+            Color::srgb(0.64, 0.79, 1.0)
+        } else {
+            VERDANT_AMBIENT
+        };
+        if let Ok((mut camera, mut grade, mut fog)) = camera.single_mut() {
+            *grade = battlefield_grade(aram);
+            let (sky, mist, start, end) = if aram {
+                (
+                    Color::srgb(0.035, 0.085, 0.12),
+                    Color::srgb(0.16, 0.30, 0.37),
+                    95.0,
+                    250.0,
+                )
+            } else {
+                (VERDANT_SKY, VERDANT_FOG, 260.0, 850.0)
+            };
+            camera.clear_color = ClearColorConfig::Custom(sky);
+            fog.color = mist;
+            fog.falloff = FogFalloff::Linear { start, end };
+        }
     }
 }
 
@@ -792,6 +861,78 @@ mod tests {
             .add_systems(Startup, setup_main_camera);
         app.update();
         app
+    }
+
+    #[test]
+    fn causeway_lighting_is_applied_on_entry_and_restored_on_exit() {
+        let mut app = App::new();
+        app.insert_resource(PlayerVisualMode::Models3d)
+            .init_resource::<CameraState>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<LightingSettings>()
+            .init_resource::<MapLayout>()
+            .add_systems(Startup, (setup_scene, setup_main_camera))
+            .add_systems(Update, apply_lighting_settings_system);
+        app.update();
+
+        let camera = app
+            .world_mut()
+            .query_filtered::<Entity, With<MainCamera>>()
+            .single(app.world())
+            .unwrap();
+        let sun = app
+            .world_mut()
+            .query_filtered::<Entity, With<SceneDirectionalLight>>()
+            .single(app.world())
+            .unwrap();
+        let verdant_rotation = app.world().get::<Transform>(sun).unwrap().rotation;
+        let camera_pose = *app.world().get::<Transform>(camera).unwrap();
+
+        app.insert_resource(MapLayout::aram());
+        app.world_mut()
+            .resource_mut::<LightingSettings>()
+            .illuminance = 23_000.0;
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<DirectionalLight>(sun)
+                .unwrap()
+                .illuminance,
+            23_000.0
+        );
+        assert_ne!(
+            app.world().get::<Transform>(sun).unwrap().rotation,
+            verdant_rotation
+        );
+        assert!(
+            app.world()
+                .get::<ColorGrading>(camera)
+                .unwrap()
+                .global
+                .post_saturation
+                > 1.08
+        );
+        assert_eq!(*app.world().get::<Transform>(camera).unwrap(), camera_pose);
+
+        app.insert_resource(MapLayout::default());
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(sun).unwrap().rotation,
+            verdant_rotation
+        );
+        assert_eq!(
+            app.world().get::<DirectionalLight>(sun).unwrap().color,
+            VERDANT_SUN
+        );
+        assert_eq!(
+            app.world()
+                .get::<ColorGrading>(camera)
+                .unwrap()
+                .global
+                .post_saturation,
+            1.08
+        );
     }
 
     #[test]
