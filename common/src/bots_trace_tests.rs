@@ -2,8 +2,8 @@
 //!
 //! Two human-less 5v5 practice rounds run on an explicit 50 ms clock:
 //!
-//! - `roster`: the standard practice fill (legacy kits, three lanes and a
-//!   jungler);
+//! - `roster`: the original practice lineup (legacy kits, three lanes and a
+//!   jungler), pinned so this AI trace is independent of automatic draft picks;
 //! - `mid`: ten advanced kits on one lane, so point casts, aim points and the
 //!   mobility withholding near towers are exercised as well.
 //!
@@ -20,8 +20,6 @@
 //! - The digests must equal the committed baseline. The first baseline was
 //!   recorded from the pre-refactor brain (`origin/dev` `ce04e5f` plus this
 //!   test only), which proved the Elite profile is the old behaviour exactly.
-//!   Neither round has a dagger class, the only gameplay code that draws
-//!   randomness.
 //!
 //! Positions come from `sin`, `cos`, `atan2` and `hypot`, which the platform
 //! `libm` computes, and those last bits differ between C libraries and some
@@ -148,7 +146,16 @@ fn scripted_match(scenario: Scenario) -> PracticeSession {
         .begin(Vec::new())
         .expect("fresh practice ledger");
     match scenario {
-        Scenario::Roster => practice.host().fill_practice_bots(start),
+        Scenario::Roster => {
+            for team in [Team::Green, Team::Blue] {
+                for (class, ..) in BOT_COMPOSITION {
+                    practice
+                        .host()
+                        .spawn_bot(team, Some(class), BotKind::Lane, start)
+                        .expect("a free bot slot");
+                }
+            }
+        }
         Scenario::Mid => {
             for (team, class) in MID_KITS {
                 practice
