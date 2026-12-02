@@ -1,6 +1,13 @@
 {
   "team.back": "返回",
   "team.title": "选择英雄",
+  "team.practice.title": "离线练习",
+  "team.practice.all": "全部",
+  "team.practice.adc": "射手",
+  "team.practice.skin": "皮肤",
+  "team.practice.skin_default": "默认",
+  "team.practice.previous_skin": "上一个皮肤",
+  "team.practice.next_skin": "下一个皮肤",
   "team.section.class": "01  选择职业",
   "team.section.class_phone": "01  职业",
   "team.section.avatar": "02  选择形象",

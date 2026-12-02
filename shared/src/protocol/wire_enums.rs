@@ -108,6 +108,8 @@ wire_enums! {
     crate::shop::ItemId => Strict [EmberBlade, SwiftGrip, TrailBoots, VitalityGem, FocusCharm, GuardianCrest, CritShard, SiphonStone, WindrunnerBoots, DuelistEdge, VampiricFang, ArcaneFocus, Bulwark, TempestBlade, Bloodreaver, AetherCrown],
     crate::PlayerActionKind => Tolerant [Attack, Cast, None],
     crate::prematch::PrematchPhase => Strict [Draft, Countdown, Loading],
+    // This optional snapshot field is absent in older protocol-16 drafts.
+    crate::prematch::RankedDraftStage => Strict [Gathering, Picking, Loadout],
     crate::combat::CombatEntityKind => Tolerant [Player, Minion, Structure, Neutral, Unknown],
     crate::combat::ProjectileStyle => Tolerant [Arrow, Arcane, Holy, Crescent, Claw, CasterBolt, TowerBolt, Bullet, Rocket, Standard],
     crate::map::Lane => Strict [Top, Mid, Bot],

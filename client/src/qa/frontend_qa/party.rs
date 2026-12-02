@@ -190,6 +190,7 @@ fn prematch_fixture(stage: usize) -> PrematchSnapshot {
     PrematchSnapshot {
         join_remaining_ms: None,
         unique_classes_across_teams: false,
+        ranked_stage: None,
         generation: 1,
         phase,
         remaining_ms: match stage {

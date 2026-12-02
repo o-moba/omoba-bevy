@@ -44,6 +44,30 @@ impl ServerRuntime {
             .then_some(class_taken_code(match_wide))
     }
 
+    pub(super) fn lock_ranked_expired_pick(&mut self, addr: SocketAddr, now: Instant) -> bool {
+        let player = &self.world.players[&addr];
+        let preferred = player.hero.identity.hero_class;
+        let available = |class: &HeroClass| {
+            (!class.is_standard() || supports_standard_classes(player))
+                && !self.world.players.iter().any(|(other, p)| {
+                    *other != addr
+                        && p.joined
+                        && p.draft.locked
+                        && p.hero.identity.hero_class == *class
+                })
+        };
+        let replacement = available(&preferred)
+            .then_some(preferred)
+            .or_else(|| HeroClass::ALL.into_iter().find(available));
+        let Some(class) = replacement else {
+            self.world.players.get_mut(&addr).unwrap().draft.error =
+                Some("hero_taken_ranked".into());
+            return false;
+        };
+        self.commit_unique_draft_pick(addr, class, now);
+        true
+    }
+
     /// Valid human locks win; other humans keep their choice when available,
     /// then bots take the remaining kits. This also handles the expiry path.
     pub(super) fn finalize_unique_draft(&mut self, now: Instant) -> bool {
@@ -127,36 +151,39 @@ impl ServerRuntime {
         // A legacy roster can run out of compatible classes. Commit the picks
         // together so that a failed plan never rewrites accepted human choices.
         for (addr, class) in assignments {
-            let p = self.world.players.get_mut(&addr).unwrap();
-            let before = p.hero.identity.hero_class;
-            if class != before {
-                if !p.hero.identity.is_bot && p.draft.role == before.primary_role() {
-                    p.draft.role = class.primary_role();
-                }
-                p.hero.identity.hero_class = class;
-                // Automatic fallback selects free canonical equipment, never an
-                // unverified avatar/weapon from another pending selection.
-                p.hero.identity.character = CharacterChoice::Ipfs;
-                p.hero.identity.avatar = Some(class.default_avatar_slug().to_owned());
-                p.hero.identity.sprite_character =
-                    Some(shared::normalize_sprite_character_id(None).to_owned());
-                p.hero.identity.handheld = Default::default();
-                let modifiers = p.modifiers;
-                reset_player_round(p, &self.world.map_layout, now);
-                p.modifiers = modifiers;
-                p.hero.max_hp = common::hero_stats::max_hp(p);
-                p.hero.hp = p.hero.max_hp;
-                p.hero.max_mana = common::hero_stats::max_mana(p);
-                p.hero.mana = p.hero.max_mana;
-                p.draft.loaded = false;
-                if !p.hero.identity.is_bot {
-                    p.draft.error = Some("hero_auto_picked".into());
-                }
-            }
-            p.draft.locked = true;
+            self.commit_unique_draft_pick(addr, class, now);
         }
         self.combat_host().refresh_practice_bot_duties(now);
         true
+    }
+
+    fn commit_unique_draft_pick(&mut self, addr: SocketAddr, class: HeroClass, now: Instant) {
+        let p = self.world.players.get_mut(&addr).unwrap();
+        let before = p.hero.identity.hero_class;
+        if class != before {
+            if !p.hero.identity.is_bot && p.draft.role == before.primary_role() {
+                p.draft.role = class.primary_role();
+            }
+            p.hero.identity.hero_class = class;
+            // Automatic fallback selects canonical equipment.
+            p.hero.identity.character = CharacterChoice::Ipfs;
+            p.hero.identity.avatar = Some(class.default_avatar_slug().to_owned());
+            p.hero.identity.sprite_character =
+                Some(shared::normalize_sprite_character_id(None).to_owned());
+            p.hero.identity.handheld = Default::default();
+            let modifiers = p.modifiers;
+            reset_player_round(p, &self.world.map_layout, now);
+            p.modifiers = modifiers;
+            p.hero.max_hp = common::hero_stats::max_hp(p);
+            p.hero.hp = p.hero.max_hp;
+            p.hero.max_mana = common::hero_stats::max_mana(p);
+            p.hero.mana = p.hero.max_mana;
+            p.draft.loaded = false;
+            if !p.hero.identity.is_bot {
+                p.draft.error = Some("hero_auto_picked".into());
+            }
+        }
+        p.draft.locked = true;
     }
 
     /// Career formation also covers clients that omit draft opt-in.

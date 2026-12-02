@@ -649,12 +649,14 @@ impl ServerRuntime {
     /// Starting(0) until durable allocation ACK; no combat or income runs early.
     pub(crate) fn begin_career_round(&mut self, now: Instant) -> bool {
         self.apply_allocated_releases(now, true);
+        let deadline = self.allocated_prestart_deadline_ms();
         if self.match_service.worker().is_some_and(|w| {
             w.aborted
                 || w.recovery
                 || w.cancelled()
-                || (crate::match_allocation::unix_ms() > w.manifest.join_deadline_ms
-                    && w.manifest.preference.rated())
+                || (w.manifest.preference.rated()
+                    && deadline
+                        .is_some_and(|deadline| crate::match_allocation::unix_ms() > deadline))
         }) && self.match_started_at.is_none()
         {
             return false;

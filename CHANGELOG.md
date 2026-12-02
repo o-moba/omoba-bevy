@@ -5,6 +5,18 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Orient the 3D match camera from each team's own nexus. The upper side gets
+  the same framing with a 180-degree turn, putting Dragon lane above mid.
+
+- Draft heroes one seat at a time in Ranked. Teams alternate with a 20-second
+  timer per pick, and a confirmed hero is taken for the whole match. After the
+  last pick, the allied 3D lineup gives players 15 seconds to customize their
+  own hero before loading.
+
+- Choose heroes in 3D Offline Practice using named portraits and role filters.
+  Inspect the selected hero in a larger live preview with skin controls
+  directly underneath.
+
 - Play local ARAM 3×3 from Home with five bots, three hero choices and a
   single bridge lane. Destroy the enemy tower to expose its nexus. Rematches
   stay on the bridge. The 3D camera shows the lane rising from lower left to

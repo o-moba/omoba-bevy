@@ -9,7 +9,7 @@ use shared::handheld::HandheldSelection;
 use shared::prematch::Role;
 use shared::prematch::{
     COUNTDOWN_MS, DRAFT_SELECTION_MS, DraftPlayer, LOADING_TIMEOUT_MS, PrematchAction,
-    PrematchPhase, PrematchRequest, PrematchSnapshot,
+    PrematchPhase, PrematchRequest, PrematchSnapshot, RankedDraftStage,
 };
 use shared::wire::{ClientPacket, GameState};
 
@@ -21,6 +21,7 @@ use crate::runtime::ServerRuntime;
 use crate::session::reset_player_round;
 
 pub(crate) use common::prematch::DraftState;
+mod ranked;
 mod unique;
 
 #[derive(Default)]
@@ -29,6 +30,8 @@ pub(super) struct PrematchRuntime {
     roster: Vec<u64>,
     phase: Option<PrematchPhase>,
     deadline: Option<Instant>,
+    ranked_stage: Option<RankedDraftStage>,
+    ranked_started: bool,
     join_deadline_ms: Option<u64>,
     // Bind asynchronous ownership checks to the original admitted identity.
     pending: HashMap<SocketAddr, (u64, u64)>,
@@ -71,21 +74,27 @@ impl ServerRuntime {
                 .match_service
                 .worker()
                 .is_some_and(|w| !w.manifest.preference.rated());
+        let preserve_ranked = self.ranked_draft() && self.prematch.ranked_started;
         let loading = preserve && self.prematch.phase == Some(PrematchPhase::Loading);
         self.invalidate_prematch_allocation(now);
         self.prematch.generation = self.prematch.generation.saturating_add(1);
-        self.prematch.phase = Some(if loading {
-            PrematchPhase::Loading
-        } else {
-            PrematchPhase::Draft
-        });
-        self.prematch.deadline =
-            loading.then_some(now + Duration::from_millis(LOADING_TIMEOUT_MS.into()));
+        if !preserve_ranked {
+            self.prematch.ranked_stage = self.ranked_draft().then_some(RankedDraftStage::Gathering);
+            self.prematch.phase = Some(if loading {
+                PrematchPhase::Loading
+            } else {
+                PrematchPhase::Draft
+            });
+            self.prematch.deadline =
+                loading.then_some(now + Duration::from_millis(LOADING_TIMEOUT_MS.into()));
+        }
         self.prematch.pending.clear();
         for player in self.world.players.values_mut().filter(|p| p.joined) {
             if !preserve {
-                player.draft.locked = false;
                 player.draft.loaded = false;
+            }
+            if !preserve && !preserve_ranked {
+                player.draft.locked = false;
             }
             player.draft.acknowledged_request_id = player.draft.request_id;
             player.draft.error = message.map(str::to_owned);
@@ -95,16 +104,16 @@ impl ServerRuntime {
     /// Returns true while this module owns the formation boundary.
     pub(crate) fn tick_prematch(&mut self, now: Instant) -> bool {
         if !self.prematch_required() {
-            self.prematch.phase = None;
-            self.prematch.deadline = None;
+            if !self.prematch.ranked_started || self.match_started_at.is_some() {
+                self.prematch.phase = None;
+                self.prematch.deadline = None;
+                self.prematch.ranked_stage = None;
+            }
             self.prematch.roster.clear();
             self.prematch.pending.clear();
             return false;
         }
-        self.prematch.join_deadline_ms = self
-            .match_service
-            .worker()
-            .map(|w| w.manifest.join_deadline_ms);
+        self.prematch.join_deadline_ms = self.allocated_prestart_deadline_ms();
         if self.match_service.worker().is_some_and(|w| w.aborted) {
             for player in self.world.players.values_mut().filter(|p| p.joined) {
                 player.draft.error = Some("allocation_cancelled_or_expired".into());
@@ -130,6 +139,9 @@ impl ServerRuntime {
             RosterPolicy::Full => self.rules.roster_size(),
         };
         match self.prematch.phase.unwrap_or(PrematchPhase::Draft) {
+            PrematchPhase::Draft if self.ranked_draft() => {
+                self.tick_ranked_draft(now, ready, needed);
+            }
             PrematchPhase::Draft => {
                 self.world.game_state = GameState::Forming { ready, needed };
                 // Give the complete roster its own selection window. A
@@ -168,13 +180,16 @@ impl ServerRuntime {
                     countdown_ms: remaining,
                 };
                 if remaining == 0 {
-                    self.prematch.phase = Some(PrematchPhase::Loading);
-                    self.prematch.deadline =
-                        Some(now + Duration::from_millis(LOADING_TIMEOUT_MS.into()));
-                    self.world.game_state = GameState::Forming { ready, needed };
+                    self.enter_prematch_loading(now, ready, needed);
                 }
             }
             PrematchPhase::Loading => {
+                if self.ranked_draft() && !self.allocated_humans_ready() {
+                    // The allocation deadline handles the missing seat.
+                    // Present players' generation was reset on disconnect.
+                    self.world.game_state = GameState::Forming { ready, needed };
+                    return true;
+                }
                 // A Casual replacement receives its unique canonical pick
                 // before the client can acknowledge the changed assets.
                 if !self.career_roster_is_frozen() && !self.finalize_unique_draft(now) {
@@ -215,6 +230,12 @@ impl ServerRuntime {
             }
         }
         true
+    }
+
+    fn enter_prematch_loading(&mut self, now: Instant, ready: u32, needed: u32) {
+        self.prematch.phase = Some(PrematchPhase::Loading);
+        self.prematch.deadline = Some(now + Duration::from_millis(LOADING_TIMEOUT_MS.into()));
+        self.world.game_state = GameState::Forming { ready, needed };
     }
 
     fn expire_unloaded_players(&mut self, now: Instant) {
@@ -260,6 +281,10 @@ impl ServerRuntime {
 
     fn draft_request_valid(&self, addr: SocketAddr, request: &PrematchRequest) -> bool {
         self.prematch_required()
+            && !self
+                .match_service
+                .worker()
+                .is_some_and(|w| w.manifest.preference.rated() && w.aborted)
             && request.server_epoch == self.server_epoch
             && request.match_id == self.match_id
             && request.generation == self.prematch.generation
@@ -284,7 +309,10 @@ impl ServerRuntime {
         if !self.draft_request_valid(addr, &request) {
             return;
         }
-        let conflict = self.prematch_class_conflict(addr, &request.action);
+        let error = self
+            .prematch_action_error(addr, &request.action, now)
+            .or_else(|| self.prematch_class_conflict(addr, &request.action));
+        self.normalize_ranked_selection(addr, &mut request.action);
         let player = self.world.players.get_mut(&addr).unwrap();
         player.last_seen = now;
         if request.request_id == 0 || request.request_id <= player.draft.request_id {
@@ -294,21 +322,8 @@ impl ServerRuntime {
         player.draft.request_id = request.request_id;
         player.draft.acknowledged_request_id = request.request_id;
         player.draft.error = None;
-        if let Some(conflict) = conflict {
-            player.draft.error = Some(conflict.into());
-            return;
-        }
-        let phase = self.prematch.phase;
-        let allowed = match &request.action {
-            PrematchAction::Select { .. } => {
-                phase == Some(PrematchPhase::Draft) && !player.draft.locked
-            }
-            PrematchAction::Lock { .. } => phase == Some(PrematchPhase::Draft),
-            PrematchAction::Loaded => phase == Some(PrematchPhase::Loading),
-        };
-        if !allowed {
-            player.draft.error =
-                Some("This selection is frozen. Wait for the match or the next draft.".into());
+        if let Some(error) = error {
+            player.draft.error = Some(error.into());
             return;
         }
         if let PrematchAction::Select {
@@ -378,6 +393,26 @@ impl ServerRuntime {
         self.apply_prematch(addr, request, now);
     }
 
+    fn prematch_action_error(
+        &self,
+        addr: SocketAddr,
+        action: &PrematchAction,
+        now: Instant,
+    ) -> Option<&'static str> {
+        if self.ranked_draft() && !matches!(action, PrematchAction::Loaded) {
+            return self.ranked_action_error(addr, action, now);
+        }
+        let allowed = match action {
+            PrematchAction::Select { .. } => {
+                self.prematch.phase == Some(PrematchPhase::Draft)
+                    && !self.world.players[&addr].draft.locked
+            }
+            PrematchAction::Lock { .. } => self.prematch.phase == Some(PrematchPhase::Draft),
+            PrematchAction::Loaded => self.prematch.phase == Some(PrematchPhase::Loading),
+        };
+        (!allowed).then_some("This selection is frozen. Wait for the match or the next draft.")
+    }
+
     pub(crate) fn complete_prematch_admission(
         &mut self,
         addr: SocketAddr,
@@ -385,14 +420,14 @@ impl ServerRuntime {
         allowed: bool,
         now: Instant,
     ) {
-        let expected = self.prematch.pending.remove(&addr);
-        if expected
-            != self
-                .world
-                .players
-                .get(&addr)
-                .map(|p| (p.hero.identity.id, request.request_id))
-            || !self.draft_request_valid(addr, &request)
+        let Some(identity) = self.world.players.get(&addr).map(|p| p.hero.identity.id) else {
+            return;
+        };
+        if self.prematch.pending.get(&addr) != Some(&(identity, request.request_id)) {
+            return;
+        }
+        self.prematch.pending.remove(&addr);
+        if !self.draft_request_valid(addr, &request)
             || self.world.players[&addr].draft.request_id != request.request_id
         {
             return;
@@ -416,11 +451,13 @@ impl ServerRuntime {
         if !self.draft_request_valid(addr, &request) {
             return;
         }
-        let conflict = self.prematch_class_conflict(addr, &request.action);
+        let error = self
+            .prematch_action_error(addr, &request.action, now)
+            .or_else(|| self.prematch_class_conflict(addr, &request.action));
         let combat_sandbox = self.sandbox_allowed();
         let player = self.world.players.get_mut(&addr).unwrap();
-        if let Some(conflict) = conflict {
-            player.draft.error = Some(conflict.into());
+        if let Some(error) = error {
+            player.draft.error = Some(error.into());
             return;
         }
         match request.action {
@@ -432,7 +469,7 @@ impl ServerRuntime {
                 handheld,
                 role,
                 ..
-            } if self.prematch.phase == Some(PrematchPhase::Draft) && !player.draft.locked => {
+            } => {
                 if hero_class.is_standard()
                     && (!player.framed_snapshots || !player.protocol_compatible)
                 {
@@ -469,9 +506,7 @@ impl ServerRuntime {
                 reset_player_round(player, &self.world.map_layout, now);
                 self.combat_host().refresh_practice_bot_duties(now);
             }
-            PrematchAction::Lock { locked }
-                if self.prematch.phase == Some(PrematchPhase::Draft) =>
-            {
+            PrematchAction::Lock { locked } => {
                 // Never freeze a roster while a changed avatar is being checked.
                 if locked && self.prematch.pending.contains_key(&addr) {
                     player.draft.error =
@@ -480,10 +515,7 @@ impl ServerRuntime {
                 }
                 player.draft.locked = locked;
             }
-            PrematchAction::Loaded if self.prematch.phase == Some(PrematchPhase::Loading) => {
-                player.draft.loaded = true
-            }
-            _ => {}
+            PrematchAction::Loaded => player.draft.loaded = true,
         }
         self.tick_prematch(now);
     }
@@ -497,6 +529,8 @@ impl ServerRuntime {
         }
         let phase = self.prematch.phase?;
         let unique_classes_across_teams = self.unique_classes_across_teams();
+        let ranked_gathering =
+            self.prematch.ranked_stage.is_some() && !self.allocated_humans_ready();
         let players = &self.world.players;
         let mut roster: Vec<_> = players
             .values()
@@ -526,9 +560,18 @@ impl ServerRuntime {
                     .min(u64::from(u32::MAX)) as u32
             }),
             unique_classes_across_teams,
+            ranked_stage: if ranked_gathering {
+                Some(RankedDraftStage::Gathering)
+            } else {
+                self.prematch.ranked_stage
+            },
             generation: self.prematch.generation,
             phase,
-            remaining_ms: remaining_ms(self.prematch.deadline, now),
+            remaining_ms: if ranked_gathering {
+                0
+            } else {
+                remaining_ms(self.prematch.deadline, now)
+            },
             needed: match self.rules.prematch_roster {
                 RosterPolicy::Present => {
                     players.values().filter(|p| p.joined).count().max(1) as u32
