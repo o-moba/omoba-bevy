@@ -93,11 +93,18 @@ if(process.argv.includes('--self-test-queue-policy')) {
  assert.equal(nextQueueAction(client,2500),null);
  console.log('queue_policy: PASS (5 correlated consent/refresh cases)');process.exit(0);
 }
-function availableDraftClass(players,id) {
+const legacyDraftClasses = ['warrior','mage','ranger','cleric','warden'];
+const rankedDraftClasses = [
+ ...legacyDraftClasses, 'dawnweaver','wildspark','cinderforge','edgeweaver','stormfist',
+ 'veilstalker','emberveil','orbitwright','riftshot','chainkeeper','frostguard','adventurer',
+];
+function availableDraftClass(players,id,matchWide=false) {
  const me=players.find(p=>p.player_id===id);if(!me)return null;
- const team=players.filter(p=>p.team===me.team&&!p.is_bot).sort((a,b)=>Number(b.locked)-Number(a.locked)||(a.player_id<b.player_id?-1:a.player_id>b.player_id?1:0));
+ const roster=players.filter(p=>(matchWide||p.team===me.team)&&!p.is_bot)
+  .sort((a,b)=>Number(b.locked)-Number(a.locked)||(a.player_id<b.player_id?-1:a.player_id>b.player_id?1:0));
+ const classes=matchWide?rankedDraftClasses:legacyDraftClasses;
  const used=new Set();
- for(const p of team){const c=!used.has(p.hero_class)?p.hero_class:['warrior','mage','ranger','cleric','warden'].find(c=>!used.has(c));
+ for(const p of roster){const c=!used.has(p.hero_class)?p.hero_class:classes.find(c=>!used.has(c));
   if(!c)return null;used.add(c);if(p.player_id===id)return c;}
  return null;
 }
@@ -108,7 +115,12 @@ if(process.argv.includes('--self-test-draft-policy')) {
  assert.equal(availableDraftClass(rows,5),'warrior');assert.notEqual(availableDraftClass(rows,1),'warrior');
  assert.equal(new Set([1,2,3,4,5].map(id=>availableDraftClass(rows,id))).size,5);
  rows.reverse();assert.equal(availableDraftClass(rows,5),'warrior');assert.notEqual(availableDraftClass(rows,1),'warrior');
- console.log('draft_policy: PASS (6 human-lock/bot/mirror/order/unique cases)');process.exit(0);
+
+ const ranked=Array.from({length:10},(_,i)=>({player_id:i+1,team:i<5?'green':'blue',hero_class:'warrior',locked:i===9,is_bot:false}));
+ assert.equal(availableDraftClass(ranked,10,true),'warrior');
+ assert.notEqual(availableDraftClass(ranked,1,true),'warrior');
+ assert.equal(new Set(ranked.map(p=>availableDraftClass(ranked,p.player_id,true))).size,10);
+ console.log('draft_policy: PASS (9 casual and Ranked cases)');process.exit(0);
 }
 function isolatedQueueDatabase(value) {
  try {const u=new URL(value);return ['postgres:','postgresql:'].includes(u.protocol)&&['localhost','127.0.0.1','::1','[::1]'].includes(u.hostname)&&u.pathname==='/omoba_test'&&!u.search&&!u.hash;}
@@ -421,11 +433,11 @@ class Client {
   const s=this.snapshot;
   if(!s?.players?.some(p=>p.id===s.your_id)) {this.join();return;}
   if(s.prematch){const me=s.prematch.players.find(p=>p.player_id===s.your_id);const p=s.prematch;
-   if(this.autoLock&&p.phase==='draft'&&me&&!me.locked){const c=availableDraftClass(p.players,s.your_id);if(c)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:c===me.hero_class?{kind:'lock',locked:true}:{kind:'select',hero_class:c,character:'ipfs',avatar:null,sprite_character:null,role:me.role,passport_ticket:null}}});}
+   if(this.autoLock&&p.phase==='draft'&&me&&!me.locked){const c=availableDraftClass(p.players,s.your_id,p.unique_classes_across_teams);if(c)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:c===me.hero_class?{kind:'lock',locked:true}:{kind:'select',hero_class:c,character:'ipfs',avatar:null,sprite_character:null,role:me.role,passport_ticket:null}}});}
    if(p.phase==='loading'&&!me?.loaded)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:{kind:'loaded'}}});
   }
  }
- join(){this.joinAttempts++;this.gameplay({type:'join',prematch:true,team:'green',character:'ipfs',hero_class:['warrior','mage','ranger','cleric','warden'][this.index%5],avatar:null,sprite_character:null,session_id:this.session,passport_ticket:null});}
+ join(){this.joinAttempts++;this.gameplay({type:'join',prematch:true,team:'green',character:'ipfs',hero_class:legacyDraftClasses[this.index%legacyDraftClasses.length],avatar:null,sprite_character:null,session_id:this.session,passport_ticket:null});}
  close(){this.active=false;try{this.socket.close()}catch{}}
  diagnostic(){return{index:this.index,queue_request_id:this.queueId,match_service_request_id:this.career?.match_service_request_id,stale_ready_checks:this.staleReadyChecks||0,stale_ready_refreshes:this.staleReadyRefreshes||0,preference:this.preference,stage:this.stage,running_after_secs:this.firstRunning?(this.firstRunning-this.createdAt)/1000:null,server_full_replies:this.serverFull||0,active:this.active,port:this.port,local_port:this.localPort,port_rebinds:this.portRebinds||0,foreign_datagrams:this.foreignDatagrams||0,world_snapshots:this.worldSnapshots,bootstrap_snapshots:this.bootstrapSnapshots,join_attempts:this.joinAttempts,profile:this.profile?.profile_id,allocation:this.allocation,join_error:this.lastJoinError,career_error:this.career?.error,match_service:this.career?.match_service,party:this.party,game_state:this.snapshot?.game_state,prematch:this.snapshot?.prematch,packets:this.packets,bytes:this.bytes,sent_packets:this.sentPackets,sent_bytes:this.sentBytes,transforms_sent:this.transforms,input_hz_observed:this.transforms>1?(this.transforms-1)*1000/(this.lastTransform-this.firstTransform):0,snapshots:this.snapshots,errors:this.errors.slice(-5)};}
 }
@@ -530,19 +542,21 @@ async function uniqueDraftLifecycle() {
   });
   assert.equal(c.snapshot.prematch.error,error);
  };
- const select=c=>({kind:'select',hero_class:'mage',character:'ipfs',avatar:null,sprite_character:null,role:row(c).role,passport_ticket:null});
+ assert(peers.every(c=>c.snapshot.prematch.unique_classes_across_teams));
+ const select=(c,hero_class='mage')=>({kind:'select',hero_class,character:'ipfs',avatar:null,sprite_character:null,role:row(c).role,passport_ticket:null});
  for(const c of [own,ally,opponent])await action(c,select(c));
  await action(own,{kind:'lock',locked:true});
- await action(ally,select(ally),'hero_taken');
- assert.equal(row(ally).hero_class,'mage');assert.equal(row(ally).locked,false);
- await action(ally,{kind:'lock',locked:true},'hero_taken');
- assert.equal(row(ally).locked,false);
- await action(opponent,{kind:'lock',locked:true});
- assert.equal(row(opponent).hero_class,'mage');assert.equal(row(opponent).locked,true);
- checks.checks.push({name:'select_and_lock_reject_same_team_but_allow_opposing_mirror',status:'PASS'});
+ for(const c of [ally,opponent]){
+  await action(c,select(c),'hero_taken_ranked');
+  await action(c,{kind:'lock',locked:true},'hero_taken_ranked');
+  assert.equal(row(c).hero_class,'mage');assert.equal(row(c).locked,false);
+ }
+ checks.checks.push({name:'ranked_select_and_lock_reject_duplicates_on_both_teams',status:'PASS'});
  await action(own,{kind:'lock',locked:false});
+ await action(opponent,{kind:'lock',locked:true});
+ await action(own,{kind:'lock',locked:true},'hero_taken_ranked');
+ await action(ally,select(ally,'ranger'));
  await action(ally,{kind:'lock',locked:true});
- await action(own,{kind:'lock',locked:true},'hero_taken');
  checks.checks.push({name:'unlock_releases_class_and_a_later_lock_reserves_it',status:'PASS'});
  for(const c of peers)c.autoLock=true;
  let frozen=null;
@@ -550,13 +564,13 @@ async function uniqueDraftLifecycle() {
   for(const c of peers){const p=c.snapshot?.prematch;if(p&&['countdown','loading'].includes(p.phase))frozen=p.players;}
  });
  assert(frozen,'no frozen roster observed');
- for(const team of ['green','blue']){
-  const rows=frozen.filter(p=>p.team===team);assert.equal(rows.length,5);
-  assert.equal(new Set(rows.map(p=>p.hero_class)).size,5,'duplicate class passed into gameplay');
+ for(const team of ['green','blue'])assert.equal(frozen.filter(p=>p.team===team).length,5);
+ assert.equal(new Set(frozen.map(p=>p.hero_class)).size,10,'duplicate class passed into Ranked gameplay');
+ for(const [c,heroClass] of [[ally,'ranger'],[opponent,'mage']]){
+  assert.equal(frozen.find(p=>p.player_id===c.snapshot.your_id).hero_class,heroClass,'valid lock changed');
  }
- for(const c of [ally,opponent])assert.equal(frozen.find(p=>p.player_id===c.snapshot.your_id).hero_class,'mage','valid lock changed');
- checks.final_roster=frozen;checks.checks.push({name:'five_distinct_classes_per_team_and_valid_locks_preserved',status:'PASS'});
- report.scenarios.push('signed_unique_team_draft_to_running');
+ checks.final_roster=frozen;checks.checks.push({name:'ten_distinct_classes_and_valid_locks_preserved',status:'PASS'});
+ report.scenarios.push('signed_unique_ranked_draft_to_running');
 }
 
 // One real five-stack plus five solos. Keep the first worker in Draft so a

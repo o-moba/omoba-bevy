@@ -5,6 +5,9 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Fix an Android startup crash on Mali GPUs. Save the device key in private
+  storage and open the regional VK ID authorization page in the system browser.
+
 - Ship an original Set 01 default avatar for each of the 17 hero classes.
   Hero selection scrolls classes and avatars independently. Eligible Ekza
   skins appear in hero selection and draft after sign-in from the account UI.
