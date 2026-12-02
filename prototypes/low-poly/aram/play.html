@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>OMOBA · ARAM 3×3</title>
+  <title>OMOBA · Мост осколков 3×3</title>
   <style>
 :root {
   color-scheme: light;
@@ -53,6 +53,13 @@ button:disabled { cursor: default; opacity: .55; }
   display: flex; gap: 13px; align-items: center; font-weight: 800;
 }
 .score time { min-width: 2.7em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
+@media (max-width: 440px) {
+  .top:has(.score:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .top .score { position: static; grid-column: 2; transform: none; }
+  .top .leave { grid-column: 3; justify-self: end; }
+}
 .blue { color: var(--blue); }
 .orange { color: var(--orange); }
 .hero-status { display: grid; gap: 2px; }
@@ -85,7 +92,7 @@ kbd { font: inherit; font-size: 10px; color: #566554; margin-inline-end: 2px; }
     <canvas id="arena" aria-label="Арена OMOBA"></canvas>
     <canvas id="markers" aria-hidden="true"></canvas>
     <header class="top">
-      <h1>OMOBA <span>ARAM 3×3</span></h1>
+      <h1>OMOBA <span>Мост осколков 3×3</span></h1>
       <div id="score" class="score" aria-label="Убийства и время матча" hidden>
         <span id="blue-score" class="blue">0</span>
         <time id="time">0:00</time>

@@ -202,9 +202,9 @@ server.listen(port, options.host, () => {
   if (address === "0.0.0.0") {
     const lanAddresses = Object.values(networkInterfaces()).flat()
       .filter(item => item.family === "IPv4" && !item.internal).map(item => item.address);
-    for (const host of ["127.0.0.1", ...lanAddresses]) console.log(`OMOBA ARAM http://${host}:${boundPort}/`);
+    for (const host of ["127.0.0.1", ...lanAddresses]) console.log(`OMOBA · Мост осколков http://${host}:${boundPort}/`);
   } else {
     const host = address.includes(":") ? `[${address}]` : address;
-    console.log(`OMOBA ARAM http://${host}:${boundPort}/`);
+    console.log(`OMOBA · Мост осколков http://${host}:${boundPort}/`);
   }
 });

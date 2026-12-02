@@ -1485,19 +1485,23 @@ impl CombatHost<'_> {
             .filter(|p| p.hero.identity.team == team)
             .collect();
         if self.world.map_layout.is_aram() {
-            let composition = [
-                (HeroClass::Warrior, Lane::Mid, false, Role::Solo),
-                (HeroClass::Ranger, Lane::Mid, false, Role::Carry),
-                (HeroClass::Cleric, Lane::Mid, false, Role::Support),
-            ];
-            return composition
+            let lineup = shared::aram::STARTER_CLASSES;
+            let role_taken = |role| teammates.iter().any(|p| p.draft.role == role);
+            let needs_support =
+                teammates.len() + 1 == self.rules.team_size as usize && !role_taken(Role::Support);
+            let class = lineup
                 .into_iter()
-                .find(|(class, ..)| {
+                .filter(|class| {
                     !teammates
                         .iter()
                         .any(|p| p.hero.identity.hero_class == *class)
                 })
-                .unwrap_or(composition[teammates.len() % composition.len()]);
+                .min_by_key(|class| {
+                    let role = class.primary_role();
+                    (needs_support && role != Role::Support, role_taken(role))
+                })
+                .unwrap_or(lineup[teammates.len() % lineup.len()]);
+            return (class, Lane::Mid, false, class.primary_role());
         }
         let (fallback, lane, jungle, role) = BOT_COMPOSITION
             .into_iter()
@@ -1648,6 +1652,10 @@ impl CombatHost<'_> {
             &self.world.map_layout,
             now,
         );
+        if self.world.map_layout.is_aram() {
+            player.hero.identity.handheld = crate::aram::handheld(class, Default::default());
+            crate::offline::prepare_practice_kit(player);
+        }
         self.world.separate_spawn(addr);
         let profile = BotProfile::for_level(self.bots.difficulty(team));
         self.bots

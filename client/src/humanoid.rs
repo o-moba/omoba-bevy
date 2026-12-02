@@ -137,6 +137,10 @@ impl HumanoidRuntimeLibrary {
         embedded::remap(&cached.rig, &cached.animated_nodes, &names, clip)
     }
 
+    pub(crate) fn semantic_node(&self, model: AssetId<Gltf>, bone: &str) -> Option<usize> {
+        self.models.get(&model)?.rig.bones.get(bone).copied()
+    }
+
     #[cfg(feature = "qa")]
     pub(crate) fn semantic_nodes(
         &self,

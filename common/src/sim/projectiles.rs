@@ -1,6 +1,6 @@
 //! Homing projectile flight and impact resolution.
 
-use shared::combat::CombatEvent;
+use shared::combat::{CombatEntityKind, CombatEvent, ProjectileStyle};
 use shared::map::Team;
 use shared::wire::{GameState, StructureKind, TargetId, TargetKind};
 
@@ -29,6 +29,7 @@ pub fn simulate_projectiles_filtered(
     targets: impl Fn(TargetKind) -> bool,
 ) -> Vec<CombatEvent> {
     let TickCtx { now, dt } = tick;
+    let aram = world.map_layout.is_aram();
     let GameWorld {
         players,
         structures,
@@ -115,7 +116,15 @@ pub fn simulate_projectiles_filtered(
         };
 
         let from = [projectile.state.x, projectile.state.z];
-        let impact = step_homing(projectile, target_pos, target_radius, dt);
+        let speed = if aram
+            && projectile.state.style == ProjectileStyle::Arrow
+            && projectile.state.source_kind == CombatEntityKind::Player
+        {
+            shared::aram::arrow_speed(projectile.state.action_slot.unwrap_or_default())
+        } else {
+            PROJECTILE_SPEED
+        };
+        let impact = step_homing(projectile, target_pos, target_radius, dt, speed);
         let to = [projectile.state.x, projectile.state.z];
         if let Some((holder, factor)) = crate::skills::advanced::intercept_players(
             players,
@@ -213,6 +222,7 @@ fn step_homing(
     target_pos: Vec3f,
     target_radius: f32,
     dt: f32,
+    speed: f32,
 ) -> bool {
     let start = Vec3f::new(projectile.state.x, projectile.state.y, projectile.state.z);
     if projectile.homing {
@@ -227,9 +237,9 @@ fn step_homing(
         }
         projectile.state.direction = [direction.x, direction.y, direction.z];
         projectile.velocity = Vec3f::new(
-            direction.x * PROJECTILE_SPEED,
-            direction.y * PROJECTILE_SPEED,
-            direction.z * PROJECTILE_SPEED,
+            direction.x * speed,
+            direction.y * speed,
+            direction.z * speed,
         );
     }
     let end = start.add_scaled(projectile.velocity, dt);

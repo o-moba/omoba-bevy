@@ -130,6 +130,13 @@ pub(crate) struct PlayerAnimationBinding {
     unseen_hold_secs: f32,
 }
 
+#[cfg(feature = "qa")]
+impl PlayerAnimationBinding {
+    pub(crate) fn qa_motion(&self, owner: Entity) -> Option<&str> {
+        (self.owner == owner).then_some(self.skill_motion.as_ref()?.motion.as_str())
+    }
+}
+
 /// How long a windup started by an accepted cast is held while the telegraph of that cast
 /// is not replicated to this client. No telegraph of a skill that holds a pose lasts longer.
 pub(crate) const UNSEEN_HOLD_SECS: f32 = 1.2;
@@ -1066,7 +1073,7 @@ pub(super) fn sync_player_animation_state(
         // What the body is asked for now: that telegraph while it is held, else the motion
         // of the latest accepted action.
         let plan = kit.and_then(|(registry, class, loadout)| {
-            crate::skill_presentation::motion_plan(&MotionInputs {
+            let mut plan = crate::skill_presentation::motion_plan(&MotionInputs {
                 registry,
                 class,
                 loadout,
@@ -1075,8 +1082,36 @@ pub(super) fn sync_player_animation_state(
                 recast: recasts.contains(&(owner_id, action.sequence, action.slot)),
                 owner: owner_id,
                 effects,
-            })
+            })?;
+            if game_state.as_ref().is_some_and(|game| game.is_aram())
+                && let Some(release) = shared::aram::attack_release_secs(class, action.slot)
+            {
+                plan.start = 0.0;
+                if class == shared::HeroClass::Ranger {
+                    // The held bow poses both hands over this aiming base.
+                    plan.motion = "aim_loose_r".into();
+                    plan.rate = 0.55 / (release + 0.18);
+                } else {
+                    // Fit the authored contact key to the authoritative strike.
+                    let (motion, contact) = match action.slot {
+                        0 => ("two_hand_push", 0.1),
+                        2 => ("slash_down", 0.165),
+                        3 => ("cleave_slam", 0.3),
+                        _ => ("slash_rising", 0.125),
+                    };
+                    plan.motion = motion.into();
+                    plan.rate = contact / release;
+                }
+            }
+            Some(plan)
         });
+        if game_state.as_ref().is_some_and(|game| game.is_aram())
+            && action.sequence != binding.playback.last_action_sequence
+            && let Some(cue) = &plan
+        {
+            debug!(player = owner_id, avatar = ?binding.key, slot = action.slot,
+                sequence = action.sequence, motion = %cue.motion, "Accepted ARAM action");
+        }
         let requires_phase = kit
             .and_then(|(registry, class, loadout)| {
                 registry.profile(crate::skill_presentation::equipped_skill(

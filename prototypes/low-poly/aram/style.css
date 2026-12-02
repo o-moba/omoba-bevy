@@ -45,6 +45,13 @@ button:disabled { cursor: default; opacity: .55; }
   display: flex; gap: 13px; align-items: center; font-weight: 800;
 }
 .score time { min-width: 2.7em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
+@media (max-width: 440px) {
+  .top:has(.score:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .top .score { position: static; grid-column: 2; transform: none; }
+  .top .leave { grid-column: 3; justify-self: end; }
+}
 .blue { color: var(--blue); }
 .orange { color: var(--orange); }
 .hero-status { display: grid; gap: 2px; }

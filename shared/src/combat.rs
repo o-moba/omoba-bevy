@@ -87,6 +87,10 @@ pub struct CombatEvent {
     pub style: ProjectileStyle,
     pub action_slot: Option<u8>,
     pub killed: bool,
+    /// Actual health restored by an accepted ability. Damage accounting still
+    /// consumes only `amount`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub healing: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_impact: Option<AreaImpact>,
     /// Authoritative trap activation; false for ordinary attacks/spells.
