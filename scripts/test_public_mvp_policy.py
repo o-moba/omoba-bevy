@@ -29,7 +29,7 @@ class PublicQueuePolicyTests(unittest.TestCase):
         result = subprocess.run(["node", str(script), "--self-test-draft-policy"],
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("draft_policy: PASS (6", result.stdout)
+        self.assertIn("draft_policy: PASS (9", result.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "public protocol probe requires Node")
     def test_queue_only_requires_an_explicit_isolated_fixture_database(self):
