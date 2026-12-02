@@ -40,5 +40,22 @@
   "draft.class_taken": "{hero} · Taken",
   "draft.error.hero_taken": "A teammate locked this class. Choose another class or wait for them to unlock.",
   "draft.error.hero_taken_ranked": "This class is already locked. Choose an available class.",
-  "draft.error.hero_auto_picked": "Your class was taken. An available class was selected automatically."
+  "draft.error.hero_auto_picked": "Your class was taken. An available class was selected automatically.",
+  "draft.ranked.title": "Ranked draft",
+  "draft.ranked.subtitle": "Each hero can be chosen once",
+  "draft.ranked.enemy_team": "OPPONENTS",
+  "draft.ranked.waiting": "Waiting",
+  "draft.ranked.seat": "Player {seat}",
+  "draft.ranked.your_turn": "Your turn",
+  "draft.ranked.active_turn": "{player} is choosing",
+  "draft.ranked.turn_clock": "PICK · {seconds}s",
+  "draft.ranked.loadout": "Final loadout",
+  "draft.ranked.loadout_hint": "Choose your skin and equipment before loading",
+  "draft.ranked.loadout_clock": "LOADING IN · {seconds}s",
+  "draft.ranked.skin": "Skin · {skin}",
+  "draft.ranked.taken": "Taken",
+  "draft.error.ranked_turn_unavailable": "Wait for your turn to pick a hero.",
+  "draft.error.ranked_pick_locked": "A confirmed hero cannot be changed.",
+  "draft.error.ranked_hero_frozen": "You can change the skin and equipment for the confirmed hero.",
+  "draft.error.ranked_loadout_closed": "The loadout window has ended."
 }

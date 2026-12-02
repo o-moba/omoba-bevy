@@ -13,8 +13,7 @@ use crate::sprite::PlayerVisualMode;
 use crate::team::Team;
 use crate::world2d::simulation_xz_to_render_xy;
 
-/// A slightly closer follow view keeps hero silhouettes readable while
-/// retaining the existing angle, map orientation and user zoom range.
+/// The follow framing is shared by both teams.
 pub const CAMERA_DISTANCE: f32 = 20.4;
 pub const CAMERA_HEIGHT: f32 = 23.8;
 pub const CAMERA_MIN_ZOOM: f32 = 0.55;
@@ -170,6 +169,14 @@ impl Default for CameraState {
     }
 }
 
+impl CameraState {
+    pub(crate) fn reset_follow(&mut self) {
+        self.locked = true;
+        self.orbit_yaw = 0.0;
+        self.orbit_height = 1.0;
+    }
+}
+
 pub fn locked_camera_offset(zoom: f32) -> Vec3 {
     let iso_dir = Vec2::new(CAMERA_ISO_X, CAMERA_ISO_Z).normalize_or_zero();
     Vec3::new(
@@ -179,16 +186,22 @@ pub fn locked_camera_offset(zoom: f32) -> Vec3 {
     )
 }
 
-/// Fixed map orientation for both teams: +Z is screen-right, +X screen-up.
-/// The base-to-base midlane therefore matches the minimap's rising diagonal.
-pub fn locked_camera_offset_for_team(zoom: f32, _team: Team) -> Vec3 {
-    locked_camera_offset(zoom)
+/// Turn the away side around the vertical axis, keeping the same pitch and zoom.
+fn team_relative_offset(offset: Vec3, team: Team) -> Vec3 {
+    match team {
+        Team::Green => offset,
+        Team::Blue => Vec3::new(-offset.x, offset.y, -offset.z),
+    }
 }
 
-fn battlefield_offset(layout: MapLayout, zoom: f32, team: Team) -> Vec3 {
+pub fn locked_camera_offset_for_team(zoom: f32, team: Team) -> Vec3 {
+    team_relative_offset(locked_camera_offset(zoom), team)
+}
+
+pub(crate) fn battlefield_offset(layout: MapLayout, zoom: f32, team: Team) -> Vec3 {
     if layout.is_aram() {
         // The bridge rises from left to right at about 45 degrees in the follow view.
-        Vec3::new(-16.8, 27.0, 13.2) * zoom
+        team_relative_offset(Vec3::new(-16.8, 27.0, 13.2) * zoom, team)
     } else {
         locked_camera_offset_for_team(zoom, team)
     }
@@ -204,9 +217,7 @@ fn toggle_camera_lock(
         return;
     }
     if keyboard_input.just_pressed(KeyCode::Space) {
-        cam_state.locked = true;
-        cam_state.orbit_yaw = 0.0;
-        cam_state.orbit_height = 1.0;
+        cam_state.reset_follow();
         if let Some(nav) = minimap_nav.as_deref_mut() {
             nav.focus_target = None;
         }
@@ -386,7 +397,7 @@ fn update_camera(
                 camera_transform.translation.x = xy.x;
                 camera_transform.translation.y = xy.y;
             } else {
-                let team = player_team.single().copied().unwrap_or(Team::Blue);
+                let team = player_team.single().copied().unwrap_or(Team::Green);
                 let mut offset = Quat::from_rotation_y(cam_state.orbit_yaw)
                     * battlefield_offset(*map_layout, cam_state.zoom, team);
                 offset.y *= cam_state.orbit_height;
@@ -400,9 +411,7 @@ fn update_camera(
     // input keeps the camera locked on the hero with no orbit.
     let controller = gamepad.as_ref().filter(|pad| pad.active);
     if mobile.as_ref().is_some_and(|mobile| mobile.enabled) || controller.is_some() {
-        cam_state.locked = true;
-        cam_state.orbit_yaw = 0.0;
-        cam_state.orbit_height = 1.0;
+        cam_state.reset_follow();
         if mobile
             .as_ref()
             .is_some_and(|mobile| mobile.movement.length_squared() > 0.001)
@@ -476,7 +485,7 @@ fn update_camera(
         };
         if let Some(target) = follow_target {
             let zoom = cam_state.zoom;
-            let team = player_team.single().copied().unwrap_or(Team::Blue);
+            let team = player_team.single().copied().unwrap_or(Team::Green);
             let mut offset = Quat::from_rotation_y(cam_state.orbit_yaw)
                 * battlefield_offset(*map_layout, zoom, team);
             offset.y *= cam_state.orbit_height;
@@ -718,7 +727,7 @@ mod tests {
                 .world_mut()
                 .spawn((
                     Player,
-                    Team::Green,
+                    Team::Blue,
                     crate::net::PlayerUtility::default(),
                     Transform::from_xyz(0.0, 0.5, 0.0),
                 ))
@@ -760,7 +769,7 @@ mod tests {
                 assert!((actual.xy() - simulation_xz_to_render_xy(landed)).length() < 0.001);
             } else {
                 assert!(
-                    (actual - (landed + locked_camera_offset_for_team(1.0, Team::Green))).length()
+                    (actual - (landed + locked_camera_offset_for_team(1.0, Team::Blue))).length()
                         < 0.001
                 );
             }
@@ -775,6 +784,10 @@ mod tests {
                     .focus_target,
                 Some(panned)
             );
+            if mode == PlayerVisualMode::Models3d {
+                let view = app.world().get::<Transform>(camera).unwrap();
+                assert!(view.forward().dot(Vec3::NEG_X) > 0.6);
+            }
         }
     }
 
@@ -902,37 +915,53 @@ mod tests {
     }
 
     #[test]
-    fn default_follow_keeps_both_teams_on_the_minimap_diagonal() {
+    fn verdant_follow_places_own_base_below_mid_and_swaps_the_dragon_side() {
         let layout = MapLayout::default();
-        for team in [Team::Green, Team::Blue] {
-            let spawn = layout.team_spawn(team);
-            let offset = locked_camera_offset_for_team(1.0, team);
-            let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
-            let mid = (layout.away_spawn - layout.home_spawn).normalize();
-            assert!(view.right().dot(Vec3::Z) > 0.99);
-            assert!(view.up().dot(Vec3::X) > 0.5);
-            assert!(view.right().dot(mid) > 0.5);
-            assert!(view.up().dot(mid) > 0.4);
-            assert_eq!(offset.y, CAMERA_HEIGHT);
-            assert!((offset.x.hypot(offset.z) - CAMERA_DISTANCE).abs() < 0.001);
-            assert_eq!(offset, locked_camera_offset(1.0));
+        let center = (layout.home_spawn + layout.away_spawn) / 2.0;
+        let dragon = layout.boss_pit_centers()[1];
+        let dragon = Vec3::new(dragon.x, center.y, dragon.y);
+        for zoom in [CAMERA_MIN_ZOOM, 1.0, CAMERA_MAX_ZOOM] {
+            let green = battlefield_offset(layout, zoom, Team::Green);
+            let blue = battlefield_offset(layout, zoom, Team::Blue);
+            assert_eq!(green, locked_camera_offset(zoom));
+            assert_eq!(blue, Vec3::new(-green.x, green.y, -green.z));
+            for (team, offset, dragon_side) in [(Team::Green, green, -1.0), (Team::Blue, blue, 1.0)]
+            {
+                let spawn = layout.team_spawn(team);
+                let view = Transform::from_translation(center + offset).looking_at(center, Vec3::Y);
+                let toward_mid = (center - spawn).normalize();
+                assert!(view.right().dot(toward_mid) > 0.5);
+                assert!(view.up().dot(toward_mid) > 0.4);
+                assert!(view.up().dot(dragon - center) * dragon_side > 0.0);
+                let screen_up = crate::player::mobile_screen_direction(
+                    Vec2::NEG_Y,
+                    &GlobalTransform::from(view),
+                    PlayerVisualMode::Models3d,
+                );
+                assert!(screen_up.dot(toward_mid) > 0.6);
+            }
         }
     }
 
     #[test]
-    fn aram_follow_projects_the_bridge_up_to_the_right() {
+    fn aram_follow_projects_the_bridge_up_to_the_right_from_both_bases() {
         let layout = MapLayout::aram();
-        let spawn = layout.home_spawn;
-        let lane = (layout.away_spawn - spawn).normalize();
-        let offset = battlefield_offset(layout, 1.0, Team::Green);
-        let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
-        let run = view.right().dot(lane);
-        let rise = view.up().dot(lane);
-        let angle = rise.atan2(run).to_degrees();
-
-        assert!((43.0..=47.0).contains(&angle), "bridge angle {angle:.1}°");
-        assert_eq!(offset.y, 27.0);
-        assert!((offset.x.hypot(offset.z) - 21.38).abs() < 0.05);
+        let center = (layout.home_spawn + layout.away_spawn) / 2.0;
+        for team in [Team::Green, Team::Blue] {
+            let spawn = layout.team_spawn(team);
+            let lane = (center - spawn).normalize();
+            let offset = battlefield_offset(layout, 1.0, team);
+            let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
+            let run = view.right().dot(lane);
+            let rise = view.up().dot(lane);
+            let angle = rise.atan2(run).to_degrees();
+            assert!(
+                (43.0..=47.0).contains(&angle),
+                "{team:?} bridge angle {angle:.1}°"
+            );
+            assert_eq!(offset.y, 27.0);
+            assert!((offset.x.hypot(offset.z) - 21.38).abs() < 0.05);
+        }
     }
 
     #[test]
@@ -997,7 +1026,7 @@ mod tests {
             .add_message::<MouseMotion>()
             .add_message::<MouseWheel>()
             .add_systems(Update, update_camera);
-        let offset = locked_camera_offset(1.0);
+        let offset = locked_camera_offset_for_team(1.0, Team::Blue);
         let initial = Transform::from_translation(offset)
             .looking_at(Vec3::new(0.0, PLAYER_SIZE / 2.0, 0.0), Vec3::Y);
         let camera = app

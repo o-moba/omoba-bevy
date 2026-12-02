@@ -48,6 +48,21 @@ pub(crate) struct Manifest {
     pub cohort: Option<(i32, bool)>,
 }
 impl Manifest {
+    /// Absolute cap for a worker whose full Ranked roster began drafting.
+    pub(super) fn round_start_deadline_ms(&self) -> u64 {
+        use shared::prematch::{LOADING_TIMEOUT_MS, RANKED_LOADOUT_MS, RANKED_PICK_MS};
+
+        if !self.preference.rated() {
+            return self.join_deadline_ms;
+        }
+        // The final allowance covers durable start acknowledgement.
+        let draft_ms = u64::from(RANKED_PICK_MS) * self.humans.len() as u64
+            + u64::from(RANKED_LOADOUT_MS)
+            + u64::from(LOADING_TIMEOUT_MS)
+            + 10_000;
+        self.join_deadline_ms.saturating_add(draft_ms)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let ids: HashSet<_> = self.humans.iter().map(|h| &h.profile_id).collect();
         let sessions: HashSet<_> = self.humans.iter().map(|h| &h.session_id).collect();
@@ -192,6 +207,16 @@ impl Worker {
     }
 }
 impl ServerRuntime {
+    pub(crate) fn allocated_prestart_deadline_ms(&self) -> Option<u64> {
+        self.match_service.worker().map(|worker| {
+            if self.ranked_draft_started() && self.allocated_humans_ready() {
+                worker.manifest.round_start_deadline_ms()
+            } else {
+                worker.manifest.join_deadline_ms
+            }
+        })
+    }
+
     pub(crate) fn allocated_team(&self, addr: SocketAddr, packet: &ClientPacket) -> Option<Team> {
         let worker = self.match_service.worker()?;
         let ClientPacket::Join {
@@ -224,7 +249,10 @@ impl ServerRuntime {
             return false;
         };
         if self.match_started_at.is_none() {
-            return unix_ms() <= worker.manifest.join_deadline_ms && !worker.cancelled();
+            return self
+                .allocated_prestart_deadline_ms()
+                .is_some_and(|deadline| unix_ms() <= deadline)
+                && !worker.cancelled();
         }
         // No new gameplay identity can enter a frozen roster, even with a valid manifest.
         session_id.as_ref().is_some_and(|s| {

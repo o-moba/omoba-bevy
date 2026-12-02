@@ -319,6 +319,7 @@ mod tests {
         let mut prematch = PrematchSnapshot {
             join_remaining_ms: None,
             unique_classes_across_teams: false,
+            ranked_stage: None,
             generation: 1,
             phase: PrematchPhase::Draft,
             remaining_ms: 30_000,

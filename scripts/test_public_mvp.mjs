@@ -433,7 +433,9 @@ class Client {
   const s=this.snapshot;
   if(!s?.players?.some(p=>p.id===s.your_id)) {this.join();return;}
   if(s.prematch){const me=s.prematch.players.find(p=>p.player_id===s.your_id);const p=s.prematch;
-   if(this.autoLock&&p.phase==='draft'&&me&&!me.locked){const c=availableDraftClass(p.players,s.your_id,p.unique_classes_across_teams);if(c)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:c===me.hero_class?{kind:'lock',locked:true}:{kind:'select',hero_class:c,character:'ipfs',avatar:null,sprite_character:null,role:me.role,passport_ticket:null}}});}
+   const turn = p.ranked_stage;
+   const mayPick = !turn || (turn.kind==='picking' && turn.player_id===s.your_id);
+   if(this.autoLock&&p.phase==='draft'&&mayPick&&me&&!me.locked){const c=availableDraftClass(p.players,s.your_id,p.unique_classes_across_teams);if(c)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:c===me.hero_class?{kind:'lock',locked:true}:{kind:'select',hero_class:c,character:'ipfs',avatar:null,sprite_character:null,role:me.role,passport_ticket:null}}});}
    if(p.phase==='loading'&&!me?.loaded)this.gameplay({type:'prematch',request:{server_epoch:this.epoch,match_id:this.match,generation:p.generation,request_id:++this.prematchSequence,action:{kind:'loaded'}}});
   }
  }
@@ -523,53 +525,138 @@ function assertRoster(client, expected) {
  assert.deepEqual(ids(client.snapshot),expected,'a fresh identity entered or replaced an allocated participant');
  assert.equal(new Set(ids(client.snapshot)).size,10,'duplicate player identity');
 }
-// Real signed requests exercise both collision boundaries before ordinary play.
+// Real signed requests exercise the full Rated draft before ordinary play.
 async function uniqueDraftLifecycle() {
  const peers=Array.from({length:10},(_,i)=>new Client(i,lobbyPort,null,{preference:'humans_only',autoLock:false}));
  all.push(...peers);
- await pumpUntil('ten qualified humans enter Draft',()=>peers.every(c=>c.snapshot?.prematch?.phase==='draft'&&c.snapshot.prematch.players.length===10),45000);
+ await pumpUntil('ten qualified humans enter Ranked picking',()=>peers.every(c=>c.snapshot?.prematch?.ranked_stage?.kind==='picking'&&c.snapshot.prematch.players.length===10),45000);
  const roster=peers[0].snapshot.prematch.players;
- const own=peers[0], row=c=>c.snapshot.prematch.players.find(p=>p.player_id===c.snapshot.your_id);
- const ally=peers.find(c=>c!==own&&row(c).team===row(own).team);
- const opponent=peers.find(c=>row(c).team!==row(own).team);
- const checks=report.unique_draft={checks:[],allocation_id:own.allocation.allocation_id,initial_roster:roster};
+ const view=c=>c.snapshot.prematch;
+ const row=c=>view(c).players.find(p=>p.player_id===c.snapshot.your_id);
+ const byTeam=team=>peers.filter(c=>row(c).team===team).sort((a,b)=>row(a).player_id-row(b).player_id);
+ const green=byTeam('green'), blue=byTeam('blue');
+ assert.equal(green.length,5);
+ assert.equal(blue.length,5);
+ const turns=green.flatMap((c,i)=>[c,blue[i]]);
+ const [own,opponent,ally]=turns;
+ const checks=report.unique_draft={checks:[],turns:[],allocation_id:own.allocation.allocation_id,initial_roster:roster};
+ const workerPort=Number(own.allocation.endpoint.split(':').at(-1)), workerPid=ownedWorkerPid(workerPort);
  const action=async(c,value,error=null)=>{
-  const request_id=++c.prematchSequence,p=c.snapshot.prematch;
+  const request_id=++c.prematchSequence,p=view(c);
   const packet={type:'prematch',request:{server_epoch:c.epoch,match_id:c.match,generation:p.generation,request_id,action:value}};
   let next=0;
   await pumpUntil('correlated draft request ACK',()=>c.snapshot?.prematch?.last_request_id===request_id,4000,now=>{
    if(now>=next){next=now+300;c.gameplay(packet);}
   });
-  assert.equal(c.snapshot.prematch.error,error);
+  assert.equal(view(c).error,error);
  };
- assert(peers.every(c=>c.snapshot.prematch.unique_classes_across_teams));
- const select=(c,hero_class='mage')=>({kind:'select',hero_class,character:'ipfs',avatar:null,sprite_character:null,role:row(c).role,passport_ticket:null});
- for(const c of [own,ally,opponent])await action(c,select(c));
+ const awaitTurn=async c=>{
+  const id=c.snapshot.your_id;
+  await pumpUntil(`Ranked turn reaches player ${id}`,()=>peers.every(p=>view(p)?.ranked_stage?.player_id===id),4000);
+  const remaining=view(c).remaining_ms;
+  assert(remaining>=18000&&remaining<=20000,`turn should open with 20 seconds, observed ${remaining}ms`);
+  checks.turns.push({player_id:id,team:row(c).team,first_seen_ms:remaining});
+ };
+ const awaitExpiry=async(c,started)=>{
+  await pumpUntil('unconfirmed Ranked turn expires and locks its seat',()=>row(c)?.locked===true,22000);
+  const observed=Math.round(performance.now()-started);
+  assert(observed>=17500&&observed<=21500,`turn expired after ${observed}ms`);
+  checks.turns.at(-1).timeout_ms=observed;
+ };
+ assert(peers.every(c=>view(c).unique_classes_across_teams));
+ const select=(c,hero_class,extra={})=>({kind:'select',hero_class,character:'ipfs',avatar:null,sprite_character:null,role:row(c).role,passport_ticket:null,...extra});
+ await awaitTurn(own);
+ const firstClass=row(own).hero_class, firstAck=view(own).last_request_id;
+ assert(view(own).generation>0);
+ own.gameplay({type:'prematch',request:{
+  server_epoch:own.epoch,match_id:own.match,generation:view(own).generation-1,
+  request_id:++own.prematchSequence,
+  action:select(own,firstClass==='mage'?'ranger':'mage'),
+ }});
+ await pumpFor(500);
+ assert.equal(view(own).last_request_id,firstAck);
+ assert.equal(row(own).hero_class,firstClass);
+ checks.checks.push({name:'stale_generation_cannot_change_the_active_pick',status:'PASS'});
+ const opposingBefore=row(opponent).hero_class;
+ await action(opponent,select(opponent,opposingBefore==='mage'?'ranger':'mage'),'ranked_turn_unavailable');
+ await action(opponent,{kind:'lock',locked:true},'ranked_turn_unavailable');
+ assert.equal(row(opponent).hero_class,opposingBefore);
+ assert.equal(row(opponent).locked,false);
+ checks.checks.push({name:'out_of_turn_selection_and_lock_are_rejected',status:'PASS'});
+ await action(own,select(own,'warrior'));
  await action(own,{kind:'lock',locked:true});
- for(const c of [ally,opponent]){
-  await action(c,select(c),'hero_taken_ranked');
-  await action(c,{kind:'lock',locked:true},'hero_taken_ranked');
-  assert.equal(row(c).hero_class,'mage');assert.equal(row(c).locked,false);
+ await awaitTurn(opponent);
+ const timeoutStarted=performance.now();
+ await action(own,{kind:'lock',locked:false},'ranked_pick_locked');
+ assert.equal(row(own).locked,true);
+ await action(opponent,select(opponent,'warrior'),'hero_taken_ranked');
+ assert.equal(row(opponent).locked,false);
+ assert.equal(row(opponent).hero_class,opposingBefore);
+ await awaitExpiry(opponent,timeoutStarted);
+ const timedHero=row(opponent).hero_class;
+ assert(rankedDraftClasses.includes(timedHero));
+ assert.notEqual(timedHero,'warrior');
+ if(opposingBefore!=='warrior')assert.equal(timedHero,opposingBefore);
+ checks.checks.push({name:'twenty_second_expiry_confirms_available_pick',status:'PASS',observed_ms:checks.turns.at(-1).timeout_ms,hero_class:timedHero});
+
+ const picks=new Map([[own,'warrior'],[opponent,timedHero]]);
+ for(const [index,c] of turns.entries()){
+  if(index<2)continue;
+  await awaitTurn(c);
+  const started=performance.now();
+  if(c===ally)await action(c,select(c,'warrior'),'hero_taken_ranked');
+  const hero=rankedDraftClasses.find(name=>![...picks.values()].includes(name));
+  assert(hero);
+  if(index===4){
+   await awaitExpiry(c,started);
+  }else{
+   await action(c,select(c,hero));
+   if(index===3)await awaitExpiry(c,started);
+   else await action(c,{kind:'lock',locked:true});
+   assert.equal(row(c).hero_class,hero);
+  }
+  const lockedHero=row(c).hero_class;
+  assert(![...picks.values()].includes(lockedHero));
+  picks.set(c,lockedHero);
  }
- checks.checks.push({name:'ranked_select_and_lock_reject_duplicates_on_both_teams',status:'PASS'});
- await action(own,{kind:'lock',locked:false});
- await action(opponent,{kind:'lock',locked:true});
- await action(own,{kind:'lock',locked:true},'hero_taken_ranked');
- await action(ally,select(ally,'ranger'));
- await action(ally,{kind:'lock',locked:true});
- checks.checks.push({name:'unlock_releases_class_and_a_later_lock_reserves_it',status:'PASS'});
- for(const c of peers)c.autoLock=true;
- let frozen=null;
- await pumpUntil('unique drafted roster enters Running',()=>peers.every(c=>c.firstRunning),30000,()=>{
-  for(const c of peers){const p=c.snapshot?.prematch;if(p&&['countdown','loading'].includes(p.phase))frozen=p.players;}
+ assert.deepEqual(checks.turns.map(t=>t.team),Array.from({length:10},(_,i)=>i%2?'blue':'green'));
+ checks.checks.push({name:'strict_alternation_irreversible_locks_and_duplicates_on_both_teams',status:'PASS'});
+ await pumpUntil('every player sees the final Ranked loadout',()=>peers.every(c=>view(c)?.ranked_stage?.kind==='loadout'),4000);
+ const pastJoinDeadline=Date.now()-Number(own.allocation.join_deadline_ms);
+ assert(pastJoinDeadline>0,'three timed picks should carry the complete roster past its original join deadline');
+ assert.equal(ownedWorkerPid(workerPort),workerPid);
+ checks.checks.push({name:'same_ranked_worker_reaches_loadout_after_initial_join_deadline',status:'PASS',elapsed_ms_past_join_deadline:pastJoinDeadline});
+ const loadoutStarted=performance.now();
+ const loadoutRemaining=view(own).remaining_ms;
+ assert(loadoutRemaining>=13500&&loadoutRemaining<=15000,`loadout should open with 15 seconds, observed ${loadoutRemaining}ms`);
+ await action(own,select(own,'warrior',{handheld:{mode:'item',id:'forge-hammer'}}));
+ assert.deepEqual(row(own).handheld,{mode:'item',id:'forge-hammer'});
+ const unused=rankedDraftClasses.find(name=>![...picks.values()].includes(name));
+ assert(unused);
+ await action(own,select(own,unused),'ranked_hero_frozen');
+ await action(own,{kind:'lock',locked:false},'ranked_pick_locked');
+ assert.equal(row(own).hero_class,'warrior');
+ let frozen=null, enteredLoadingAt=null;
+ await pumpUntil('Ranked enters asset loading and then Running automatically',()=>peers.every(c=>c.firstRunning),45000,()=>{
+  const p=view(own);
+  if(p?.phase==='loading'){
+   enteredLoadingAt??=performance.now();
+   frozen=p.players;
+  }
  });
  assert(frozen,'no frozen roster observed');
+ const loadoutElapsed=Math.round(enteredLoadingAt-loadoutStarted);
+ assert(loadoutElapsed>=13500&&loadoutElapsed<=16500,`loadout lasted ${loadoutElapsed}ms`);
  for(const team of ['green','blue'])assert.equal(frozen.filter(p=>p.team===team).length,5);
  assert.equal(new Set(frozen.map(p=>p.hero_class)).size,10,'duplicate class passed into Ranked gameplay');
- for(const [c,heroClass] of [[ally,'ranger'],[opponent,'mage']]){
-  assert.equal(frozen.find(p=>p.player_id===c.snapshot.your_id).hero_class,heroClass,'valid lock changed');
+ for(const [c,heroClass] of picks){
+  const seat=frozen.find(p=>p.player_id===c.snapshot.your_id);
+  assert(seat?.locked);
+  assert.equal(seat.hero_class,heroClass,'valid lock changed');
  }
- checks.final_roster=frozen;checks.checks.push({name:'ten_distinct_classes_and_valid_locks_preserved',status:'PASS'});
+ assert.deepEqual(frozen.find(p=>p.player_id===own.snapshot.your_id).handheld,{mode:'item',id:'forge-hammer'});
+ checks.checks.push({name:'fifteen_second_loadout_keeps_admitted_equipment_and_frozen_heroes',status:'PASS',observed_ms:loadoutElapsed});
+ checks.final_roster=frozen;checks.checks.push({name:'ten_distinct_classes_enter_running_after_loading',status:'PASS'});
  report.scenarios.push('signed_unique_ranked_draft_to_running');
 }
 
