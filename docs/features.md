@@ -7,7 +7,7 @@ The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker o
 The follow camera puts the allied nexus toward the bottom of the screen for
 either team. On the upper Nexus side, the 3D view turns 180 degrees around
 the vertical axis, putting Dragon lane above mid. Both teams use the same
-follow pitch, distance, and zoom. ARAM also keeps the bridge rising from
+follow pitch, distance, and zoom. Shard Causeway also keeps the bridge rising from
 the player's side. The tactical map uses its canonical world projection.
 
 ## Ranked hero draft and team lineup
@@ -37,10 +37,12 @@ can use the on-screen arrows, the desktop Left and Right keys, or a horizontal
 swipe over the model on touch. The shipped practice roster has one default
 skin per hero, so its arrows are inactive.
 
-## Local ARAM 3×3
+## Local Shard Causeway 3×3
 
-Open **ARAM 3×3** from Home and choose Marksman, Tank, or Support. Five bots
-fill the match. Each side defends one tower and one nexus on a single bridge
+Open **Shard Causeway 3×3** from Home and scroll through the full roster of 17
+classes. Five bots fill the match from the original Warrior, Ranger, and Cleric
+lineup. Allied bots fill roles the player's hero leaves open, including Support
+when needed. Each side defends one tower and one nexus on a single bridge
 lane. The tower protects the nexus until it falls. In the default 3D view, the
 bridge rises from lower left to upper right at about 45 degrees. Rematches
 reuse the same arena.

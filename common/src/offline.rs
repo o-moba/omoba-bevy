@@ -8,22 +8,30 @@ use crate::{
     match_rules::{MatchMode, MatchRules},
 };
 use shared::clock::Instant;
+#[cfg(any(test, feature = "test-support"))]
+use shared::{HeroClass, map::Team, prematch::Role};
 use shared::{
-    HeroClass,
     bot_profile::BotDifficulty,
     debug::{DebugAccess, DebugCommand, OFFLINE_PRACTICE_MODE},
     handheld::HandheldSelection,
     protocol::{JoinRejection, SnapshotMeta},
     wire::{ClientPacket, GameState, ServerPacket},
 };
-#[cfg(any(test, feature = "test-support"))]
-use shared::{map::Team, prematch::Role};
 use std::{net::SocketAddr, time::Duration};
 pub const START_LEVEL: u32 = 6;
-pub const ARAM_CLASSES: [HeroClass; 3] = [HeroClass::Warrior, HeroClass::Ranger, HeroClass::Cleric];
 pub const EPOCH: u64 = u64::MAX;
 pub const LOCAL_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+pub(crate) fn prepare_practice_kit(player: &mut crate::entities::ConnectedPlayer) {
+    while player.hero.progress.level < START_LEVEL {
+        let xp = player.hero.progress.next_level_xp;
+        crate::progression::grant_player_xp(&mut player.hero, xp);
+    }
+    crate::bots::auto_rank_skills(player);
+    player.hero.hp = player.hero.max_hp;
+    player.hero.mana = player.hero.max_mana;
+}
+
 pub struct PracticeSession {
     pub world: GameWorld,
     pub bots: BotControllers,
@@ -91,8 +99,26 @@ impl PracticeSession {
     pub fn reject_join(&mut self, reason: JoinRejection) {
         self.error = Some(reason);
     }
+
+    /// Fill the bundled avatar before checking the associated cosmetics.
+    pub fn normalize_join(&self, packet: &mut ClientPacket) {
+        if !self.world.map_layout.is_aram() {
+            return;
+        }
+        let ClientPacket::Join {
+            hero_class, avatar, ..
+        } = packet
+        else {
+            return;
+        };
+        if avatar.is_none() {
+            *avatar = Some(hero_class.default_avatar_slug().into());
+        }
+    }
+
     /// Avatar entitlement/asset admission is supplied by the UI host before this call.
-    pub fn command(&mut self, packet: ClientPacket) {
+    pub fn command(&mut self, mut packet: ClientPacket) {
+        self.normalize_join(&mut packet);
         if let Some(debug) = DebugCommand::from_packet(&packet) {
             if self.world.map_layout.is_aram() {
                 return;
@@ -145,12 +171,6 @@ impl PracticeSession {
                 {
                     return;
                 }
-                let hero_class =
-                    if self.world.map_layout.is_aram() && !ARAM_CLASSES.contains(&hero_class) {
-                        HeroClass::Ranger
-                    } else {
-                        hero_class
-                    };
                 if !handheld.compatible(hero_class) {
                     self.reject_join(JoinRejection::AvatarNotAuthorized);
                     return;
@@ -168,19 +188,17 @@ impl PracticeSession {
                     &self.world.map_layout,
                     self.now,
                 );
-                p.hero.identity.handheld = if handheld.allowed_in_match() {
+                let handheld = if handheld.allowed_in_match() {
                     handheld
                 } else {
                     HandheldSelection::ClassDefault
                 };
-                // Explicit practice configuration: all four slots available; authoritative stats/ranks.
-                while p.hero.progress.level < START_LEVEL {
-                    let xp = p.hero.progress.next_level_xp;
-                    crate::progression::grant_player_xp(&mut p.hero, xp);
-                }
-                crate::bots::auto_rank_skills(p);
-                p.hero.hp = p.hero.max_hp;
-                p.hero.mana = p.hero.max_mana;
+                p.hero.identity.handheld = if self.world.map_layout.is_aram() {
+                    crate::aram::handheld(hero_class, handheld)
+                } else {
+                    handheld
+                };
+                prepare_practice_kit(p);
                 self.start_round();
             }
             ClientPacket::Leave => self.reset_for_round(self.match_id + 1),
@@ -425,6 +443,7 @@ impl PracticeSession {
 
 #[cfg(test)]
 mod tests {
+    mod aram_role_tests;
     use super::*;
     use shared::{
         HeroClass,
@@ -554,7 +573,7 @@ mod tests {
                 .filter(|player| player.joined && player.hero.identity.team == team)
                 .collect();
             assert_eq!(players.len(), 3);
-            assert!(ARAM_CLASSES.iter().all(|&class| {
+            assert!(shared::aram::STARTER_CLASSES.iter().all(|&class| {
                 players
                     .iter()
                     .any(|player| player.hero.identity.hero_class == class)

@@ -17,10 +17,11 @@ All notable changes are recorded here. The canonical version is
   Inspect the selected hero in a larger live preview with skin controls
   directly underneath.
 
-- Play local ARAM 3×3 from Home with five bots, three hero choices and a
-  single bridge lane. Destroy the enemy tower to expose its nexus. Rematches
-  stay on the bridge. The 3D camera shows the lane rising from lower left to
-  upper right at about 45 degrees.
+- Play local Shard Causeway 3×3 from Home with all 17 heroes, five bots, and a
+  single bridge lane. Bot fill accounts for the player's role so both teams
+  have a support. Warrior strikes in melee, Ranger draws and fires arrows,
+  and Cleric shows healing and shields on the allies who receive them.
+  Destroy the enemy tower to expose its nexus. Rematches stay on the bridge.
 
 - Add desktop icons for Recall (B), Dash (G) and Haste (D). Dash follows the
   direction of movement or the hero's facing while standing still.
