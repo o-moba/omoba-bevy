@@ -628,17 +628,46 @@ mod tests {
         let mut p = PracticeSession::new_aram(Instant::now());
         p.set_bot_difficulty(BotDifficulty::Regular);
         p.command(join(HeroClass::Cleric));
-        let objective = |kind| {
-            p.world
-                .structures
-                .values()
-                .find(|item| item.state.kind == kind && item.state.team == Team::Blue)
-                .map(|item| (item.state.id, item.state.x))
-                .unwrap()
+        let assert_objective_spacing = |practice: &PracticeSession| {
+            let objective = |team, kind| {
+                practice
+                    .world
+                    .structures
+                    .values()
+                    .map(|item| &item.state)
+                    .find(|state| state.team == team && state.kind == kind)
+                    .unwrap()
+            };
+            let green_nexus = objective(Team::Green, StructureKind::BaseTower);
+            let green_tower = objective(Team::Green, StructureKind::Tower);
+            let blue_tower = objective(Team::Blue, StructureKind::Tower);
+            let blue_nexus = objective(Team::Blue, StructureKind::BaseTower);
+            let centers = [
+                green_nexus.x,
+                green_tower.x,
+                0.0,
+                blue_tower.x,
+                blue_nexus.x,
+            ];
+            assert_eq!(
+                centers,
+                [
+                    -ARAM_NEXUS_X,
+                    -ARAM_TOWER_X,
+                    0.0,
+                    ARAM_TOWER_X,
+                    ARAM_NEXUS_X
+                ]
+            );
+            for pair in centers.windows(2) {
+                assert_eq!(pair[1] - pair[0], ARAM_TOWER_X);
+            }
+            for structure in [green_nexus, green_tower, blue_tower, blue_nexus] {
+                assert_eq!(structure.z, 0.0);
+            }
+            (blue_tower.id, blue_nexus.id)
         };
-        let (tower, tower_x) = objective(StructureKind::Tower);
-        let (nexus, nexus_x) = objective(StructureKind::BaseTower);
-        assert_eq!((tower_x, nexus_x), (ARAM_TOWER_X, ARAM_NEXUS_X));
+        let (tower, nexus) = assert_objective_spacing(&p);
         let mut damage = |id| {
             apply_structure_damage(
                 &mut p.world.structures,
@@ -663,6 +692,7 @@ mod tests {
         assert_eq!(p.bot_difficulty(), BotDifficulty::Regular);
         assert_eq!(p.world.map_config.geometry_id, ARAM_GEOMETRY_ID);
         assert_eq!(p.world.structures.len(), 4);
+        assert_objective_spacing(&p);
         assert_eq!(
             p.world
                 .players

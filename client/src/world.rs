@@ -38,6 +38,9 @@ const VERDANT_SUN: Color = Color::srgb(1.0, 0.98, 0.94);
 const VERDANT_AMBIENT: Color = Color::srgb(0.62, 0.80, 0.88);
 const VERDANT_SKY: Color = Color::srgb(0.12, 0.19, 0.20);
 const VERDANT_FOG: Color = Color::srgb(0.32, 0.46, 0.46);
+const CAUSEWAY_SUN: Color = Color::srgb(1.0, 0.91, 0.77);
+const CAUSEWAY_AMBIENT: Color = Color::srgb(0.69, 0.84, 1.0);
+const CAUSEWAY_SKY: Color = Color::srgb(0.024, 0.078, 0.104);
 
 #[derive(Resource, Clone)]
 pub struct PlayerAssets {
@@ -263,22 +266,25 @@ impl Default for LightingSettings {
 struct SceneDirectionalLight;
 
 fn sun_rotation(settings: &LightingSettings, aram: bool) -> Quat {
-    let pitch = settings
+    let mut pitch = settings
         .light_pitch_deg
         .clamp(MIN_LIGHT_PITCH_DEG, MAX_LIGHT_PITCH_DEG);
     let mut yaw = settings
         .light_yaw_deg
         .clamp(MIN_LIGHT_YAW_DEG, MAX_LIGHT_YAW_DEG);
     if aram {
-        // The lane runs along X here. Rotate the sun in the map's frame so
-        // long shadows read across the causeway from its diagonal camera.
-        yaw -= 64.0;
+        // Light the foreground bank so the trees shade the edges of the lane.
+        // Lower the median sun angle while keeping the pitch slider's endpoints.
+        let t = (pitch - MIN_LIGHT_PITCH_DEG) / (MAX_LIGHT_PITCH_DEG - MIN_LIGHT_PITCH_DEG);
+        pitch -= 48.0 * t * (1.0 - t);
+        yaw += 105.0;
     }
     Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.to_radians(), 0.0)
 }
 
 fn battlefield_cascades(aram: bool) -> CascadeShadowConfig {
-    let (first, far) = if aram { (43.0, 180.0) } else { (35.0, 360.0) };
+    // Cover the causeway view with one slightly broader Gaussian footprint.
+    let (first, far) = if aram { (58.0, 180.0) } else { (35.0, 360.0) };
     CascadeShadowConfigBuilder {
         first_cascade_far_bound: first,
         maximum_distance: far,
@@ -291,17 +297,22 @@ fn battlefield_grade(aram: bool) -> ColorGrading {
     if aram {
         ColorGrading {
             global: ColorGradingGlobal {
-                exposure: 0.12,
-                post_saturation: 1.15,
+                exposure: 0.04,
+                post_saturation: 1.12,
                 ..default()
             },
             shadows: ColorGradingSection {
-                gain: 0.89,
+                gamma: 0.96,
+                gain: 0.87,
                 ..default()
             },
             midtones: ColorGradingSection {
-                contrast: 1.025,
-                saturation: 1.03,
+                contrast: 1.13,
+                saturation: 1.11,
+                ..default()
+            },
+            highlights: ColorGradingSection {
+                gain: 0.96,
                 ..default()
             },
             ..default()
@@ -482,10 +493,11 @@ fn apply_lighting_settings_system(
             .clamp(MIN_LIGHT_ILLUMINANCE, MAX_LIGHT_ILLUMINANCE);
         transform.rotation = sun_rotation(&settings, aram);
         if layout_changed {
-            light.color = if aram {
-                Color::srgb(1.0, 0.91, 0.79)
+            light.color = if aram { CAUSEWAY_SUN } else { VERDANT_SUN };
+            light.shadow_normal_bias = if aram {
+                1.45
             } else {
-                VERDANT_SUN
+                DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
             };
             *cascades = battlefield_cascades(aram);
         }
@@ -493,19 +505,14 @@ fn apply_lighting_settings_system(
 
     if layout_changed {
         ambient_light.color = if aram {
-            Color::srgb(0.64, 0.79, 1.0)
+            CAUSEWAY_AMBIENT
         } else {
             VERDANT_AMBIENT
         };
         if let Ok((mut camera, mut grade, mut fog)) = camera.single_mut() {
             *grade = battlefield_grade(aram);
             let (sky, mist, start, end) = if aram {
-                (
-                    Color::srgb(0.035, 0.085, 0.12),
-                    Color::srgb(0.16, 0.30, 0.37),
-                    95.0,
-                    250.0,
-                )
+                (CAUSEWAY_SKY, Color::srgb(0.13, 0.26, 0.34), 100.0, 240.0)
             } else {
                 (VERDANT_SKY, VERDANT_FOG, 260.0, 850.0)
             };
@@ -888,31 +895,34 @@ mod tests {
             .unwrap();
         let verdant_rotation = app.world().get::<Transform>(sun).unwrap().rotation;
         let camera_pose = *app.world().get::<Transform>(camera).unwrap();
+        let verdant_grade = app.world().get::<ColorGrading>(camera).unwrap().clone();
 
         app.insert_resource(MapLayout::aram());
         app.world_mut()
             .resource_mut::<LightingSettings>()
             .illuminance = 23_000.0;
         app.update();
+        let light = app.world().get::<DirectionalLight>(sun).unwrap();
+        assert_eq!(light.illuminance, 23_000.0);
+        assert_eq!(light.color, CAUSEWAY_SUN);
         assert_eq!(
-            app.world()
-                .get::<DirectionalLight>(sun)
-                .unwrap()
-                .illuminance,
-            23_000.0
+            app.world().resource::<GlobalAmbientLight>().color,
+            CAUSEWAY_AMBIENT
         );
+        let light_pose = app.world().get::<Transform>(sun).unwrap();
+        assert_ne!(light_pose.rotation, verdant_rotation);
+        assert!((-0.75..-0.6).contains(&light_pose.forward().y));
+        assert!(light_pose.forward().z < 0.0);
+        let grade = app.world().get::<ColorGrading>(camera).unwrap();
+        assert!(grade.midtones.contrast > verdant_grade.midtones.contrast);
         assert_ne!(
-            app.world().get::<Transform>(sun).unwrap().rotation,
-            verdant_rotation
+            light.shadow_normal_bias,
+            DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
         );
-        assert!(
-            app.world()
-                .get::<ColorGrading>(camera)
-                .unwrap()
-                .global
-                .post_saturation
-                > 1.08
-        );
+        assert!(matches!(
+            app.world().get::<Camera>(camera).unwrap().clear_color,
+            ClearColorConfig::Custom(color) if color == CAUSEWAY_SKY
+        ));
         assert_eq!(*app.world().get::<Transform>(camera).unwrap(), camera_pose);
 
         app.insert_resource(MapLayout::default());
@@ -921,17 +931,23 @@ mod tests {
             app.world().get::<Transform>(sun).unwrap().rotation,
             verdant_rotation
         );
+        let light = app.world().get::<DirectionalLight>(sun).unwrap();
+        assert_eq!(light.color, VERDANT_SUN);
         assert_eq!(
-            app.world().get::<DirectionalLight>(sun).unwrap().color,
-            VERDANT_SUN
+            light.shadow_normal_bias,
+            DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
         );
         assert_eq!(
-            app.world()
-                .get::<ColorGrading>(camera)
-                .unwrap()
-                .global
-                .post_saturation,
-            1.08
+            app.world().get::<ColorGrading>(camera).unwrap(),
+            &verdant_grade
+        );
+        assert!(matches!(
+            app.world().get::<Camera>(camera).unwrap().clear_color,
+            ClearColorConfig::Custom(color) if color == VERDANT_SKY
+        ));
+        assert_eq!(
+            app.world().resource::<GlobalAmbientLight>().color,
+            VERDANT_AMBIENT
         );
     }
 

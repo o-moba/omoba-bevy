@@ -42,7 +42,8 @@ def merge_meshes(arena, binary):
 
     trees = {(color, shape): add_mesh(f"{color} {shape} tree", f"wood-{shape}", f"{color}-{shape}")
              for color in ("green", "rose") for shape in ("broad", "windswept")}
-    return combined, trees, add_mesh("Wildflower patch", "wildflowers")
+    ground = {name: add_mesh(name, name) for name in ("wildflowers", "fern", "meadow-tuft")}
+    return combined, trees, ground
 
 
 def add_flowering_scenery(arena, binary, terrain):
@@ -51,7 +52,7 @@ def add_flowering_scenery(arena, binary, terrain):
     The sole caller places this geometry below the battlefield's existing XZ
     scale. The original extent of the lane is |z| <= 3.13 in this space.
     """
-    binary, trees, flowers = merge_meshes(arena, binary)
+    binary, trees, ground = merge_meshes(arena, binary)
     nodes = arena["nodes"]
     rng = Random(2048)
 
@@ -89,9 +90,32 @@ def add_flowering_scenery(arena, binary, terrain):
         (2.35, -4.34), (3.55, -4.63), (4.60, -4.29), (5.81, -4.56), (6.5, -5.86), (3.71, -7.5),
         (3.35, 4.55), (4.5, 4.13), (5.79, 4.59), (6.81, 4.84), (7.92, 4.22), (3.44, 6.94),
         (-13.74, -3.92), (-12.81, 3.9), (-20.04, -3.87), (13.4, -3.92), (12.61, 3.88), (19.4, 3.93),
+        (-4.48, -6.57), (-5.39, -5.94), (-4.74, 5.17), (-5.44, 5.45),
+        (5.14, -6.28), (4.85, -5.18), (5.22, 5.59), (6.17, 5.48),
     )
     for index, (x, z) in enumerate(flower_beds):
         scale = rng.uniform(.50, .86)
         verge = math.copysign(max(abs(z), 4.14), z)
-        add(f"Wildflowers {index + 1:02}", flowers, [x, .018, verge], [scale, .58 * scale, scale])
+        add(f"Wildflowers {index + 1:02}", ground["wildflowers"], [x, .018, verge], [scale, .58 * scale, scale])
+
+    fern_beds = (
+        (-2.18, -5.47), (-2.78, -6.24), (-3.97, -5.21), (-4.78, -7.09),
+        (-5.73, -4.29), (-7.26, -6.40), (-3.42, 4.73), (-2.46, 6.28),
+        (-3.0, 7.0), (-6.17, 4.57), (-7.16, 4.52), (2.64, -4.90),
+        (3.58, -5.7), (3.14, -6.3), (4.32, -6.9), (7.72, -4.47),
+        (2.58, 4.9), (3.07, 5.73), (4.51, 6.26), (6.38, 5.9),
+        (6.72, 4.24), (8.40, 6.19),
+    )
+    for index, (x, z) in enumerate(fern_beds, start=1):
+        scale = rng.uniform(.42, .75)
+        add(f"Bank fern {index:02}", ground["fern"], [x, .015, z], [scale, scale, scale])
+
+    for side in (-1, 1):
+        for direction in (-1, 1):
+            for index, distance in enumerate((2.12, 3.25, 4.59, 6.03, 7.63, 9.34, 12.50, 14.49), start=1):
+                x = direction * (distance + rng.uniform(-.23, .23))
+                z = side * rng.uniform(3.75, 4.21)
+                scale = rng.uniform(.29, .58)
+                add(f"Meadow tuft {side:+}/{direction:+}/{index:02}", ground["meadow-tuft"],
+                    [x, .015, z], [scale, scale, scale])
     return binary
