@@ -192,7 +192,7 @@ fn drive_aram(world: &mut World) {
             {
                 press(world, "HelpDismissButton");
                 false
-            } else if gameplay_ready(world)
+            } else if gameplay_ready(world, false)
                 && let Ok((entity, pose)) = world
                     .query_filtered::<(Entity, &Transform), With<Player>>()
                     .single(world)
@@ -413,13 +413,11 @@ fn ui_ready(world: &mut World, id: &str) -> bool {
         })
 }
 
-fn gameplay_ready(world: &mut World) -> bool {
+fn gameplay_ready(world: &mut World, require_mobile: bool) -> bool {
     let mobile = world.resource::<crate::mobile_controls::MobileControls>();
     let session = world.resource::<ClientSession>();
     let game = world.resource::<crate::net::GameStateSnapshot>();
-    mobile.enabled
-        && mobile.landscape
-        && mobile.focused
+    (!require_mobile || (mobile.enabled && mobile.landscape && mobile.focused))
         && session.is_offline()
         && session.join_confirmed()
         && matches!(game.state, crate::net::GameState::Running)
@@ -1068,7 +1066,10 @@ fn drive(world: &mut World) {
         qa.since = Instant::now();
     }
     let age = qa.since.elapsed().as_secs_f32();
-    if matches!(qa.stage, 5..=8 | 19) && screen == AppScreen::InMatch && !gameplay_ready(world) {
+    if matches!(qa.stage, 5..=8 | 19)
+        && screen == AppScreen::InMatch
+        && !gameplay_ready(world, true)
+    {
         qa.since = Instant::now();
         world.insert_resource(qa);
         return;
