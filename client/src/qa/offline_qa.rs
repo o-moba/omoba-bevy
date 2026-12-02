@@ -68,6 +68,12 @@ impl Plugin for OfflineQaPlugin {
                 started: Instant::now(),
                 origin: Vec3::ZERO,
                 moved: 0.0,
+                desktop: crate::platform::ui_profile() == crate::platform::UiProfile::Desktop,
+                haste_acknowledged: false,
+                dash_sequence: 0,
+                dash_from: Vec2::ZERO,
+                dash_forward_meters: 0.0,
+                recall_acknowledged: false,
             })
             .insert_resource(bevy::winit::WinitSettings::continuous())
             .add_systems(
@@ -143,6 +149,12 @@ struct AramQa {
     started: Instant,
     origin: Vec3,
     moved: f32,
+    desktop: bool,
+    haste_acknowledged: bool,
+    dash_sequence: u64,
+    dash_from: Vec2,
+    dash_forward_meters: f32,
+    recall_acknowledged: bool,
 }
 
 fn drive_aram(world: &mut World) {
@@ -228,7 +240,11 @@ fn drive_aram(world: &mut World) {
                 .iter(world)
                 .next()
                 .is_some();
-            if qa.moved >= 8.0 && aram && roster == 6 && structures == 4 && wave {
+            let controls = !qa.desktop
+                || ["DesktopRecall", "DesktopDash", "DesktopHaste"]
+                    .into_iter()
+                    .all(|id| ui_ready(world, id));
+            if qa.moved >= 8.0 && aram && roster == 6 && structures == 4 && wave && controls {
                 capture(world, "03-aram-match.png");
                 true
             } else {
@@ -236,15 +252,72 @@ fn drive_aram(world: &mut World) {
             }
         }
         8 if qa.directory.join("03-aram-match.png").is_file() => {
-            world.write_message(SessionUiCommand::LeaveMatch);
+            if qa.desktop {
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(crate::input_bindings::HASTE_BINDING.0);
+            } else {
+                world.write_message(SessionUiCommand::LeaveMatch);
+            }
             true
+        }
+        9 if qa.desktop => {
+            let Ok((pose, utility)) = world
+                .query_filtered::<(&Transform, &crate::net::PlayerUtility), With<Player>>()
+                .single(world)
+            else {
+                world.insert_resource(qa);
+                return;
+            };
+            qa.haste_acknowledged = utility.state.haste_active_secs > 0.0;
+            if qa.haste_acknowledged {
+                qa.dash_sequence = utility.state.dash_sequence;
+                qa.dash_from = pose.translation.xz();
+                let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(crate::input_bindings::HASTE_BINDING.0);
+                keys.press(crate::input_bindings::DASH_BINDING.0);
+            }
+            qa.haste_acknowledged
+        }
+        10 if qa.desktop => {
+            let dash_acknowledged = world
+                .query_filtered::<(&Transform, &crate::net::PlayerUtility), With<Player>>()
+                .single(world)
+                .is_ok_and(|(pose, utility)| {
+                    if utility.state.dash_sequence <= qa.dash_sequence {
+                        return false;
+                    }
+                    qa.dash_forward_meters =
+                        (pose.translation.x - qa.dash_from.x) * -qa.origin.x.signum();
+                    (2.0..=6.5).contains(&qa.dash_forward_meters)
+                });
+            if dash_acknowledged {
+                let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(crate::input_bindings::DASH_BINDING.0);
+                keys.press(crate::input_bindings::RECALL_BINDING.0);
+            }
+            dash_acknowledged
+        }
+        11 if qa.desktop => {
+            qa.recall_acknowledged = world
+                .query_filtered::<&crate::net::PlayerUtility, With<Player>>()
+                .single(world)
+                .is_ok_and(|utility| utility.state.recall_remaining_secs > 0.0);
+            if qa.recall_acknowledged {
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .release(crate::input_bindings::RECALL_BINDING.0);
+                world.write_message(SessionUiCommand::LeaveMatch);
+            }
+            qa.recall_acknowledged
         }
         _ => false,
     };
     if advanced {
         qa.step += 1;
     }
-    let restored = qa.step == 9
+    let final_step = if qa.desktop { 12 } else { 9 };
+    let restored = qa.step == final_step
         && screen == AppScreen::Home
         && !world.resource::<ClientSession>().is_offline()
         && !world.resource::<crate::maps::MapLayout>().is_aram();
@@ -254,6 +327,11 @@ fn drive_aram(world: &mut World) {
             serde_json::to_vec_pretty(&serde_json::json!({
                 "pass": restored, "step": qa.step, "screen": format!("{screen:?}"),
                 "moved_meters": qa.moved, "viewport": [852, 393],
+                "desktop_utilities": qa.desktop.then_some(serde_json::json!({
+                    "haste_acknowledged": qa.haste_acknowledged,
+                    "dash_forward_meters": qa.dash_forward_meters,
+                    "recall_acknowledged": qa.recall_acknowledged,
+                })),
             }))
             .unwrap(),
         )

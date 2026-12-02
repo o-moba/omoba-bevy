@@ -211,6 +211,9 @@ pub(super) fn setup_combat_ui(
                     ));
                 });
             }
+            if !phone {
+                super::desktop_utilities::spawn_buttons(row);
+            }
         });
     // Upgrade chip: `combat.hotbar.upgrade` + keycap U, gold badge.
     commands

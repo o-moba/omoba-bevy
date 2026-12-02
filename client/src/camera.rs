@@ -187,7 +187,8 @@ pub fn locked_camera_offset_for_team(zoom: f32, _team: Team) -> Vec3 {
 
 fn battlefield_offset(layout: MapLayout, zoom: f32, team: Team) -> Vec3 {
     if layout.is_aram() {
-        Vec3::new(4.0, 27.0, 21.0) * zoom
+        // The bridge rises from left to right at about 45 degrees in the follow view.
+        Vec3::new(-16.8, 27.0, 13.2) * zoom
     } else {
         locked_camera_offset_for_team(zoom, team)
     }
@@ -916,6 +917,22 @@ mod tests {
             assert!((offset.x.hypot(offset.z) - CAMERA_DISTANCE).abs() < 0.001);
             assert_eq!(offset, locked_camera_offset(1.0));
         }
+    }
+
+    #[test]
+    fn aram_follow_projects_the_bridge_up_to_the_right() {
+        let layout = MapLayout::aram();
+        let spawn = layout.home_spawn;
+        let lane = (layout.away_spawn - spawn).normalize();
+        let offset = battlefield_offset(layout, 1.0, Team::Green);
+        let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
+        let run = view.right().dot(lane);
+        let rise = view.up().dot(lane);
+        let angle = rise.atan2(run).to_degrees();
+
+        assert!((43.0..=47.0).contains(&angle), "bridge angle {angle:.1}°");
+        assert_eq!(offset.y, 27.0);
+        assert!((offset.x.hypot(offset.z) - 21.38).abs() < 0.05);
     }
 
     #[test]
