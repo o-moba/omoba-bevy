@@ -58,7 +58,7 @@
           "phase": "attack"
         }
       ],
-      "brief": "Ranger bow reference for the class's ranged attack. Prepare a static Studio weapon rendition with an aligned grip. In-game use requires compatibility with the Ranger handheld slot.",
+      "brief": "Ranger bow reference for the class's ranged attack. Shard Causeway adds a game-owned left-hand draw to the bundled Verdant Bow on supported rigs. Prepare a static Studio weapon rendition with an aligned grip. In-game use requires compatibility with the Ranger handheld slot.",
       "profile": {
         "id": "handheld-glb-v1",
         "version": 1
@@ -376,7 +376,7 @@
     },
     {
       "sourcePath": "client/src/held_weapons.rs",
-      "sha256": "b31f90045764fb2257ae75297aec1f8f8529f9b4d4a7fa9a5e7563aed32f29b2"
+      "sha256": "54c8d8afc086633c1e8260a84209c2598489be731d3a1be236e177bcffe121e7"
     }
   ],
   "iconAtlases": [

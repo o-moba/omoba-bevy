@@ -857,7 +857,7 @@ mod tests {
             layout.start_position(),
             (Val::Px(top), Val::Auto, Val::Px(COMPACT_START_WIDTH))
         );
-        assert!(START_HEIGHT <= HEADER_HEIGHT);
+        const { assert!(START_HEIGHT <= HEADER_HEIGHT) }
         assert!(
             top + HEADER_HEIGHT
                 + layout.gap
