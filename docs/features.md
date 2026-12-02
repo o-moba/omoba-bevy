@@ -2,6 +2,13 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Local ARAM 3×3
+
+Open **ARAM 3×3** from Home and choose Marksman, Tank, or Support. Five bots
+fill the match. Each side defends one tower and one nexus on a single bridge
+lane. The tower protects the nexus until it falls. Rematches reuse the same
+arena.
+
 ## Android startup and VK ID
 
 On Android, the Vulkan renderer can recover from fragmented descriptor pools
