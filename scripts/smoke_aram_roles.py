@@ -109,12 +109,12 @@ def frame_report(evidence):
         f'{evidence["revision"][:12]}'
     )
     page = [
-        "<!doctype html><html lang=en><meta charset=utf-8><title>ARAM match evidence</title>",
+        "<!doctype html><html lang=en><meta charset=utf-8><title>Shard Causeway match evidence</title>",
         "<style>body{font:16px system-ui;margin:2rem;color:#102129;background:#f3f5f5}"
         "figure{margin:0}img{width:100%;height:auto}.strip{display:grid;"
         "grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:1rem}"
         "a{color:#19576d}section{margin:2rem 0}</style>",
-        f"<h1>ARAM match evidence</h1><p>{escape(meta)}</p>",
+        f"<h1>Shard Causeway match evidence</h1><p>{escape(meta)}</p>",
     ]
     for role, frames in FRAMES.items():
         proof = evidence["roles"].get(role)
