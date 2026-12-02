@@ -2,6 +2,41 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Player-relative 3D match camera
+
+The follow camera puts the allied nexus toward the bottom of the screen for
+either team. On the upper Nexus side, the 3D view turns 180 degrees around
+the vertical axis, putting Dragon lane above mid. Both teams use the same
+follow pitch, distance, and zoom. Shard Causeway also keeps the bridge rising from
+the player's side. The tactical map uses its canonical world projection.
+
+## Ranked hero draft and team lineup
+
+The 2D Ranked draft places allies on the left and opponents on the right.
+Use All or a role filter to browse named hero portraits in the center.
+The active seat has up to 20 seconds. Green and Blue alternate, beginning
+with Green. Confirmed picks appear for both teams immediately and reserve
+the hero across all ten seats. When time expires, the server confirms the
+available selection or assigns a free hero.
+
+The last lock opens a 15-second loadout window. The allied lineup puts your
+hero in the center, with your playable skins and eligible weapons below.
+The server keeps the locked hero and the last admitted appearance, then
+starts asset loading when the timer ends.
+
+## 3D Offline Practice hero selection
+
+Open **Offline Practice** from Home to browse named portraits for all 17
+heroes. Filter by Solo, Jungle, Mid, ADC, or Support. Changing the filter
+keeps your current hero selected while you browse. The large live preview
+shows the selected hero's skin, and **Start practice** takes that hero into
+the local match.
+
+The skin controls sit under the preview. A hero with several playable skins
+can use the on-screen arrows, the desktop Left and Right keys, or a horizontal
+swipe over the model on touch. The shipped practice roster has one default
+skin per hero, so its arrows are inactive.
+
 ## Local Shard Causeway 3×3
 
 Open **Shard Causeway 3×3** from Home and scroll through the full roster of 17
@@ -631,25 +666,21 @@ Canonical version: `0.32.0`
 
 ## Team draft and shared loading
 
-Normal Find match assigns a team and map side automatically. Each assigned team
-can inspect accepted avatar/class choices, choose an intended Solo, Jungle, Mid,
-Carry or Support role, and lock or unlock its choice. In Ranked, a confirmed
-class is taken for both teams. In Casual and Practice, a human confirmation
-reserves the class for that player's team. Avatar and role composition warnings
-remain advisory. The shared stage displays up to five teammates. At selection
-expiry, the server preserves valid confirmations and assigns available classes
-to unconfirmed players who chose an occupied class. Bots prefer different kits
-across both teams. Public formation applies the same rules to players who skip
-the draft, and restored matches retain their recorded rosters.
+Normal Find match assigns a team and map side automatically. Ranked uses
+[alternating picks and a timed loadout](#ranked-hero-draft-and-team-lineup).
+Casual and Practice let players inspect avatar and class choices, choose a
+role, and lock or unlock their own choice. A confirmation reserves the class
+for that player's team. Avatar and role composition warnings remain advisory.
+At selection expiry the server preserves valid confirmations and assigns
+available classes when a choice is taken. Bots prefer distinct kits.
 
-The shared three-second countdown begins after everyone locks, or after the
-selection deadline expires and pending avatar checks finish. The
-loading screen retains the frozen roster and shows actual readiness. A client
-acknowledges only after map and final avatar dependencies load; the server waits
-for every required participant and the durable career-start acknowledgment.
-Thirty-second loading timeout returns the team to draft with retry/leave controls.
-Requests bind epoch, match, generation and sequence; reconnect retains accepted
-choices and a running match bypasses the draft. Legacy clients remain opt-out.
+Casual and Practice use the existing three-second countdown. Every mode's
+loading screen retains the frozen roster and shows readiness. A client
+acknowledges after the map and final avatars load. The server waits for the
+required participants and durable career-start acknowledgment. Ranked expires
+an allocation with missing loading acknowledgments and returns other players
+to the queue. Requests bind epoch, match, generation and sequence. A running
+match bypasses the draft on reconnect.
 
 Collection opens facing forward without automatic rotation. Pointer and touch
 drags own their gesture and rotate naturally. The avatar catalogue lists defaults

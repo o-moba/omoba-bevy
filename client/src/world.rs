@@ -11,11 +11,13 @@ use bevy::world_serialization::WorldAssetRoot;
 use ekza_bevy_sdk::bevy::EkzaModelCatalog;
 use std::collections::HashMap;
 
-use crate::camera::{CAMERA2D_BASE_SCALE, CameraState, MainCamera, locked_camera_offset};
+use crate::camera::{
+    CAMERA2D_BASE_SCALE, CameraState, MainCamera, battlefield_offset, locked_camera_offset,
+};
 use crate::combat::CombatStats;
 use crate::maps::MapLayout;
 use crate::model_scale::{ModelScaleSource, NormalizeModelScale, model_scale_key};
-use crate::net::{NetworkAvatar, NetworkCharacterChoice, NetworkSpriteCharacter};
+use crate::net::{ClientSession, NetworkAvatar, NetworkCharacterChoice, NetworkSpriteCharacter};
 use crate::player::{PLAYER_SIZE, Player, PlayerBody, VerticalVelocity};
 use crate::sprite::{PlayerVisualMode, in_models3d};
 use crate::team::{CharacterChoice, Team, TeamSelection};
@@ -480,9 +482,42 @@ fn sync_selected_player_assets(
     }
 }
 
+/// Resolve the initial spawn before the layout resource catches up to the session.
+pub(crate) fn match_spawn_layout(layout: MapLayout, session: &ClientSession) -> MapLayout {
+    let aram = session.is_aram();
+    if layout.is_aram() == aram {
+        layout
+    } else if aram {
+        MapLayout::aram()
+    } else {
+        MapLayout::default()
+    }
+}
+
+pub(crate) fn initialize_match_camera(
+    transform: &mut Transform,
+    state: &mut CameraState,
+    layout: MapLayout,
+    spawn: Vec3,
+    team: Team,
+    mode: PlayerVisualMode,
+) {
+    state.reset_follow();
+    if mode == PlayerVisualMode::Sprite2d {
+        let render = crate::world2d::simulation_xz_to_render_xy(spawn);
+        transform.translation.x = render.x;
+        transform.translation.y = render.y;
+    } else {
+        transform.translation = spawn + battlefield_offset(layout, state.zoom, team);
+        let look_target = Vec3::new(spawn.x, PLAYER_SIZE * 0.5, spawn.z);
+        *transform = transform.looking_at(look_target, Vec3::Y);
+        (state.yaw, state.pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+    }
+}
+
 fn spawn_local_player_on_team(
     mut commands: Commands,
-    session: Res<crate::net::ClientSession>,
+    session: Res<ClientSession>,
     team_selection: Res<TeamSelection>,
     player_assets: Res<PlayerAssets>,
     map_layout: Res<MapLayout>,
@@ -505,6 +540,7 @@ fn spawn_local_player_on_team(
         .committed_avatar()
         .unwrap_or_else(|| team_selection.effective_avatar())
         .map(str::to_owned);
+    let map_layout = match_spawn_layout(*map_layout, &session);
     let spawn = map_layout.team_spawn(team);
 
     spawn_player_entity(
@@ -518,17 +554,14 @@ fn spawn_local_player_on_team(
         *visual_mode,
     );
     if let Ok(mut camera_transform) = camera_query.single_mut() {
-        cam_state.locked = true;
-        if *visual_mode == PlayerVisualMode::Sprite2d {
-            let render = crate::world2d::simulation_xz_to_render_xy(spawn);
-            camera_transform.translation.x = render.x;
-            camera_transform.translation.y = render.y;
-        } else {
-            let zoom = cam_state.zoom;
-            camera_transform.translation = spawn + locked_camera_offset(zoom);
-            let look_target = Vec3::new(spawn.x, PLAYER_SIZE * 0.5, spawn.z);
-            *camera_transform = camera_transform.looking_at(look_target, Vec3::Y);
-        }
+        initialize_match_camera(
+            &mut camera_transform,
+            &mut cam_state,
+            map_layout,
+            spawn,
+            team,
+            *visual_mode,
+        );
     }
 }
 
@@ -759,6 +792,50 @@ mod tests {
             .add_systems(Startup, setup_main_camera);
         app.update();
         app
+    }
+
+    #[test]
+    fn legacy_local_spawn_centers_camera_behind_blue_base_and_resets_orbit() {
+        let mut app = camera_app(PlayerVisualMode::Models3d);
+        let mut layout = MapLayout::default();
+        layout.away_spawn += Vec3::new(8.0, 0.0, -12.0);
+        app.insert_resource(CameraState {
+            locked: false,
+            zoom: 1.2,
+            orbit_yaw: 0.8,
+            orbit_height: 1.6,
+            ..default()
+        })
+        .insert_resource(layout)
+        .insert_resource(ClientSession::admitted_for_test())
+        .insert_resource(TeamSelection {
+            team: Some(Team::Blue),
+            ..default()
+        })
+        .insert_resource(PlayerAssets {
+            scene: None,
+            gltf: None,
+            mesh: default(),
+            material: default(),
+        })
+        .add_systems(Update, spawn_local_player_on_team);
+        app.update();
+
+        let spawn = layout.team_spawn(Team::Blue);
+        let view = app
+            .world_mut()
+            .query_filtered::<&Transform, With<MainCamera>>()
+            .single(app.world())
+            .unwrap();
+        let offset = view.translation - spawn;
+        assert!(offset.abs_diff_eq(battlefield_offset(layout, 1.2, Team::Blue), 0.001));
+        assert!(offset.x > 0.0);
+        assert!(view.forward().dot((spawn - view.translation).normalize()) > 0.999);
+        let state = app.world().resource::<CameraState>();
+        assert!(state.locked);
+        assert_eq!(state.orbit_yaw, 0.0);
+        assert_eq!(state.orbit_height, 1.0);
+        assert_eq!(state.zoom, 1.2);
     }
 
     #[test]
