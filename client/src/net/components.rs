@@ -39,6 +39,12 @@ pub struct GameStateSnapshot {
     pub scoreboard: Option<shared::live_score::LiveScoreboard>,
 }
 
+impl GameStateSnapshot {
+    pub(crate) fn is_aram(&self) -> bool {
+        self.geometry_id == shared::map::ARAM_GEOMETRY_ID
+    }
+}
+
 #[derive(Resource, Default)]
 pub(in crate::net) struct NetworkState {
     pub(in crate::net) local_id: Option<u64>,

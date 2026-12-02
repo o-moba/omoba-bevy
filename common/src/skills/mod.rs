@@ -1721,7 +1721,7 @@ pub fn effects(w: &GameWorld, now: Instant) -> Vec<SkillEffectState> {
 /// Called exactly once for each accepted receipt stream, before cosmetic retention.
 pub fn observe(w: &mut GameWorld, events: &[CombatEvent], now: Instant) {
     advanced::observe(w, events, now);
-    for event in events {
+    for event in events.iter().filter(|event| event.healing.is_none()) {
         let kind = match event.target.kind {
             CombatEntityKind::Player => TargetKind::Player,
             CombatEntityKind::Minion => TargetKind::Minion,

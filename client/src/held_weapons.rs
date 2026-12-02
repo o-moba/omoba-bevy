@@ -1,4 +1,7 @@
 //! The same bone attachment path serves packaged and SDK-imported handhelds.
+mod aram_bow;
+pub(crate) use aram_bow::AramBow;
+
 use crate::skill_presentation::cast::CastKey;
 use crate::{
     humanoid::{HumanoidRuntimeLibrary, RuntimeHumanoidPlayer},
@@ -29,6 +32,7 @@ impl Plugin for HeldWeaponsPlugin {
         crate::vfx_clock::ensure(app);
         app.init_resource::<WeaponActions>()
             .add_message::<crate::game_vfx::SkillBurst>()
+            .add_systems(Startup, aram_bow::prepare)
             .add_systems(
                 PostUpdate,
                 (
@@ -37,9 +41,12 @@ impl Plugin for HeldWeaponsPlugin {
                     bind_parts,
                     show_set_variant,
                     animate_parts,
+                    aram_bow::add_strings,
+                    aram_bow::pose,
                 )
                     .chain()
                     .after(crate::humanoid::bind_runtime_humanoids)
+                    .after(bevy::app::AnimationSystems)
                     .before(bevy::transform::TransformSystems::Propagate),
             )
             .add_systems(
@@ -63,7 +70,9 @@ fn sync_held_weapons(
     parents: Query<&ChildOf>,
     mut attachments: Query<(Entity, &mut HeldWeapon)>,
     actions: Res<WeaponActions>,
+    game: Option<Res<crate::net::GameStateSnapshot>>,
 ) {
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
     let mut wanted = std::collections::HashMap::new();
     if *mode == crate::sprite::PlayerVisualMode::Models3d {
         for (root, rig) in &roots {
@@ -95,7 +104,15 @@ fn sync_held_weapons(
             ) else {
                 continue;
             };
-            let Some((node, frame)) = library.hand_socket(rig.model, &def.grip.bone) else {
+            let bow = (aram && def.id == "verdant-bow")
+                .then(|| AramBow::bind(rig, &library))
+                .flatten();
+            let socket = if bow.is_some() {
+                "leftHand"
+            } else {
+                &def.grip.bone
+            };
+            let Some((node, frame)) = library.hand_socket(rig.model, socket) else {
                 continue;
             };
             let Some(hand) = rig.joint(node) else {
@@ -110,14 +127,22 @@ fn sync_held_weapons(
             let model = def.model.clone();
             wanted.insert(
                 root,
-                (owner, hand, def, frame.mul_transform(offset), model, mode),
+                (
+                    owner,
+                    hand,
+                    def,
+                    frame.mul_transform(offset),
+                    model,
+                    mode,
+                    bow,
+                ),
             );
         }
     }
     for (entity, mut old) in &mut attachments {
         let kept = wanted
             .get(&old.root)
-            .and_then(|(owner, hand, def, _, model, mode)| {
+            .and_then(|(owner, hand, def, _, model, mode, _)| {
                 (*owner == old.owner
                     && *hand == old.hand
                     && def.id == old.id
@@ -133,8 +158,11 @@ fn sync_held_weapons(
             commands.entity(entity).despawn();
         }
     }
-    for (root, (owner, hand, def, transform, model, mode)) in wanted {
-        commands.spawn((
+    for (root, (owner, hand, def, transform, model, mode, bow)) in wanted {
+        if aram {
+            debug!(?owner, ?hand, item = %def.id, model = %model, "ARAM handheld bound");
+        }
+        let mut attachment = commands.spawn((
             HeldWeapon {
                 owner,
                 root,
@@ -151,6 +179,9 @@ fn sync_held_weapons(
             Visibility::Inherited,
             ChildOf(hand),
         ));
+        if let Some(bow) = bow {
+            attachment.insert(bow);
+        }
     }
 }
 
@@ -352,14 +383,29 @@ fn track_actions(
         Option<&crate::combat::CombatStats>,
     )>,
     mut actions: ResMut<WeaponActions>,
+    game: Option<Res<crate::net::GameStateSnapshot>>,
 ) {
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
+    let tracked = |class| {
+        class == shared::HeroClass::Wildspark || (aram && class == shared::HeroClass::Ranger)
+    };
+    let able = |class,
+                loadout: Option<&crate::net::PlayerLoadout>,
+                stats: Option<&crate::combat::CombatStats>| {
+        tracked(class)
+            && stats.is_none_or(|stats| stats.is_alive())
+            && !(class == shared::HeroClass::Ranger
+                && loadout
+                    .and_then(|l| l.0.as_ref())
+                    .is_some_and(|l| l.stun_remaining_secs > 0.0))
+    };
     actions.0.retain(|entity, _| {
-        actors.get(*entity).is_ok_and(|(_, class, _, _, stats)| {
-            class.0 == shared::HeroClass::Wildspark && stats.is_none_or(|stats| stats.is_alive())
-        })
+        actors
+            .get(*entity)
+            .is_ok_and(|(_, class, _, loadout, stats)| able(class.0, loadout, stats))
     });
     for (entity, class, action, loadout, stats) in &actors {
-        if class.0 != shared::HeroClass::Wildspark || stats.is_some_and(|stats| !stats.is_alive()) {
+        if !able(class.0, loadout, stats) {
             continue;
         }
         let state = actions.0.entry(entity).or_insert(ActionTime {
@@ -370,7 +416,13 @@ fn track_actions(
             rotor: 0.0,
             muzzle_sequence: action.sequence,
         });
-        state.age = (state.age + clock.delta).min(10.0);
+        let delta = if aram && class.0 == shared::HeroClass::Ranger {
+            // The local authority caps an offline simulation frame at 100 ms.
+            clock.delta.min(0.1)
+        } else {
+            clock.delta
+        };
+        state.age = (state.age + delta).min(10.0);
         if action.sequence != state.sequence {
             state.sequence = action.sequence;
             if action.kind == shared::PlayerActionKind::None {
@@ -386,7 +438,8 @@ fn track_actions(
                 .and_then(|key| key.modular());
             state.age = 0.0;
         }
-        if state.slot == shared::BASIC_ATTACK_ACTION_SLOT {
+        if class.0 == shared::HeroClass::Wildspark && state.slot == shared::BASIC_ATTACK_ACTION_SLOT
+        {
             state.rotor = (state.rotor + clock.delta * 32.0 * (1.0 - state.age / 0.6).max(0.0))
                 .rem_euclid(std::f32::consts::TAU);
         }
