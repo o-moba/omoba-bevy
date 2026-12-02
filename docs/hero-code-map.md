@@ -10,6 +10,7 @@ abilities. The tests column gives focused examples to start with.
 - **Online and offline casts** pass through the [server packet dispatch](../server/src/runtime/dispatch.rs#L434) and [offline practice](../common/src/offline.rs#L187) into [shared combat commands](../common/src/command.rs#L78). The five legacy kits use [`handle_cast_request`](../common/src/sim/cast.rs#L87). Equipped kits use [`skills::cast`](../common/src/skills/mod.rs#L926), which resolves the skill equipped in the requested slot.
 - **Equipped kits** use the [frozen core presets](../shared/src/loadout.rs#L325) and [skill catalog](../shared/assets/catalog/skills.json). The [hero catalog loader](../shared/src/catalog.rs#L295) checks each default kit against its preset. For a Workshop recipe, trace the equipped skill's [`SkillEffect`](../shared/src/loadout.rs#L599) or [`Technique`](../shared/src/loadout.rs#L554) to the handler. Follow [the effect tick](../common/src/skills/mod.rs#L1241) and [advanced ticking](../common/src/skills/advanced.rs#L1889) for effects that arm, move, or expire after a cast.
 - **Basic attacks** use the [class attack definitions](../shared/src/lib.rs#L136), [attack admission](../common/src/basic_attack.rs), and [shared hit hooks](../common/src/skills/mod.rs#L744).
+- **Shard Causeway** uses the full playable roster for the local player. The [join and rematch test](../common/src/offline/tests/aram_role_tests.rs) checks each class's default avatar, equipment, and kit on the bridge.
 
 ## Legacy classes
 
