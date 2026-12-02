@@ -13,7 +13,7 @@ use shared::{
         ProfileSummary, authorized_signing_bytes,
     },
     match_service::{MatchAllocation, MatchPreference, MatchServiceView},
-    prematch::{DraftPlayer, PrematchAction, PrematchPhase, PrematchRequest},
+    prematch::{DraftPlayer, PrematchAction, PrematchPhase, PrematchRequest, RankedDraftStage},
     public_transport::{
         PROBE_PADDING_BYTES, PublicClientDatagram, PublicServerDatagram, SignedCommand, hex,
     },
@@ -91,15 +91,15 @@ fn random_hex() -> String {
 
 /// Plan unlocked seats in stable identity order, after honoring real human locks.
 /// Bots do not reserve classes; the server fills their remaining kits at freeze.
-fn available_draft_class(players: &[DraftPlayer], id: u64) -> Option<HeroClass> {
+fn available_draft_class(players: &[DraftPlayer], id: u64, match_wide: bool) -> Option<HeroClass> {
     let local = players.iter().find(|p| p.player_id == id)?;
-    let mut team: Vec<_> = players
+    let mut relevant: Vec<_> = players
         .iter()
-        .filter(|p| p.team == local.team && !p.is_bot)
+        .filter(|p| (match_wide || p.team == local.team) && !p.is_bot)
         .collect();
-    team.sort_unstable_by_key(|p| (u8::from(!p.locked), p.player_id));
+    relevant.sort_unstable_by_key(|p| (u8::from(!p.locked), p.player_id));
     let mut used = Vec::new();
-    for p in team {
+    for p in relevant {
         let class = if !used.contains(&p.hero_class) {
             p.hero_class
         } else {
@@ -552,9 +552,19 @@ impl PublicSession {
                 .players
                 .iter()
                 .find(|p| p.player_id == packet.your_id());
+            let may_pick = match draft.ranked_stage {
+                None => true,
+                Some(RankedDraftStage::Picking { player_id }) => player_id == packet.your_id(),
+                Some(RankedDraftStage::Gathering | RankedDraftStage::Loadout) => false,
+            };
             let action = match (draft.phase, me) {
-                (PrematchPhase::Draft, Some(me)) if !me.locked => {
-                    available_draft_class(&draft.players, me.player_id).map(|class| {
+                (PrematchPhase::Draft, Some(me)) if may_pick && !me.locked => {
+                    available_draft_class(
+                        &draft.players,
+                        me.player_id,
+                        draft.unique_classes_across_teams,
+                    )
+                    .map(|class| {
                         if class == me.hero_class {
                             PrematchAction::Lock { locked: true }
                         } else {
@@ -984,19 +994,38 @@ mod tests {
         let mut players: Vec<_> = (1..=5).map(|id| row(id, "green", false, false)).collect();
         players.push(row(10, "green", true, true));
         players.push(row(11, "blue", true, false));
-        assert_eq!(available_draft_class(&players, 1), Some(HeroClass::Warrior));
+        assert_eq!(
+            available_draft_class(&players, 1, false),
+            Some(HeroClass::Warrior)
+        );
+        assert_ne!(
+            available_draft_class(&players, 1, true),
+            Some(HeroClass::Warrior)
+        );
         players[4].locked = true;
         let mut classes = Vec::new();
         for id in 1..=5 {
-            let class = available_draft_class(&players, id).unwrap();
+            let class = available_draft_class(&players, id, false).unwrap();
             assert!(!classes.contains(&class));
             classes.push(class);
         }
-        assert_eq!(available_draft_class(&players, 5), Some(HeroClass::Warrior));
-        assert_ne!(available_draft_class(&players, 1), Some(HeroClass::Warrior));
+        assert_eq!(
+            available_draft_class(&players, 5, false),
+            Some(HeroClass::Warrior)
+        );
+        assert_ne!(
+            available_draft_class(&players, 1, false),
+            Some(HeroClass::Warrior)
+        );
         players.reverse();
-        assert_eq!(available_draft_class(&players, 5), Some(HeroClass::Warrior));
-        assert_ne!(available_draft_class(&players, 1), Some(HeroClass::Warrior));
+        assert_eq!(
+            available_draft_class(&players, 5, false),
+            Some(HeroClass::Warrior)
+        );
+        assert_ne!(
+            available_draft_class(&players, 1, false),
+            Some(HeroClass::Warrior)
+        );
     }
 
     fn sockets() -> (UdpSocket, UdpSocket) {

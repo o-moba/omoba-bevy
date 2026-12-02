@@ -34,6 +34,11 @@ impl ServerRuntime {
         now: Instant,
     ) -> ControlFlow<()> {
         let combat_sandbox = self.sandbox_allowed();
+        let ranked_prematch = self.match_started_at.is_none()
+            && self
+                .match_service
+                .worker()
+                .is_some_and(|worker| worker.manifest.preference.rated());
         let targeting_qa = self.targeting_qa;
         let rules = self.rules;
         // A party mate already seated pulls this human onto the same team
@@ -70,7 +75,11 @@ impl ServerRuntime {
             // The ordinary admission gate checked this exact requested item.
             // Preserve round state but reconcile cosmetic equipment, otherwise
             // choosing the class default could silently restore a revoked prop.
-            player.hero.identity.handheld = handheld;
+            // A locked Ranked seat changes equipment only through its loadout
+            // window. Rejoining cannot apply a different item during loading.
+            if !ranked_prematch || !player.draft.locked {
+                player.hero.identity.handheld = handheld;
+            }
             player.join_error = None;
             self.restore_manual_control(addr);
             self.register_career_participant(addr);
