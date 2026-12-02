@@ -63,6 +63,7 @@ pub(super) fn step(practice: Option<ResMut<LocalPractice>>, time: Res<Time>) {
         return;
     };
     while let Ok(mut packet) = practice.commands.try_recv() {
+        practice.simulation.normalize_join(&mut packet);
         if let ClientPacket::Join {
             hero_class, avatar, ..
         } = &mut packet
@@ -110,6 +111,80 @@ pub(crate) fn qa_practice_positions(world: &World) -> (u64, Vec2, Vec<Vec2>) {
         Vec2::new(player.hero.x, player.hero.z),
         bots.iter().map(|p| Vec2::new(p.hero.x, p.hero.z)).collect(),
     )
+}
+
+/// Find a living allied wave member between the Ranger and the staged shot.
+#[cfg(feature = "qa")]
+pub(crate) fn qa_aram_opening_wave(world: &World) -> Option<(u64, f32)> {
+    use shared::map::Team;
+    let practice = world.get_resource::<LocalPractice>()?;
+    let world = &practice.simulation.world;
+    let hero = &world.players.get(&common::offline::LOCAL_ADDR)?.hero;
+    let team = hero.identity.team;
+    let forward = if team == Team::Green { 1.0 } else { -1.0 };
+    world
+        .minions
+        .values()
+        .filter_map(|minion| {
+            let state = &minion.state;
+            let ahead = (state.x - hero.x) * forward;
+            (state.team == team
+                && state.hp > 0.0
+                && (4.0..8.0).contains(&ahead)
+                && (state.z - hero.z).abs() < 4.0)
+                .then_some((state.id, ahead))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+}
+
+/// Arrange an eligible recipient within view in the real ARAM round. The QA
+/// action still goes through the client transport and the ordinary simulation.
+#[cfg(feature = "qa")]
+pub(crate) fn qa_aram_recipient(
+    world: &mut World,
+    class: shared::HeroClass,
+    recipient: Option<u64>,
+) -> Option<shared::wire::TargetId> {
+    let mut practice = world.resource_mut::<LocalPractice>();
+    let practice = &mut practice.simulation;
+    let world = &mut practice.world;
+    if !world.map_layout.is_aram() {
+        return None;
+    }
+    let local = &world.players.get(&common::offline::LOCAL_ADDR)?.hero;
+    let (x, z, team) = (local.x, local.z, local.identity.team);
+    let support = class == shared::HeroClass::Cleric;
+    let (&address, target) = world
+        .players
+        .iter_mut()
+        .filter(|(_, player)| {
+            player.hero.identity.is_bot
+                && player.hero.hp > 0.0
+                && recipient.is_none_or(|id| player.hero.identity.id == id)
+                && (player.hero.identity.team == team) == support
+        })
+        .min_by_key(|(_, player)| player.hero.identity.id)?;
+    let distance = match class {
+        shared::HeroClass::Ranger => 10.0,
+        _ => 3.0,
+    };
+    target.hero.x = x + if team == shared::map::Team::Green {
+        distance
+    } else {
+        -distance
+    };
+    target.hero.z = z;
+    if support && recipient.is_none() {
+        target.hero.hp = target.hero.hp.min(target.hero.max_hp * 0.35);
+    }
+    // Keep this actor in the staged shot while the windup and flight resolve.
+    // The other bots and the authoritative match continue ticking.
+    practice.bots.detach(address);
+
+    Some(shared::wire::TargetId {
+        kind: shared::wire::TargetKind::Player,
+        id: target.hero.identity.id,
+    })
 }
 
 #[derive(Component)]

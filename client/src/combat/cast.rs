@@ -679,7 +679,7 @@ pub(super) fn resolve_pending_cast_system(
         return;
     }
     if definition.targeting == TargetingMode::UnitTarget {
-        let (Some(target_entity), Some(_target)) = (request.target_entity, request.target) else {
+        let (Some(target_entity), Some(target)) = (request.target_entity, request.target) else {
             pending_cast.cancel();
             return;
         };
@@ -696,7 +696,11 @@ pub(super) fn resolve_pending_cast_system(
         }
         let progression = progression.copied().unwrap_or_default();
         let rank = progression.ranks[slot.index()].clamp(1, definition.max_rank);
-        let cast_range = scaled_cast_range(definition, rank);
+        let aram = game.as_ref().is_some_and(|game| game.is_aram());
+        let mut cast_range = shared::aram::cast_range(class, definition, rank, aram);
+        if aram {
+            cast_range += validity.radius(target_entity, target);
+        }
         if !within_cast_range(
             player_transform.translation,
             target_transform.translation,
@@ -733,7 +737,12 @@ pub(super) fn resolve_pending_cast_system(
         &mut feedback,
         &mut cast_cd,
     );
-    if sent {
+    if sent
+        && !matches!(
+            definition.ally_effect,
+            Some(shared::AllyEffect::HealLowest { .. })
+        )
+    {
         let bonuses = equipment
             .single()
             .map(|equipment| equipment.item_bonuses)

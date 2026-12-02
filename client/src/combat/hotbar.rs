@@ -19,7 +19,7 @@ use crate::ui::{
     widgets::game::{self, AbilityView},
 };
 use bevy::prelude::*;
-use shared::{SkillSlot, TargetingMode, scaled_cast_range};
+use shared::{SkillSlot, TargetingMode};
 
 use super::cast::{PendingCast, queue_cast_request, within_cast_range};
 use super::cooldown::{LocalCastCooldown, local_hero_class};
@@ -351,7 +351,11 @@ pub(super) fn update_skill_bar_system(
     cooldowns: Res<LocalCastCooldown>,
     pending: Res<PendingCast>,
     target: Res<TargetState>,
-    targets: Query<&Transform, Without<Player>>,
+    (targets, validity, game): (
+        Query<&Transform, Without<Player>>,
+        crate::targeting::TargetValidity,
+        Option<Res<GameStateSnapshot>>,
+    ),
     team_selection: Res<TeamSelection>,
     mut rank_labels: Query<(&SkillRankLabel, &mut Text), Without<SkillNameLabel>>,
     mut name_labels: Query<(&SkillNameLabel, &mut Text), Without<SkillRankLabel>>,
@@ -465,6 +469,8 @@ pub(super) fn update_skill_bar_system(
     }
 
     let has_target = target.selected_entity.is_some();
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
+    let radius = cast_target_radius(aram, &target, &validity);
     let out_of_range = |definition: &shared::AbilityDefinition, rank: u8| {
         local
             .zip(
@@ -476,7 +482,7 @@ pub(super) fn update_skill_bar_system(
                 !within_cast_range(
                     player.translation,
                     target.translation,
-                    scaled_cast_range(definition, rank),
+                    shared::aram::cast_range(class, definition, rank, aram) + radius,
                 )
             })
     };
@@ -567,6 +573,21 @@ pub(super) fn update_skill_bar_system(
     }
 }
 
+fn cast_target_radius(
+    aram: bool,
+    target: &TargetState,
+    validity: &crate::targeting::TargetValidity,
+) -> f32 {
+    if aram {
+        target
+            .selected_entity
+            .zip(target.selected_target)
+            .map_or(0.0, |(entity, id)| validity.radius(entity, id))
+    } else {
+        0.0
+    }
+}
+
 /// Show a skill card only for a deliberate held skill; touch has its own card.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn update_skill_tooltip(
@@ -592,7 +613,10 @@ pub(super) fn update_skill_tooltip(
         Res<TargetState>,
         Option<Res<GameStateSnapshot>>,
     ),
-    targets: Query<&Transform, Without<Player>>,
+    (targets, validity): (
+        Query<&Transform, Without<Player>>,
+        crate::targeting::TargetValidity,
+    ),
     slots: Query<(
         &SkillSlotButton,
         &Interaction,
@@ -649,6 +673,8 @@ pub(super) fn update_skill_tooltip(
         cooldowns.recast[slot],
     );
     let definition = skills.ability(SkillSlot::ALL[slot]);
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
+    let radius = cast_target_radius(aram, &target, &validity);
     let out_of_range = target
         .selected_entity
         .and_then(|entity| targets.get(entity).ok())
@@ -656,7 +682,7 @@ pub(super) fn update_skill_tooltip(
             !within_cast_range(
                 position.translation,
                 target.translation,
-                scaled_cast_range(definition, rank),
+                shared::aram::cast_range(class, definition, rank, aram) + radius,
             )
         });
     // Dead: read-only card, no status line.

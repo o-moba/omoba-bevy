@@ -61,7 +61,8 @@ pub fn advance_match_clock(world: &mut GameWorld, dt: f32) {
 }
 pub fn skills(world: &mut GameWorld, combat_log: &mut CombatLog, now: Instant, dt: f32) {
     crate::skills::normalize(world, now);
-    let events = crate::skills::tick(world, TickCtx { now, dt });
+    let mut events = crate::aram::release_strikes(world, now);
+    events.extend(crate::skills::tick(world, TickCtx { now, dt }));
     crate::skills::observe(world, &events, now);
     combat_log.extend(now, events);
 }

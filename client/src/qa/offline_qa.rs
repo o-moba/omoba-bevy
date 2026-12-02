@@ -62,8 +62,16 @@ impl Plugin for OfflineQaPlugin {
     fn build(&self, app: &mut App) {
         if let Some(directory) = std::env::var_os("OMOBA_ARAM_SMOKE_DIR").map(PathBuf::from) {
             std::fs::create_dir_all(&directory).expect("ARAM QA directory");
+            let role = std::env::var("OMOBA_ARAM_SMOKE_ROLE").ok().map(|role| {
+                shared::HeroClass::from_id(&role)
+                    .filter(|class| shared::aram::CLASSES.contains(class))
+                    .expect("OMOBA_ARAM_SMOKE_ROLE must be warrior, ranger or cleric")
+            });
             app.insert_resource(AramQa {
                 directory,
+                role,
+                switched: false,
+                proof: Default::default(),
                 step: 0,
                 started: Instant::now(),
                 origin: Vec3::ZERO,
@@ -145,6 +153,9 @@ impl Plugin for OfflineQaPlugin {
 #[derive(Resource)]
 struct AramQa {
     directory: PathBuf,
+    role: Option<shared::HeroClass>,
+    switched: bool,
+    proof: AramRoleProof,
     step: u8,
     started: Instant,
     origin: Vec3,
@@ -157,6 +168,270 @@ struct AramQa {
     recall_acknowledged: bool,
 }
 
+#[derive(Default)]
+struct AramRoleProof {
+    step: u8,
+    before_round: u64,
+    opening_wave: Option<(u64, f32)>,
+    target: Option<TargetId>,
+    local: u64,
+    sequence: u64,
+    hotbar: Option<[&'static str; 4]>,
+    rematch_hotbar: Option<[&'static str; 4]>,
+    draw: Option<String>,
+    draw_captured: bool,
+    flight_captured: bool,
+    receipt: Option<shared::combat::CombatEvent>,
+    shield_hp: Option<f32>,
+    shield_requested: bool,
+    finished_at: Option<Instant>,
+    rematch: bool,
+}
+
+fn aram_hotbar(world: &mut World, class: shared::HeroClass) -> Option<[&'static str; 4]> {
+    use crate::ui::{TestId, widgets::game::AbilityView};
+    let mut found = [None; 4];
+    let slots = ["SkillSlot-Q", "SkillSlot-W", "SkillSlot-E", "SkillSlot-R"];
+    for (id, view, layout, visible) in world
+        .query::<(&TestId, &AbilityView, &ComputedNode, &InheritedVisibility)>()
+        .iter(world)
+    {
+        let Some(index) = slots.iter().position(|slot| *slot == id.as_str()) else {
+            continue;
+        };
+        let expected = class.ability(shared::SkillSlot::ALL[index]);
+        if visible.get() && layout.size().min_element() > 0.0 && view.ability == Some(expected.id) {
+            found[index] = view.ability;
+        }
+    }
+    let [Some(q), Some(w), Some(e), Some(r)] = found else {
+        return None;
+    };
+    Some([q, w, e, r])
+}
+
+fn aram_identity(world: &mut World, expected: shared::HeroClass) -> Option<(Entity, u64, u64)> {
+    use crate::net::{NetworkAvatar, NetworkHeroClass, PlayerCosmeticAction, PlayerHandheld};
+    let (entity, id, class, avatar, weapon, action) = world
+        .query_filtered::<(
+            Entity,
+            &NetworkPlayerId,
+            &NetworkHeroClass,
+            &NetworkAvatar,
+            &PlayerHandheld,
+            &PlayerCosmeticAction,
+        ), With<Player>>()
+        .single(world)
+        .ok()?;
+    let expected_weapon = match expected {
+        shared::HeroClass::Warrior => "forge-sword",
+        shared::HeroClass::Ranger => "verdant-bow",
+        shared::HeroClass::Cleric => "dawn-scepter",
+        _ => return None,
+    };
+    if class.0 != expected
+        || avatar.0.as_deref() != Some(expected.default_avatar_slug())
+        || weapon.0.resolve(expected) != Some(expected_weapon)
+    {
+        return None;
+    }
+    let (id, sequence) = (id.0, action.sequence);
+    world
+        .query::<&crate::held_weapons::HeldWeapon>()
+        .iter(world)
+        .any(|held| held.owner == entity && held.id == expected_weapon)
+        .then_some((entity, id, sequence))
+}
+
+fn prove_aram_role(
+    world: &mut World,
+    role: shared::HeroClass,
+    proof: &mut AramRoleProof,
+    screen: AppScreen,
+    files: &std::path::Path,
+) -> bool {
+    let capture = |world: &mut World, name: &str| {
+        world
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(files.join(name)));
+    };
+    let slot = match role {
+        shared::HeroClass::Warrior => 3,
+        shared::HeroClass::Ranger => 2,
+        _ => 1,
+    };
+    match proof.step {
+        0 if screen == AppScreen::InMatch => {
+            let Some((_, local, sequence)) = aram_identity(world, role) else {
+                return false;
+            };
+            let Some(hotbar) = aram_hotbar(world, role) else {
+                return false;
+            };
+            if role == shared::HeroClass::Ranger {
+                let Some(wave) = crate::net::qa_aram_opening_wave(world) else {
+                    return false;
+                };
+                proof.opening_wave = Some(wave);
+            }
+            proof.local = local;
+            proof.sequence = sequence;
+            proof.hotbar = Some(hotbar);
+            proof.before_round = world
+                .resource::<crate::net::GameStateSnapshot>()
+                .meta
+                .match_id;
+            let Some(target) = crate::net::qa_aram_recipient(world, role, None) else {
+                return false;
+            };
+            proof.target = Some(target);
+            world.write_message(NetworkCommand::Cast { slot, target });
+            proof.step = 1;
+        }
+        1 => {
+            let Some((owner, _, sequence)) = aram_identity(world, role) else {
+                return false;
+            };
+            // Bevy accepts one screenshot per window each frame. An instant
+            // heal can report its cast and recipient in the same snapshot.
+            let mut requested_capture = false;
+            let visible_draw = role != shared::HeroClass::Ranger
+                || world
+                    .query::<(
+                        &crate::held_weapons::HeldWeapon,
+                        &crate::held_weapons::AramBow,
+                    )>()
+                    .iter(world)
+                    .any(|(weapon, bow)| weapon.owner == owner && bow.drawn >= 0.60);
+            if sequence > proof.sequence && visible_draw && !proof.draw_captured {
+                proof.draw = world
+                    .query::<&crate::player::PlayerAnimationBinding>()
+                    .iter(world)
+                    .find_map(|binding| binding.qa_motion(owner).map(str::to_owned));
+                if proof.draw.is_some() {
+                    capture(world, "04-aram-action.png");
+                    proof.draw_captured = true;
+                    requested_capture = true;
+                }
+            }
+            if role == shared::HeroClass::Ranger
+                && !proof.flight_captured
+                && !requested_capture
+                && world
+                    .query::<&crate::net::NetworkProjectile>()
+                    .iter(world)
+                    .any(|arrow| {
+                        arrow.owner_id == proof.local
+                            && arrow.action_slot == Some(slot)
+                            && arrow.style == shared::combat::ProjectileStyle::Arrow
+                    })
+            {
+                capture(world, "05-aram-arrow.png");
+                proof.flight_captured = true;
+                requested_capture = true;
+            }
+            if let Some(event) = world
+                .resource::<crate::net::GameStateSnapshot>()
+                .combat_events
+                .iter()
+                .find(|event| {
+                    event.source.id == proof.local
+                        && event.action_slot == Some(slot)
+                        && if role == shared::HeroClass::Cleric {
+                            event.target.id != proof.local && event.healing.is_some()
+                        } else {
+                            event.target.id == proof.target.unwrap().id && event.amount > 0.0
+                        }
+                })
+                .cloned()
+            {
+                if role == shared::HeroClass::Cleric {
+                    // Renew may prefer an ally damaged naturally by the wave.
+                    // Use the authoritative recipient for the shield proof.
+                    proof.target = Some(TargetId {
+                        id: event.target.id,
+                        kind: TargetKind::Player,
+                    });
+                }
+                proof.receipt = Some(event);
+            }
+            if proof.receipt.is_some()
+                && proof.draw_captured
+                && !requested_capture
+                && (role != shared::HeroClass::Ranger || proof.flight_captured)
+            {
+                capture(world, "06-aram-receipt.png");
+                proof.step = 2;
+            }
+        }
+        2 if files.join("06-aram-receipt.png").is_file() => {
+            if role == shared::HeroClass::Cleric {
+                if !proof.shield_requested {
+                    let ready = world
+                        .query_filtered::<&crate::net::PlayerSkillCooldowns, With<Player>>()
+                        .single(world)
+                        .is_ok_and(|cooldown| cooldown.recovery_secs <= 0.0);
+                    if ready {
+                        // Keep the same ally within range while the screenshot is read back.
+                        let target = proof.target.unwrap();
+                        let _ = crate::net::qa_aram_recipient(world, role, Some(target.id));
+                        world.write_message(NetworkCommand::Cast { target, slot: 3 });
+                        proof.shield_requested = true;
+                    }
+                    return false;
+                }
+                if proof.shield_hp.is_none() {
+                    let recipient = proof.target.unwrap().id;
+                    proof.shield_hp = world
+                        .query::<(&NetworkPlayerId, &crate::net::PlayerLoadout)>()
+                        .iter(world)
+                        .find_map(|(id, loadout)| {
+                            (id.0 == recipient).then_some(loadout.0.as_ref()?.shield_hp)
+                        })
+                        .filter(|hp| *hp > 0.0);
+                    if proof.shield_hp.is_some() {
+                        capture(world, "06b-aram-shield.png");
+                    }
+                    return false;
+                }
+                if !files.join("06b-aram-shield.png").is_file() {
+                    return false;
+                }
+            }
+            crate::net::qa_finish_match(world);
+            proof.finished_at = Some(Instant::now());
+            proof.step = 3;
+        }
+        3 if screen == AppScreen::PostMatch
+            && proof
+                .finished_at
+                .is_some_and(|start| start.elapsed() > Duration::from_secs(1))
+            && ui_ready(world, "PostMatchPlayAgain") =>
+        {
+            if press(world, "PostMatchPlayAgain") {
+                proof.step = 4;
+            }
+        }
+        4 if screen == AppScreen::InMatch => {
+            proof.rematch_hotbar = aram_hotbar(world, role);
+            proof.rematch = world
+                .resource::<crate::net::GameStateSnapshot>()
+                .meta
+                .match_id
+                > proof.before_round
+                && aram_identity(world, role).is_some_and(|(_, _, sequence)| sequence == 0)
+                && proof.rematch_hotbar == proof.hotbar;
+            if proof.rematch {
+                capture(world, "07-aram-rematch.png");
+                proof.step = 5;
+            }
+        }
+        5 => return files.join("07-aram-rematch.png").is_file(),
+        _ => {}
+    }
+    false
+}
+
 fn drive_aram(world: &mut World) {
     let Some(mut qa) = world.remove_resource::<AramQa>() else {
         return;
@@ -167,6 +442,13 @@ fn drive_aram(world: &mut World) {
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(qa.directory.join(name)));
     };
+    let viewport = if qa.role.is_some() {
+        [1280, 720]
+    } else {
+        [852, 393]
+    };
+    let opening = if qa.role.is_some() { 26.0 } else { 17.0 };
+    let evidence_distance = if qa.role.is_some() { 23.0 } else { 8.0 };
     let advanced = match qa.step {
         0 => {
             if let Ok(mut window) = world
@@ -174,7 +456,9 @@ fn drive_aram(world: &mut World) {
                 .single_mut(world)
             {
                 window.resolution.set_scale_factor_override(Some(1.0));
-                window.resolution.set(852.0, 393.0);
+                window
+                    .resolution
+                    .set(viewport[0] as f32, viewport[1] as f32);
             }
             true
         }
@@ -195,7 +479,20 @@ fn drive_aram(world: &mut World) {
             capture(world, "02-aram-roles.png");
             true
         }
-        4 if qa.directory.join("02-aram-roles.png").is_file() => press(world, "ClassButton-ranger"),
+        4 if qa.directory.join("02-aram-roles.png").is_file() => {
+            let role = qa.role.unwrap_or(shared::HeroClass::Ranger);
+            if qa.role.is_some() && !qa.switched {
+                let alternate = if role == shared::HeroClass::Warrior {
+                    "ranger"
+                } else {
+                    "warrior"
+                };
+                qa.switched = press(world, &format!("ClassButton-{alternate}"));
+                false
+            } else {
+                press(world, &format!("ClassButton-{}", role.id()))
+            }
+        }
         5 if ui_ready(world, "FindMatchButton") => press(world, "FindMatchButton"),
         6 if screen == AppScreen::InMatch => {
             if world
@@ -210,7 +507,7 @@ fn drive_aram(world: &mut World) {
                     .single(world)
             {
                 qa.origin = pose.translation;
-                let step = Vec3::new(-qa.origin.x.signum() * 17.0, 0.0, 1.5);
+                let step = Vec3::new(-qa.origin.x.signum() * opening, 0.0, 1.5);
                 world.entity_mut(entity).insert(MovementTarget {
                     target: qa.origin + step,
                 });
@@ -244,7 +541,13 @@ fn drive_aram(world: &mut World) {
                 || ["DesktopRecall", "DesktopDash", "DesktopHaste"]
                     .into_iter()
                     .all(|id| ui_ready(world, id));
-            if qa.moved >= 8.0 && aram && roster == 6 && structures == 4 && wave && controls {
+            if qa.moved >= evidence_distance
+                && aram
+                && roster == 6
+                && structures == 4
+                && wave
+                && controls
+            {
                 capture(world, "03-aram-match.png");
                 true
             } else {
@@ -252,16 +555,24 @@ fn drive_aram(world: &mut World) {
             }
         }
         8 if qa.directory.join("03-aram-match.png").is_file() => {
-            if qa.desktop {
+            if let Some(role) = qa.role {
+                if prove_aram_role(world, role, &mut qa.proof, screen, &qa.directory) {
+                    world.write_message(SessionUiCommand::LeaveMatch);
+                    true
+                } else {
+                    false
+                }
+            } else if qa.desktop {
                 world
                     .resource_mut::<ButtonInput<KeyCode>>()
                     .press(crate::input_bindings::HASTE_BINDING.0);
+                true
             } else {
                 world.write_message(SessionUiCommand::LeaveMatch);
+                true
             }
-            true
         }
-        9 if qa.desktop => {
+        9 if qa.desktop && qa.role.is_none() => {
             let Ok((pose, utility)) = world
                 .query_filtered::<(&Transform, &crate::net::PlayerUtility), With<Player>>()
                 .single(world)
@@ -279,7 +590,7 @@ fn drive_aram(world: &mut World) {
             }
             qa.haste_acknowledged
         }
-        10 if qa.desktop => {
+        10 if qa.desktop && qa.role.is_none() => {
             let dash_acknowledged = world
                 .query_filtered::<(&Transform, &crate::net::PlayerUtility), With<Player>>()
                 .single(world)
@@ -298,7 +609,7 @@ fn drive_aram(world: &mut World) {
             }
             dash_acknowledged
         }
-        11 if qa.desktop => {
+        11 if qa.desktop && qa.role.is_none() => {
             qa.recall_acknowledged = world
                 .query_filtered::<&crate::net::PlayerUtility, With<Player>>()
                 .single(world)
@@ -316,7 +627,10 @@ fn drive_aram(world: &mut World) {
     if advanced {
         qa.step += 1;
     }
-    let final_step = if qa.desktop { 12 } else { 9 };
+    // The baseline desktop smoke owns the input regression. The role runs
+    // return Home as soon as the new round has the correct rebuilt actor.
+    let test_utilities = qa.desktop && qa.role.is_none();
+    let final_step = if test_utilities { 12 } else { 9 };
     let restored = qa.step == final_step
         && screen == AppScreen::Home
         && !world.resource::<ClientSession>().is_offline()
@@ -326,8 +640,20 @@ fn drive_aram(world: &mut World) {
             qa.directory.join("result.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
                 "pass": restored, "step": qa.step, "screen": format!("{screen:?}"),
-                "moved_meters": qa.moved, "viewport": [852, 393],
-                "desktop_utilities": qa.desktop.then_some(serde_json::json!({
+                "moved_meters": qa.moved, "viewport": viewport,
+                "role": qa.role.map(|role| role.id()),
+                "role_evidence": qa.role.map(|role| serde_json::json!({
+                    "step": qa.proof.step, "avatar": role.default_avatar_slug(),
+                    "switched_in_picker": qa.switched, "motion": qa.proof.draw,
+                    "hotbar": qa.proof.hotbar, "rematch_hotbar": qa.proof.rematch_hotbar,
+                    "opening_wave": qa.proof.opening_wave.map(|(minion, ahead)| serde_json::json!({
+                        "allied_minion_id": minion, "ahead_of_ranger": ahead,
+                    })),
+                    "arrow_in_flight": qa.proof.flight_captured,
+                    "receipt": qa.proof.receipt, "shield_hp": qa.proof.shield_hp,
+                    "rematch_preserved_kit": qa.proof.rematch,
+                })),
+                "desktop_utilities": test_utilities.then_some(serde_json::json!({
                     "haste_acknowledged": qa.haste_acknowledged,
                     "dash_forward_meters": qa.dash_forward_meters,
                     "recall_acknowledged": qa.recall_acknowledged,
