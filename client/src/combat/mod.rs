@@ -3,6 +3,7 @@ pub(crate) mod aim_preview;
 mod bars;
 mod cast;
 mod cooldown;
+mod desktop_utilities;
 mod enemy_portraits;
 mod feedback;
 mod hotbar;
@@ -29,6 +30,7 @@ pub(crate) use cast::{PendingCast, queue_cast_request};
 pub use cooldown::LocalCastCooldown;
 #[cfg(test)]
 pub(crate) use cooldown::effective_cast_duration;
+pub(crate) use desktop_utilities::DesktopUtility;
 pub(crate) use feedback::ActionFeedback;
 pub(crate) use mobile::mobile_assisted_target;
 pub use selection::TargetState;
@@ -96,6 +98,7 @@ impl Plugin for CombatPlugin {
                 .before(bevy::ui::UiSystems::Layout),
         )
         .add_ui_action::<hotbar::HotbarAction>()
+        .add_ui_action::<DesktopUtility>()
         .add_ui_action::<enemy_portraits::EnemyPortraitAction>()
         .add_systems(
             Update,
@@ -176,6 +179,15 @@ impl Plugin for CombatPlugin {
         app.add_systems(
             Update,
             skill_card::paint_skill_card.in_set(crate::ui::UiSet::Paint),
+        );
+        app.add_systems(
+            Update,
+            (
+                desktop_utilities::activate_mobility
+                    .after(WorldMovementInputSet)
+                    .in_set(InputContextSet::Actions),
+                desktop_utilities::update_buttons.after(update_skill_bar_system),
+            ),
         );
         configure_target_presentation(app);
         app.add_systems(

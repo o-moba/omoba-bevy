@@ -6,8 +6,16 @@ The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker o
 
 Open **ARAM 3×3** from Home and choose Marksman, Tank, or Support. Five bots
 fill the match. Each side defends one tower and one nexus on a single bridge
-lane. The tower protects the nexus until it falls. Rematches reuse the same
-arena.
+lane. The tower protects the nexus until it falls. In the default 3D view, the
+bridge rises from lower left to upper right at about 45 degrees. Rematches
+reuse the same arena.
+
+## Desktop utility controls
+
+The utility icons above the desktop ability bar show their keyboard
+shortcuts. **B** starts or cancels Recall, **G** dashes along the current
+route and **D** activates Haste. A stationary hero dashes where they are
+facing. The icons also work with a click and show the live timers.
 
 ## Android startup and VK ID
 

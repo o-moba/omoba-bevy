@@ -7,7 +7,11 @@ All notable changes are recorded here. The canonical version is
 
 - Play local ARAM 3×3 from Home with five bots, three hero choices and a
   single bridge lane. Destroy the enemy tower to expose its nexus. Rematches
-  stay on the bridge.
+  stay on the bridge. The 3D camera shows the lane rising from lower left to
+  upper right at about 45 degrees.
+
+- Add desktop icons for Recall (B), Dash (G) and Haste (D). Dash follows the
+  direction of movement or the hero's facing while standing still.
 
 - Fix an Android startup crash on Mali GPUs. Save the device key in private
   storage and open the regional VK ID authorization page in the system browser.
