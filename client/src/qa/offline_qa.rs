@@ -80,6 +80,7 @@ impl Plugin for OfflineQaPlugin {
                 started: Instant::now(),
                 origin: Vec3::ZERO,
                 moved: 0.0,
+                opening_hotbar: None,
                 desktop: crate::platform::ui_profile() == crate::platform::UiProfile::Desktop,
                 haste_acknowledged: false,
                 dash_sequence: 0,
@@ -165,6 +166,7 @@ struct AramQa {
     started: Instant,
     origin: Vec3,
     moved: f32,
+    opening_hotbar: Option<[&'static str; 4]>,
     desktop: bool,
     haste_acknowledged: bool,
     dash_sequence: u64,
@@ -195,13 +197,41 @@ struct AramRoleProof {
 
 fn aram_hotbar(world: &mut World, class: shared::HeroClass) -> Option<[&'static str; 4]> {
     use crate::ui::{TestId, widgets::game::AbilityView};
+    let touch = world
+        .get_resource::<crate::mobile_controls::MobileControls>()
+        .is_some_and(|mobile| mobile.enabled)
+        && !world
+            .get_resource::<crate::gamepad::GamepadControls>()
+            .is_some_and(|pad| pad.active);
+    let slots = if touch {
+        [
+            "MobileAbility-0",
+            "MobileAbility-1",
+            "MobileAbility-2",
+            "MobileAbility-3",
+        ]
+    } else {
+        ["SkillSlot-Q", "SkillSlot-W", "SkillSlot-E", "SkillSlot-R"]
+    };
     let mut found = [None; 4];
-    let slots = ["SkillSlot-Q", "SkillSlot-W", "SkillSlot-E", "SkillSlot-R"];
-    for (id, view, layout, visible) in world
-        .query::<(&TestId, &AbilityView, &ComputedNode, &InheritedVisibility)>()
+    for (view, layout, visible, id, parent) in world
+        .query::<(
+            &AbilityView,
+            &ComputedNode,
+            &InheritedVisibility,
+            Option<&TestId>,
+            Option<&ChildOf>,
+        )>()
         .iter(world)
     {
-        let Some(index) = slots.iter().position(|slot| *slot == id.as_str()) else {
+        let id = if touch {
+            parent
+                .and_then(|parent| world.get::<Name>(parent.parent()))
+                .map(Name::as_str)
+        } else {
+            id.map(TestId::as_str)
+        };
+        let Some(index) = slots.iter().position(|slot| Some(*slot) == id) else {
             continue;
         };
         let expected = class.ability(shared::SkillSlot::ALL[index]);
@@ -217,6 +247,7 @@ fn aram_hotbar(world: &mut World, class: shared::HeroClass) -> Option<[&'static 
 
 fn aram_identity(world: &mut World, expected: shared::HeroClass) -> Option<(Entity, u64, u64)> {
     use crate::net::{NetworkAvatar, NetworkHeroClass, PlayerCosmeticAction, PlayerHandheld};
+    use crate::sprite::PlayerVisualMode;
     let (entity, id, class, avatar, weapon, action) = world
         .query_filtered::<(
             Entity,
@@ -241,12 +272,23 @@ fn aram_identity(world: &mut World, expected: shared::HeroClass) -> Option<(Enti
         return None;
     }
     let (id, sequence) = (id.0, action.sequence);
+    if expected_weapon.is_none()
+        || *world.resource::<PlayerVisualMode>() == PlayerVisualMode::Sprite2d
+    {
+        return Some((entity, id, sequence));
+    }
     let held = world
         .query::<&crate::held_weapons::HeldWeapon>()
         .iter(world)
         .filter(|held| held.owner == entity)
         .any(|held| Some(held.id.as_str()) == expected_weapon);
-    (expected_weapon.is_none() || held).then_some((entity, id, sequence))
+    held.then_some((entity, id, sequence))
+}
+
+fn capture_aram(world: &mut World, file: PathBuf) {
+    let target = world.get_resource::<super::offscreen::Surface>();
+    let screenshot = super::offscreen::screenshot(target.map(|surface| &surface.image));
+    world.spawn(screenshot).observe(save_to_disk(file));
 }
 
 fn prove_aram_role(
@@ -257,9 +299,7 @@ fn prove_aram_role(
     files: &std::path::Path,
 ) -> bool {
     let capture = |world: &mut World, name: &str| {
-        world
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(files.join(name)));
+        capture_aram(world, files.join(name));
     };
     let slot = match role {
         shared::HeroClass::Warrior => 3,
@@ -444,9 +484,7 @@ fn drive_aram(world: &mut World) {
     };
     let screen = *world.resource::<State<AppScreen>>().get();
     let capture = |world: &mut World, name| {
-        world
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(qa.directory.join(name)));
+        capture_aram(world, qa.directory.join(name));
     };
     let viewport = if qa.role.is_some() {
         [1280, 720]
@@ -553,8 +591,9 @@ fn drive_aram(world: &mut World) {
                 && wave
                 && controls
                 && aram_identity(world, qa.class).is_some()
-                && aram_hotbar(world, qa.class).is_some()
+                && let Some(hotbar) = aram_hotbar(world, qa.class)
             {
+                qa.opening_hotbar = Some(hotbar);
                 capture(world, "03-aram-match.png");
                 true
             } else {
@@ -650,6 +689,7 @@ fn drive_aram(world: &mut World) {
                 "moved_meters": qa.moved, "viewport": viewport,
                 "role": qa.role.map(|role| role.id()),
                 "selected_class": qa.class.id(),
+                "opening_hotbar": qa.opening_hotbar,
                 "role_evidence": qa.role.map(|role| serde_json::json!({
                     "step": qa.proof.step, "avatar": role.default_avatar_slug(),
                     "switched_in_picker": qa.switched, "motion": qa.proof.draw,
@@ -2021,4 +2061,114 @@ fn drive(world: &mut World) {
         qa.since = Instant::now();
     }
     world.insert_resource(qa);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gamepad::GamepadControls;
+    use crate::mobile_controls::MobileControls;
+    use crate::ui::{TestId, kit_assets::Icon, widgets::game::AbilityView};
+    use shared::{HeroClass, SkillSlot};
+
+    #[test]
+    fn aram_hotbar_requires_the_slots_of_the_active_hud() {
+        let class = HeroClass::Cinderforge;
+        let expected = SkillSlot::ALL.map(|slot| class.ability(slot).id);
+        let mut world = World::new();
+        let mut mobile = MobileControls::default();
+        mobile.enabled = true;
+        world.insert_resource(mobile);
+        world.init_resource::<GamepadControls>();
+        let mut touch_faces = Vec::new();
+        for (slot, (key, ability)) in ["SkillSlot-Q", "SkillSlot-W", "SkillSlot-E", "SkillSlot-R"]
+            .into_iter()
+            .zip(expected)
+            .enumerate()
+        {
+            let view = AbilityView {
+                ability: Some(ability),
+                icon: Icon::HudAttack,
+                key: None,
+                cost: None,
+                rank: 1,
+                cooldown: None,
+                locked: false,
+                unlock_level: None,
+                no_mana: false,
+                pips: false,
+                ring: false,
+            };
+            let layout = ComputedNode {
+                size: Vec2::splat(44.0),
+                ..default()
+            };
+            world.spawn((
+                TestId::new(key),
+                view.clone(),
+                layout,
+                InheritedVisibility::VISIBLE,
+            ));
+            let root = world.spawn(Name::new(format!("MobileAbility-{slot}"))).id();
+            let face = world
+                .spawn((view, layout, InheritedVisibility::HIDDEN, ChildOf(root)))
+                .id();
+            touch_faces.push(face);
+        }
+
+        assert_eq!(aram_hotbar(&mut world, class), None);
+        world.resource_mut::<GamepadControls>().active = true;
+        assert_eq!(aram_hotbar(&mut world, class), Some(expected));
+        world.resource_mut::<GamepadControls>().active = false;
+
+        for face in touch_faces {
+            world.entity_mut(face).insert(InheritedVisibility::VISIBLE);
+        }
+        assert_eq!(aram_hotbar(&mut world, class), Some(expected));
+    }
+
+    #[test]
+    fn aram_identity_requires_authoritative_gear_in_both_renderers() {
+        use crate::held_weapons::HeldWeapon;
+        use crate::net::{NetworkAvatar, NetworkHeroClass, PlayerCosmeticAction, PlayerHandheld};
+        use crate::sprite::PlayerVisualMode;
+        use shared::{handheld::HandheldSelection, loadout::WeaponMode};
+
+        let class = HeroClass::Warrior;
+        let mut world = World::new();
+        world.insert_resource(PlayerVisualMode::Sprite2d);
+        let player = world
+            .spawn((
+                Player,
+                NetworkPlayerId(42),
+                NetworkHeroClass(class),
+                NetworkAvatar(Some(class.default_avatar_slug().into())),
+                PlayerHandheld(HandheldSelection::ClassDefault),
+                PlayerCosmeticAction::default(),
+            ))
+            .id();
+        assert_eq!(aram_identity(&mut world, class), Some((player, 42, 0)));
+        world
+            .entity_mut(player)
+            .insert(PlayerHandheld(HandheldSelection::Item(
+                "forge-hammer".into(),
+            )));
+        assert_eq!(aram_identity(&mut world, class), None);
+
+        world
+            .entity_mut(player)
+            .insert(PlayerHandheld(HandheldSelection::ClassDefault));
+        world.insert_resource(PlayerVisualMode::Models3d);
+        assert_eq!(aram_identity(&mut world, class), None);
+        world.spawn(HeldWeapon {
+            owner: player,
+            root: player,
+            hand: player,
+            id: "forge-sword".into(),
+            model: String::new(),
+            mode: WeaponMode::Repeater,
+            hint: None,
+        });
+        assert_eq!(aram_identity(&mut world, class), Some((player, 42, 0)));
+    }
 }

@@ -41,7 +41,8 @@ skin per hero, so its arrows are inactive.
 
 Open **Shard Causeway 3×3** from Home and scroll through the full roster of 17
 classes. Five bots fill the match from the original Warrior, Ranger, and Cleric
-lineup. Each side defends one tower and one nexus on a single bridge
+lineup. Allied bots fill roles the player's hero leaves open, including Support
+when needed. Each side defends one tower and one nexus on a single bridge
 lane. The tower protects the nexus until it falls. In the default 3D view, the
 bridge rises from lower left to upper right at about 45 degrees. Rematches
 reuse the same arena.

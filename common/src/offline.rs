@@ -8,6 +8,8 @@ use crate::{
     match_rules::{MatchMode, MatchRules},
 };
 use shared::clock::Instant;
+#[cfg(any(test, feature = "test-support"))]
+use shared::{HeroClass, map::Team, prematch::Role};
 use shared::{
     bot_profile::BotDifficulty,
     debug::{DebugAccess, DebugCommand, OFFLINE_PRACTICE_MODE},
@@ -15,8 +17,6 @@ use shared::{
     protocol::{JoinRejection, SnapshotMeta},
     wire::{ClientPacket, GameState, ServerPacket},
 };
-#[cfg(any(test, feature = "test-support"))]
-use shared::{HeroClass, map::Team, prematch::Role};
 use std::{net::SocketAddr, time::Duration};
 pub const START_LEVEL: u32 = 6;
 pub const EPOCH: u64 = u64::MAX;
