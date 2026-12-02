@@ -5,6 +5,10 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Cross a deep, crystal-lit chasm in Shard Causeway 3×3. The new bridge
+  spans three stone arches with amber lanterns, carved railings, and a
+  gold-inlaid timber deck.
+
 - Orient the 3D match camera from each team's own nexus. The upper side gets
   the same framing with a 180-degree turn, putting Dragon lane above mid.
 

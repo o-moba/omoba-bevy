@@ -47,6 +47,10 @@ lane. The tower protects the nexus until it falls. In the default 3D view, the
 bridge rises from lower left to upper right at about 45 degrees. Rematches
 reuse the same arena.
 
+The 3D arena crosses a deep chasm between flowering cliffs. Three open stone
+arches support a timber deck with a gold center emblem, stone parapets, and
+amber lanterns. Cool crystal light picks out the walls below the deck.
+
 ## Desktop utility controls
 
 The utility icons above the desktop ability bar show their keyboard
