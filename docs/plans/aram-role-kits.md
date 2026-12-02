@@ -12,8 +12,9 @@ and the motion and feedback on screen.
 
 ## Baseline to reproduce
 
-Start on desktop with bundled avatars. Use **Home → ARAM 3×3 → select a role →
-join**. Repeat with Tank, Marksman and Support. Record the selected class,
+Start on desktop with bundled avatars. Open the mode from Home. The baseline
+button is **ARAM 3×3**, and the current button is **Shard Causeway 3×3**. Select
+a role and join. Repeat with Tank, Marksman and Support. Record the selected class,
 the class and equipment on the join packet and first accepted snapshot, and
 the model, held item, ability IDs and attack/cast receipts on that local actor.
 Exercise a basic attack and Q/W/E/R on eligible targets. Check a direct
