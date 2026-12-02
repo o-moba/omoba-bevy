@@ -4,7 +4,9 @@
 import json
 from pathlib import Path
 
+from causeway_surfaces import add_causeway_surfaces, linear_rgb
 from export_vrm import CHUNK_HEADER, GLB_HEADER, read_glb
+from flowering_scenery import add_flowering_scenery
 
 
 PROTOTYPE = Path(__file__).resolve().parent
@@ -30,11 +32,6 @@ TEAM_MATERIALS = {
     "Orange tower crystal light": ("Blue crystal highlight", "8BDCFF", 0.60),
     "Orange tower crystal shade": ("Blue crystal shade", "2543B2", 0.12),
 }
-
-
-def linear_rgb(hex_color):
-    srgb = [int(hex_color[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
 
 
 def put_group(nodes, name, children, scale, translation):
@@ -67,6 +64,9 @@ def build():
         scenes.append({"name": name, "nodes": [root]})
 
     terrain = [i for i in roots if i not in live]
+    binary = bytearray(binary)
+    add_causeway_surfaces(source, binary, terrain)
+    binary = add_flowering_scenery(source, binary, terrain)
     for prefix, name, x, width, _ in STRUCTURES:
         color, kind = prefix.split(" ")
         footprint = f"{kind} stone footprint • {color.lower()}"
@@ -94,6 +94,8 @@ def build():
     if missing:
         raise ValueError(f"Missing team materials: {', '.join(sorted(missing))}")
 
+    source["buffers"][0]["byteLength"] = len(binary)
+    binary = bytes(binary) + b"\0" * (-len(binary) % 4)
     payload = json.dumps(source, separators=(",", ":"), allow_nan=False).encode()
     payload += b" " * (-len(payload) % 4)
     chunks = (CHUNK_HEADER.pack(len(payload), b"JSON") + payload
