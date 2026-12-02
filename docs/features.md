@@ -2,6 +2,13 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Android startup and VK ID
+
+On Android, the Vulkan renderer can recover from fragmented descriptor pools
+on Mali GPUs. The client saves its device identity in private storage and
+opens the regional VK ID page in the system browser. End-to-end RU sign-in
+still depends on registering the portal callback with VK ID.
+
 ## Ranked matchmaking readiness (2026-11-05)
 
 A found match that falls apart before it starts no longer drops everyone: the
