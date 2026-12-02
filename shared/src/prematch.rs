@@ -4,6 +4,8 @@ use crate::{HeroClass, map::Team};
 use serde::{Deserialize, Serialize};
 
 pub const DRAFT_SELECTION_MS: u32 = 30_000;
+pub const RANKED_PICK_MS: u32 = 20_000;
+pub const RANKED_LOADOUT_MS: u32 = 15_000;
 pub const COUNTDOWN_MS: u32 = 3_000;
 pub const LOADING_TIMEOUT_MS: u32 = 30_000;
 
@@ -88,6 +90,15 @@ pub enum PrematchPhase {
     Loading,
 }
 
+/// Rated matches keep the outer phase in Draft until the loadout window ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RankedDraftStage {
+    Gathering,
+    Picking { player_id: u64 },
+    Loadout,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DraftPlayer {
     #[serde(
@@ -119,6 +130,8 @@ pub struct PrematchSnapshot {
     /// A confirmed class is reserved for both teams in Ranked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unique_classes_across_teams: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_stage: Option<RankedDraftStage>,
     pub generation: u64,
     pub phase: PrematchPhase,
     /// Server-owned phase deadline. Draft is zero while gathering the roster
@@ -139,6 +152,7 @@ mod tests {
         let legacy = r#"{"generation":1,"phase":"draft","remaining_ms":30000,"needed":10,"players":[],"last_request_id":0,"error":null}"#;
         let mut snapshot: PrematchSnapshot = serde_json::from_str(legacy).unwrap();
         assert!(!snapshot.unique_classes_across_teams);
+        assert_eq!(snapshot.ranked_stage, None);
         assert_eq!(serde_json::to_string(&snapshot).unwrap(), legacy);
         assert!(!hero_pick_conflicts(
             false,
@@ -165,6 +179,27 @@ mod tests {
             Team::Blue,
             HeroClass::Ranger
         ));
+    }
+
+    #[test]
+    fn ranked_turn_metadata_keeps_the_existing_draft_phase() {
+        let legacy = r#"{"generation":1,"phase":"draft","remaining_ms":20000,"needed":10,"players":[],"last_request_id":0,"error":null}"#;
+        let mut snapshot: PrematchSnapshot = serde_json::from_str(legacy).unwrap();
+        for stage in [
+            RankedDraftStage::Gathering,
+            RankedDraftStage::Picking { player_id: 4 },
+            RankedDraftStage::Loadout,
+        ] {
+            snapshot.ranked_stage = Some(stage);
+            let encoded = serde_json::to_value(&snapshot).unwrap();
+            assert_eq!(encoded["phase"], "draft");
+            assert_eq!(
+                serde_json::from_value::<PrematchSnapshot>(encoded)
+                    .unwrap()
+                    .ranked_stage,
+                Some(stage)
+            );
+        }
     }
 
     #[test]

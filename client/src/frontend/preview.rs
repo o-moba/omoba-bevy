@@ -16,7 +16,7 @@ use super::AppScreen;
 use crate::model_scale::{ModelScaleSource, NormalizeModelScale, model_scale_key};
 use crate::world::PlayerModelResolver;
 
-pub(crate) use super::preview_interaction::InteractivePreview;
+pub(crate) use super::preview_interaction::{InteractivePreview, MousePreviewOnly};
 
 /// Render layer reserved for the avatar preview (the supporter aura preview
 /// owns 29).
