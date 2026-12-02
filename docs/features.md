@@ -4,8 +4,9 @@ The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker o
 
 ## Local Shard Causeway 3×3
 
-Open **Shard Causeway 3×3** from Home and choose Marksman, Tank, or Support. Five bots
-fill the match. Each side defends one tower and one nexus on a single bridge
+Open **Shard Causeway 3×3** from Home and scroll through the full roster of 17
+classes. Five bots fill the match from the original Warrior, Ranger, and Cleric
+lineup. Each side defends one tower and one nexus on a single bridge
 lane. The tower protects the nexus until it falls. In the default 3D view, the
 bridge rises from lower left to upper right at about 45 degrees. Rematches
 reuse the same arena.

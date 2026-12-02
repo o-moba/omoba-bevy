@@ -44,15 +44,23 @@ fn press(p: &mut PracticeSession, target: TargetId, slot: u8, id: u64) {
 }
 
 #[test]
-fn aram_defaults_and_bundled_avatars_follow_each_join_and_rematch() {
+fn aram_keeps_every_class_and_its_kit_on_join_and_rematch() {
     let mut practice = PracticeSession::new_aram(Instant::now());
-    for (class, weapon) in [
-        (HeroClass::Warrior, "forge-sword"),
-        (HeroClass::Ranger, "verdant-bow"),
-        (HeroClass::Cleric, "dawn-scepter"),
-    ] {
+    let default_handheld = HandheldSelection::ClassDefault;
+    for class in HeroClass::ALL {
+        let weapon = if class == HeroClass::Cleric {
+            Some("dawn-scepter")
+        } else {
+            default_handheld.resolve(class)
+        };
         practice.command(join(class));
-        for _ in 0..2 {
+        for rematch in [false, true] {
+            if rematch {
+                practice.world.game_state = GameState::Victory {
+                    winner: Team::Green,
+                };
+                practice.command(ClientPacket::RequestRematch);
+            }
             let ServerPacket::Snapshot {
                 your_id, players, ..
             } = practice.snapshot()
@@ -62,38 +70,35 @@ fn aram_defaults_and_bundled_avatars_follow_each_join_and_rematch() {
             let local = players.iter().find(|p| p.id == your_id).unwrap();
             assert_eq!(local.hero_class, class);
             assert_eq!(local.avatar.as_deref(), Some(class.default_avatar_slug()));
-            assert_eq!(local.handheld.resolve(class), Some(weapon));
+            assert_eq!(local.handheld.resolve(class), weapon);
             assert_eq!(local.action_sequence, 0);
+            assert_eq!(local.level, START_LEVEL);
+            assert!(local.ranks.iter().all(|&rank| rank > 0));
+            assert_eq!(
+                practice.world.players[&LOCAL_ADDR].hero.skills.loadout,
+                shared::loadout::preset_for_class(class)
+            );
             assert!(
                 players
                     .iter()
                     .filter(|p| p.hero_class == class)
-                    .all(|p| p.handheld.resolve(class) == Some(weapon))
+                    .all(|p| p.handheld.resolve(class) == weapon)
             );
-            practice.world.game_state = GameState::Victory {
-                winner: Team::Green,
-            };
-            practice.command(ClientPacket::RequestRematch);
         }
         practice.command(ClientPacket::Leave);
     }
 }
 
 #[test]
-fn aram_fallback_keeps_the_ranger_class_avatar_and_handheld_together() {
+fn aram_rejects_an_incompatible_handheld() {
     let mut practice = PracticeSession::new_aram(Instant::now());
     let mut packet = join(HeroClass::Mage);
-    let ClientPacket::Join {
-        avatar, handheld, ..
-    } = &mut packet
-    else {
+    let ClientPacket::Join { handheld, .. } = &mut packet else {
         unreachable!();
     };
-    *avatar = Some(HeroClass::Mage.default_avatar_slug().into());
-    *handheld = HandheldSelection::Item("dawn-scepter".into());
+    *handheld = HandheldSelection::Item("verdant-bow".into());
     practice.command(packet);
     let ServerPacket::Snapshot {
-        your_id,
         players,
         join_error,
         ..
@@ -101,17 +106,8 @@ fn aram_fallback_keeps_the_ranger_class_avatar_and_handheld_together() {
     else {
         panic!("expected snapshot");
     };
-    assert_eq!(join_error, None);
-    let player = players.iter().find(|p| p.id == your_id).unwrap();
-    assert_eq!(player.hero_class, HeroClass::Ranger);
-    assert_eq!(
-        player.avatar.as_deref(),
-        Some(HeroClass::Ranger.default_avatar_slug())
-    );
-    assert_eq!(
-        player.handheld.resolve(player.hero_class),
-        Some("verdant-bow")
-    );
+    assert_eq!(join_error, Some(JoinRejection::AvatarNotAuthorized));
+    assert!(players.is_empty());
 }
 
 #[test]
@@ -415,7 +411,7 @@ fn aram_draw_is_cancelled_by_an_interrupt() {
 
 #[test]
 fn aram_bot_controllers_use_contact_ranged_and_ally_actions() {
-    for class in ARAM_CLASSES {
+    for class in shared::aram::STARTER_CLASSES {
         let mut p = PracticeSession::new_aram(Instant::now());
         p.command(join(class));
         p.world.structures.clear();

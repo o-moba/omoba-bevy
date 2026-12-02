@@ -338,7 +338,10 @@ mod tests {
 
     #[test]
     fn all_classes_join_through_local_channels_and_unbundled_avatar_is_rejected() {
-        for class in shared::HeroClass::ALL {
+        for (aram, class) in [false, true]
+            .into_iter()
+            .flat_map(|aram| shared::HeroClass::ALL.map(|class| (aram, class)))
+        {
             for avatar in [
                 None,
                 Some("agnes".to_owned()),
@@ -349,7 +352,7 @@ mod tests {
                 let (commands, incoming) = crossbeam_channel::unbounded();
                 let (outgoing, snapshots) = crossbeam_channel::unbounded();
                 let (signals, _) = crossbeam_channel::unbounded();
-                app.insert_resource(LocalPractice::new(incoming, outgoing, signals, false));
+                app.insert_resource(LocalPractice::new(incoming, outgoing, signals, aram));
                 app.add_systems(Update, step);
                 commands
                     .send(ClientPacket::Join {

@@ -1485,19 +1485,16 @@ impl CombatHost<'_> {
             .filter(|p| p.hero.identity.team == team)
             .collect();
         if self.world.map_layout.is_aram() {
-            let composition = [
-                (HeroClass::Warrior, Lane::Mid, false, Role::Solo),
-                (HeroClass::Ranger, Lane::Mid, false, Role::Carry),
-                (HeroClass::Cleric, Lane::Mid, false, Role::Support),
-            ];
-            return composition
+            let lineup = shared::aram::STARTER_CLASSES;
+            let class = lineup
                 .into_iter()
-                .find(|(class, ..)| {
+                .find(|class| {
                     !teammates
                         .iter()
                         .any(|p| p.hero.identity.hero_class == *class)
                 })
-                .unwrap_or(composition[teammates.len() % composition.len()]);
+                .unwrap_or(lineup[teammates.len() % lineup.len()]);
+            return (class, Lane::Mid, false, class.primary_role());
         }
         let (fallback, lane, jungle, role) = BOT_COMPOSITION
             .into_iter()
