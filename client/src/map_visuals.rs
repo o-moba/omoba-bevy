@@ -1,4 +1,5 @@
 //! Local map cosmetics bound to authored instance roots, never simulation state.
+mod aram_river;
 mod river;
 
 use std::collections::{HashMap, HashSet};
@@ -445,6 +446,7 @@ struct PendingConfig(Option<Handle<LoadedMapVisuals>>);
 pub struct MapVisualsPlugin;
 impl Plugin for MapVisualsPlugin {
     fn build(&self, app: &mut App) {
+        aram_river::register(app);
         river::register(app);
         app.init_resource::<MapVisualRegistry>()
             .init_resource::<MapVisualCache>()
