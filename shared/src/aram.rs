@@ -1,7 +1,9 @@
 //! Rules shared by ARAM authority, targeting previews and animation.
 use crate::{AbilityDefinition, BASIC_ATTACK_ACTION_SLOT, HeroClass, SkillSlot};
 
-pub const CLASSES: [HeroClass; 3] = [HeroClass::Warrior, HeroClass::Ranger, HeroClass::Cleric];
+/// The default bot lineup on the bridge. Players can choose any hero.
+pub const STARTER_CLASSES: [HeroClass; 3] =
+    [HeroClass::Warrior, HeroClass::Ranger, HeroClass::Cleric];
 
 /// Use the Warrior's basic reach for every contact skill. Target radii are
 /// added by the caller, exactly as for basic attacks.

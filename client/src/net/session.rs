@@ -982,9 +982,6 @@ pub(in crate::net) fn update_session_lifecycle(
                 client_session.ephemeral_endpoint = true;
                 client_session.abandon_join();
                 team_selection.team = None;
-                if aram && !common::offline::ARAM_CLASSES.contains(&team_selection.hero_class) {
-                    team_selection.pick_class(HeroClass::Ranger);
-                }
                 despawn_tracked_net_entities(
                     &mut commands,
                     &mut network_state,
@@ -1975,8 +1972,15 @@ mod tests {
         assert!(app.world().resource::<ClientSession>().is_offline());
         if aram {
             // Switching the empty local lobby must preserve the remote address.
+            app.world_mut()
+                .resource_mut::<TeamSelection>()
+                .pick_class(HeroClass::Mage);
             app.world_mut().write_message(SessionUiCommand::StartAram);
             app.update();
+            assert_eq!(
+                app.world().resource::<TeamSelection>().hero_class,
+                HeroClass::Mage
+            );
         }
         assert_eq!(app.world().resource::<ClientSession>().is_aram(), aram);
         assert_eq!(

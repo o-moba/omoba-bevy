@@ -64,12 +64,16 @@ impl Plugin for OfflineQaPlugin {
             std::fs::create_dir_all(&directory).expect("ARAM QA directory");
             let role = std::env::var("OMOBA_ARAM_SMOKE_ROLE").ok().map(|role| {
                 shared::HeroClass::from_id(&role)
-                    .filter(|class| shared::aram::CLASSES.contains(class))
+                    .filter(|class| shared::aram::STARTER_CLASSES.contains(class))
                     .expect("OMOBA_ARAM_SMOKE_ROLE must be warrior, ranger or cleric")
+            });
+            let class = std::env::var("OMOBA_ARAM_SMOKE_CLASS").ok().map(|id| {
+                shared::HeroClass::from_id(&id).expect("OMOBA_ARAM_SMOKE_CLASS must be a hero ID")
             });
             app.insert_resource(AramQa {
                 directory,
                 role,
+                class: role.or(class).unwrap_or(shared::HeroClass::Ranger),
                 switched: false,
                 proof: Default::default(),
                 step: 0,
@@ -154,6 +158,7 @@ impl Plugin for OfflineQaPlugin {
 struct AramQa {
     directory: PathBuf,
     role: Option<shared::HeroClass>,
+    class: shared::HeroClass,
     switched: bool,
     proof: AramRoleProof,
     step: u8,
@@ -223,24 +228,25 @@ fn aram_identity(world: &mut World, expected: shared::HeroClass) -> Option<(Enti
         ), With<Player>>()
         .single(world)
         .ok()?;
-    let expected_weapon = match expected {
-        shared::HeroClass::Warrior => "forge-sword",
-        shared::HeroClass::Ranger => "verdant-bow",
-        shared::HeroClass::Cleric => "dawn-scepter",
-        _ => return None,
+    let default_handheld = shared::handheld::HandheldSelection::ClassDefault;
+    let expected_weapon = if expected == shared::HeroClass::Cleric {
+        Some("dawn-scepter")
+    } else {
+        default_handheld.resolve(expected)
     };
     if class.0 != expected
         || avatar.0.as_deref() != Some(expected.default_avatar_slug())
-        || weapon.0.resolve(expected) != Some(expected_weapon)
+        || weapon.0.resolve(expected) != expected_weapon
     {
         return None;
     }
     let (id, sequence) = (id.0, action.sequence);
-    world
+    let held = world
         .query::<&crate::held_weapons::HeldWeapon>()
         .iter(world)
-        .any(|held| held.owner == entity && held.id == expected_weapon)
-        .then_some((entity, id, sequence))
+        .filter(|held| held.owner == entity)
+        .any(|held| Some(held.id.as_str()) == expected_weapon);
+    (expected_weapon.is_none() || held).then_some((entity, id, sequence))
 }
 
 fn prove_aram_role(
@@ -471,18 +477,16 @@ fn drive_aram(world: &mut World) {
         }
         2 if qa.directory.join("01-aram-home.png").is_file() => press(world, "HomeAram"),
         3 if screen == AppScreen::HeroSelect
-            && ui_ready(world, "ClassButton-ranger")
-            && ui_ready(world, "ClassButton-warrior")
-            && ui_ready(world, "ClassButton-cleric")
-            && !ui_ready(world, "ClassButton-mage") =>
+            && shared::HeroClass::ALL
+                .iter()
+                .all(|class| ui_ready(world, &format!("ClassButton-{}", class.id()))) =>
         {
             capture(world, "02-aram-roles.png");
             true
         }
         4 if qa.directory.join("02-aram-roles.png").is_file() => {
-            let role = qa.role.unwrap_or(shared::HeroClass::Ranger);
             if qa.role.is_some() && !qa.switched {
-                let alternate = if role == shared::HeroClass::Warrior {
+                let alternate = if qa.class == shared::HeroClass::Warrior {
                     "ranger"
                 } else {
                     "warrior"
@@ -490,7 +494,8 @@ fn drive_aram(world: &mut World) {
                 qa.switched = press(world, &format!("ClassButton-{alternate}"));
                 false
             } else {
-                press(world, &format!("ClassButton-{}", role.id()))
+                let id = format!("ClassButton-{}", qa.class.id());
+                scroll_class_into_view(world, &id) && press(world, &id)
             }
         }
         5 if ui_ready(world, "FindMatchButton") => press(world, "FindMatchButton"),
@@ -547,6 +552,8 @@ fn drive_aram(world: &mut World) {
                 && structures == 4
                 && wave
                 && controls
+                && aram_identity(world, qa.class).is_some()
+                && aram_hotbar(world, qa.class).is_some()
             {
                 capture(world, "03-aram-match.png");
                 true
@@ -642,6 +649,7 @@ fn drive_aram(world: &mut World) {
                 "pass": restored, "step": qa.step, "screen": format!("{screen:?}"),
                 "moved_meters": qa.moved, "viewport": viewport,
                 "role": qa.role.map(|role| role.id()),
+                "selected_class": qa.class.id(),
                 "role_evidence": qa.role.map(|role| serde_json::json!({
                     "step": qa.proof.step, "avatar": role.default_avatar_slug(),
                     "switched_in_picker": qa.switched, "motion": qa.proof.draw,
@@ -670,6 +678,40 @@ fn drive_aram(world: &mut World) {
     } else {
         world.insert_resource(qa);
     }
+}
+
+fn scroll_class_into_view(world: &mut World, id: &str) -> bool {
+    use crate::ui::focus::node_rect;
+    let Some((parent, tile)) = world
+        .query::<(
+            &crate::ui::TestId,
+            &ChildOf,
+            &ComputedNode,
+            &UiGlobalTransform,
+        )>()
+        .iter(world)
+        .find(|(test_id, ..)| test_id.as_str() == id)
+        .map(|(_, parent, node, transform)| (parent.parent(), node_rect(node, transform)))
+    else {
+        return false;
+    };
+    let Some(node) = world.get::<ComputedNode>(parent) else {
+        return false;
+    };
+    let Some(transform) = world.get::<UiGlobalTransform>(parent) else {
+        return false;
+    };
+    let viewport = node_rect(node, transform);
+    if viewport.contains(tile.center()) {
+        return true;
+    }
+    let scale = node.inverse_scale_factor();
+    let max_offset = crate::ui::scroll::max_offset(node);
+    if let Some(mut scroll) = world.get_mut::<ScrollPosition>(parent) {
+        let delta = (tile.center().y - viewport.center().y) * scale;
+        scroll.y = (scroll.y + delta).clamp(0.0, max_offset);
+    }
+    false
 }
 
 fn focus(windows: Query<Entity, With<PrimaryWindow>>, _main: bevy::ecs::system::NonSendMarker) {

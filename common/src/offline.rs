@@ -9,7 +9,6 @@ use crate::{
 };
 use shared::clock::Instant;
 use shared::{
-    HeroClass,
     bot_profile::BotDifficulty,
     debug::{DebugAccess, DebugCommand, OFFLINE_PRACTICE_MODE},
     handheld::HandheldSelection,
@@ -17,10 +16,9 @@ use shared::{
     wire::{ClientPacket, GameState, ServerPacket},
 };
 #[cfg(any(test, feature = "test-support"))]
-use shared::{map::Team, prematch::Role};
+use shared::{HeroClass, map::Team, prematch::Role};
 use std::{net::SocketAddr, time::Duration};
 pub const START_LEVEL: u32 = 6;
-pub use shared::aram::CLASSES as ARAM_CLASSES;
 pub const EPOCH: u64 = u64::MAX;
 pub const LOCAL_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
@@ -102,25 +100,17 @@ impl PracticeSession {
         self.error = Some(reason);
     }
 
-    /// Canonicalize ARAM selection before checking the associated cosmetics.
+    /// Fill the bundled avatar before checking the associated cosmetics.
     pub fn normalize_join(&self, packet: &mut ClientPacket) {
         if !self.world.map_layout.is_aram() {
             return;
         }
         let ClientPacket::Join {
-            hero_class,
-            avatar,
-            handheld,
-            ..
+            hero_class, avatar, ..
         } = packet
         else {
             return;
         };
-        if !ARAM_CLASSES.contains(hero_class) {
-            *hero_class = HeroClass::Ranger;
-            *avatar = None;
-            *handheld = HandheldSelection::ClassDefault;
-        }
         if avatar.is_none() {
             *avatar = Some(hero_class.default_avatar_slug().into());
         }
@@ -583,7 +573,7 @@ mod tests {
                 .filter(|player| player.joined && player.hero.identity.team == team)
                 .collect();
             assert_eq!(players.len(), 3);
-            assert!(ARAM_CLASSES.iter().all(|&class| {
+            assert!(shared::aram::STARTER_CLASSES.iter().all(|&class| {
                 players
                     .iter()
                     .any(|player| player.hero.identity.hero_class == class)
