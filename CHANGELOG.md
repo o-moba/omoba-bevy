@@ -5,6 +5,9 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Lower the Shard Causeway 3D camera angle and tighten its perspective to
+  bring the stone arches into view at the crossing.
+
 - Cross a deep, crystal-lit chasm in Shard Causeway 3×3. The new bridge
   spans three stone arches with amber lanterns, carved railings, and a
   gold-inlaid timber deck.

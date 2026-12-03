@@ -30,6 +30,8 @@ pub const CAMERA_ZOOM_STEP: f32 = 0.1;
 pub const CAMERA2D_BASE_SCALE: f32 = 0.08;
 const CAMERA_ISO_X: f32 = -1.0;
 const CAMERA_ISO_Z: f32 = 0.0;
+const ARAM_CAMERA_OFFSET: Vec3 = Vec3::new(-31.0, 33.0, 25.0);
+const ARAM_CAMERA_FOV: f32 = 31.0_f32.to_radians();
 const CAMERA_FREE_FLY_SPEED: f32 = 18.0;
 const CAMERA_FREE_FLY_SPRINT_MULTIPLIER: f32 = 2.2;
 const CAMERA2D_FREE_PAN_SPEED: f32 = 85.0;
@@ -200,10 +202,19 @@ pub fn locked_camera_offset_for_team(zoom: f32, team: Team) -> Vec3 {
 
 pub(crate) fn battlefield_offset(layout: MapLayout, zoom: f32, team: Team) -> Vec3 {
     if layout.is_aram() {
-        // The bridge rises from left to right at about 45 degrees in the follow view.
-        team_relative_offset(Vec3::new(-16.8, 27.0, 13.2) * zoom, team)
+        // A lower pitch exposes the bridge's side. The longer offset and narrower
+        // lens keep the hero at a similar scale to the standard follow framing.
+        team_relative_offset(ARAM_CAMERA_OFFSET * zoom, team)
     } else {
         locked_camera_offset_for_team(zoom, team)
+    }
+}
+
+fn battlefield_fov(layout: MapLayout) -> f32 {
+    if layout.is_aram() {
+        ARAM_CAMERA_FOV
+    } else {
+        PerspectiveProjection::default().fov
     }
 }
 
@@ -377,6 +388,13 @@ fn update_camera(
     let Ok((camera, mut projection, mut camera_transform)) = camera_query.single_mut() else {
         return;
     };
+
+    if *mode == PlayerVisualMode::Models3d
+        && (map_layout.is_changed() || projection.is_added())
+        && let Projection::Perspective(lens) = &mut *projection
+    {
+        lens.fov = battlefield_fov(*map_layout);
+    }
 
     // Always drain mouse motion events to avoid delta bursts after mode switches.
     let mut delta_xy = Vec2::ZERO;
@@ -947,20 +965,32 @@ mod tests {
     fn aram_follow_projects_the_bridge_up_to_the_right_from_both_bases() {
         let layout = MapLayout::aram();
         let center = (layout.home_spawn + layout.away_spawn) / 2.0;
-        for team in [Team::Green, Team::Blue] {
-            let spawn = layout.team_spawn(team);
-            let lane = (center - spawn).normalize();
-            let offset = battlefield_offset(layout, 1.0, team);
-            let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
-            let run = view.right().dot(lane);
-            let rise = view.up().dot(lane);
-            let angle = rise.atan2(run).to_degrees();
-            assert!(
-                (43.0..=47.0).contains(&angle),
-                "{team:?} bridge angle {angle:.1}°"
-            );
-            assert_eq!(offset.y, 27.0);
-            assert!((offset.x.hypot(offset.z) - 21.38).abs() < 0.05);
+        let lens_height_at_target =
+            |offset: Vec3, fov: f32| 2.0 * offset.length() * (fov * 0.5).tan();
+        // Compare with the previous Causeway view at its default zoom.
+        let previous_height = lens_height_at_target(
+            Vec3::new(-16.8, 27.0, 13.2),
+            PerspectiveProjection::default().fov,
+        );
+        for zoom in [CAMERA_MIN_ZOOM, 1.0, CAMERA_MAX_ZOOM] {
+            let green = battlefield_offset(layout, zoom, Team::Green);
+            let blue = battlefield_offset(layout, zoom, Team::Blue);
+            assert_eq!(blue, Vec3::new(-green.x, green.y, -green.z));
+            let aram_height = lens_height_at_target(green, battlefield_fov(layout)) / zoom;
+            assert!((0.96..=1.04).contains(&(aram_height / previous_height)));
+
+            for (team, offset) in [(Team::Green, green), (Team::Blue, blue)] {
+                let spawn = layout.team_spawn(team);
+                let lane = (center - spawn).normalize();
+                let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
+                let run = view.right().dot(lane);
+                let rise = view.up().dot(lane);
+                let angle = rise.atan2(run).to_degrees();
+                assert!(
+                    (37.0..=40.0).contains(&angle),
+                    "{team:?} bridge angle {angle:.1}°"
+                );
+            }
         }
     }
 
