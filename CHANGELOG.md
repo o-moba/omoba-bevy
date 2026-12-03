@@ -5,6 +5,9 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Rotate the 3D Shard Causeway minimap with the gameplay camera. The
+  bridge, markers, and routes turn together inside the square frame.
+
 - Tune the 3D Shard Causeway camera from the pause menu. Choose the
   Classic or Bridge preset, then adjust pitch, rotation, field of view,
   and distance. Camera settings carry over to later matches.

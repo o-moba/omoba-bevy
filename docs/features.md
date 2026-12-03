@@ -9,8 +9,8 @@ either team. On the upper Nexus side, the 3D view turns 180 degrees around
 the vertical axis, putting Dragon lane above mid. Both teams use the same
 follow pitch, distance, and zoom. On Shard Causeway, a lower viewing angle and a
 narrower perspective lens expose the stone arches while keeping the deck on a
-rising diagonal from either side. The tactical map uses its canonical world
-projection.
+rising diagonal from either side. The Verdant and 2D minimaps keep their
+fixed map orientation.
 
 ## Ranked hero draft and team lineup
 
@@ -59,6 +59,11 @@ that shows more of the stone arches. Adjust **Pitch** from 32° to 60°,
 **Rotation** from 24° to 56°, and **Field of view** from 28° to 48° in 1°
 steps. **Distance** ranges from 55% to 225%. Both presets keep your selected
 distance, and your camera settings are saved for later matches.
+
+In 3D Shard Causeway, the upper-left minimap turns with the camera. The
+bridge points diagonally from your side toward the opposing side. Fog,
+markers, routes, and the camera outline stay aligned in the square frame.
+Click or tap a spot on the map to target its displayed location.
 
 ## Desktop utility controls
 

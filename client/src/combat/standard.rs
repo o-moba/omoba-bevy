@@ -2495,14 +2495,16 @@ pub(super) fn draw_minimap_aim(
     mut commands: Commands,
     vector: Res<SkillAimVector>,
     layout: Res<crate::maps::MapLayout>,
+    projection: Option<Res<crate::minimap::MinimapProjection>>,
     container: Query<Entity, With<crate::minimap::MinimapContainer>>,
     mut lines: Query<(&mut Node, &mut UiTransform), With<MinimapAimLine>>,
 ) {
-    use crate::minimap::{clip_map_segment, line_node, map_point};
+    use crate::minimap::{clip_map_segment, line_node};
+    let projection = projection.as_deref().copied().unwrap_or_default();
     let segment = vector.0.and_then(|(a, b, _)| {
         clip_map_segment(
-            map_point(*layout, Vec3::new(a.x, 0.0, a.y)),
-            map_point(*layout, Vec3::new(b.x, 0.0, b.y)),
+            projection.point(*layout, Vec3::new(a.x, 0.0, a.y)),
+            projection.point(*layout, Vec3::new(b.x, 0.0, b.y)),
         )
     });
     if let Ok((mut node, mut transform)) = lines.single_mut() {
@@ -2531,6 +2533,7 @@ pub(super) fn draw_minimap_traps(
     mut commands: Commands,
     game: Res<GameStateSnapshot>,
     layout: Res<crate::maps::MapLayout>,
+    projection: Option<Res<crate::minimap::MinimapProjection>>,
     container: Query<Entity, With<crate::minimap::MinimapContainer>>,
     local: Query<&crate::team::Team, With<Player>>,
     mut pool: Local<Vec<Entity>>,
@@ -2538,6 +2541,7 @@ pub(super) fn draw_minimap_traps(
     let Ok(parent) = container.single() else {
         return;
     };
+    let projection = projection.as_deref().copied().unwrap_or_default();
     let traps: Vec<_> = game
         .skill_effects
         .iter()
@@ -2545,7 +2549,7 @@ pub(super) fn draw_minimap_traps(
         .take(32)
         .collect();
     for (i, e) in traps.iter().enumerate() {
-        let p = crate::minimap::map_point(*layout, Vec3::new(e.position[0], 0.0, e.position[1]));
+        let p = projection.point(*layout, Vec3::new(e.position[0], 0.0, e.position[1]));
         let color = if local.single().is_ok_and(|t| *t == e.owner_team) {
             Color::srgb(0.12, 0.65, 1.0)
         } else {
