@@ -137,14 +137,14 @@
       "status": "unconfigured"
     }
   ],
-  "gameContractRevision": "sha256-0076c2e3acfe9ee74d6b80b3c72667d4aac5ed2746f9436f8a332ee22918e3e2",
+  "gameContractRevision": "sha256-882e086254e6bf80b2ff9d6ea47cbd470ee5b0b7d67413c70684ec37b8fc866b",
   "gameId": "omoba",
   "modeScope": "classic",
-  "revision": "sha256-c1d4f2da46e1669e68b40b0e99083b8485d7b364e64284f9dec63d0fd98e1a6b",
+  "revision": "sha256-cd531e347fbf0bb0fcc43265b1e8d53e685b6c0db83beb3f8a4d576dee4e85e0",
   "schema": "omoba.hero-designs.v1",
   "source": {
-    "commit": "666ab99a1b4d20c43d63a9b3e230d66b5a2936b7",
+    "commit": "58ea49cab16fa68b9921ba02301518df62523904",
     "exporter": "scripts/export_game_contract.py",
-    "inputsSha256": "e74610edf146f78c2d82840aae7c950412f0004baaac3467aa797629bc45c68f"
+    "inputsSha256": "7244999dd97d7a17ce3f45fc7e120661777af66cca90c8cc489cca0bb98c6dc8"
   }
 }

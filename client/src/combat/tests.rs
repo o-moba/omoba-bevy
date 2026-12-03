@@ -1647,6 +1647,7 @@ fn hidden_and_protected_nearest_candidates_do_not_mask_visible_targets() {
             Vec3::ZERO,
             Team::Green,
             10.0,
+            false,
             None,
             &candidates,
             &validity,
@@ -2048,10 +2049,11 @@ fn pending_unit_cast_approaches_then_emits_once_in_range() {
             NetworkHeroClass(HeroClass::Warrior),
         ))
         .id();
+    let target_x = 30.0;
     let target = app
         .world_mut()
         .spawn((
-            Transform::from_xyz(30.0, 0.0, 0.0),
+            Transform::from_xyz(target_x, 0.0, 0.0),
             CombatStats::default(),
             Team::Blue,
             NetworkMinionId(77),
@@ -2082,9 +2084,25 @@ fn pending_unit_cast_approaches_then_emits_once_in_range() {
         0
     );
 
+    let reach =
+        shared::scaled_cast_range(ability_for_class_slot(HeroClass::Warrior, SkillSlot::Q), 1)
+            + shared::MINION_TARGET_RADIUS;
     app.world_mut()
         .entity_mut(player)
-        .insert(Transform::from_xyz(20.0, 0.0, 0.0));
+        .insert(Transform::from_xyz(target_x - reach - 0.01, 0.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<PendingCast>().request.is_some());
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<Messages<NetworkCommand>>()
+            .drain()
+            .count(),
+        0
+    );
+
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Transform::from_xyz(target_x - reach + 0.01, 0.0, 0.0));
     app.update();
     assert!(app.world().resource::<PendingCast>().request.is_none());
     assert!(app.world().resource::<LocalCastCooldown>().remaining_secs[0] > 0.0);

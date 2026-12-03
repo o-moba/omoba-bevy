@@ -5,6 +5,11 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Warrior's basic attack, Guard Bash, Heroic Strike and Rampage now resolve
+  at melee contact in Classic and Shard Causeway. The equipped blade leaves
+  a short trail through the swing, impacts follow confirmed hits, and Battle
+  Rally shows and sounds the HP actually restored.
+
 - Orient the 3D match camera from each team's own nexus. The upper side gets
   the same framing with a 180-degree turn, putting Dragon lane above mid.
 

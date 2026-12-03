@@ -22,7 +22,7 @@ without a telegraph to the clip's contact time or to a fixed time after the
 accepted cast. For a look at projectile bodies, `--flight` stands the target of
 every unit-target ability far enough for its projectile to be in flight at the
 release still and adds the basic attack: `5-basic-flight.png`, its projectile
-on its way (not for a melee core, which throws nothing), and
+on its way (contact attacks have no flight still), and
 `5-basic-impact.png`, its hit. A repeater then casts its weapon switch and adds
 `6-rockets-flight.png` and `6-rockets-impact.png`, the same of its rocket
 round. Every still lists the hero's projectiles and what stands for each of
@@ -170,6 +170,11 @@ def basic_problems(summary, expected, stills, flat):
         if name == "rockets" and record.get("weapon_mode") != "Rockets":
             problems.append(f"the rocket round was captured in weapon mode {record.get('weapon_mode')}")
         flight = mine.get("flight")
+        throws = record.get("throws_projectile")
+        if throws is True and flight is None:
+            problems.append(f"the {name} round is missing its projectile still")
+        if throws is False and flight is not None:
+            problems.append(f"the {name} round is a contact attack with an unexpected flight still")
         for shot in (flight or {}).get("projectiles") or []:
             if shot.get("action_slot") != BASIC_SLOT:
                 continue

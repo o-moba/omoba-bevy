@@ -63,10 +63,16 @@ pub(crate) enum AudioCue {
     RadiantCore,
     /// A Radiance mark detonated.
     RadianceBurst,
+    BladeSwing,
+    BladeHit,
+    GuardHit,
+    RallyCast,
+    RallyHeal,
+    RampageWindup,
 }
 
 impl AudioCue {
-    pub(super) const ALL: [Self; 24] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::Melee,
         Self::Arrow,
         Self::Arcane,
@@ -91,6 +97,12 @@ impl AudioCue {
         Self::RadiantBeam,
         Self::RadiantCore,
         Self::RadianceBurst,
+        Self::BladeSwing,
+        Self::BladeHit,
+        Self::GuardHit,
+        Self::RallyCast,
+        Self::RallyHeal,
+        Self::RampageWindup,
     ];
 
     pub(crate) const fn id(self) -> &'static str {
@@ -119,6 +131,12 @@ impl AudioCue {
             Self::RadiantBeam => "radiant_beam",
             Self::RadiantCore => "radiant_core",
             Self::RadianceBurst => "radiance_burst",
+            Self::BladeSwing => "blade_swing",
+            Self::BladeHit => "blade_hit",
+            Self::GuardHit => "guard_hit",
+            Self::RallyCast => "rally_cast",
+            Self::RallyHeal => "rally_heal",
+            Self::RampageWindup => "rampage_windup",
         }
     }
 
@@ -167,6 +185,12 @@ impl AudioCue {
             AudioBase::Bluff => Self::Bluff,
             AudioBase::RadiantCharge => Self::RadiantCharge,
             AudioBase::RadiantBeam => Self::RadiantBeam,
+            AudioBase::BladeSwing => Self::BladeSwing,
+            AudioBase::BladeHit => Self::BladeHit,
+            AudioBase::GuardHit => Self::GuardHit,
+            AudioBase::RallyCast => Self::RallyCast,
+            AudioBase::RallyHeal => Self::RallyHeal,
+            AudioBase::RampageWindup => Self::RampageWindup,
         }
     }
 
@@ -329,7 +353,9 @@ pub(super) enum Moment {
     Release,
     /// A confirmed hit.
     Impact,
-    /// An accepted basic attack of an enemy, in the voice of its hit.
+    /// A confirmed application of healing.
+    Heal,
+    /// An accepted basic attack.
     Attack,
 }
 
@@ -342,6 +368,7 @@ impl Moment {
             Self::Telegraph => "telegraph",
             Self::Release => "release",
             Self::Impact => "impact",
+            Self::Heal => "heal",
             Self::Attack => "attack",
         }
     }
@@ -360,6 +387,8 @@ pub(super) enum Origin {
         slot: Option<u8>,
         style: ProjectileStyle,
     },
+    /// A positive healing receipt, audible only when its skill owns a heal voice.
+    Heal { id: u64, source: u64, slot: u8 },
     /// The class style of an accepted attack of an enemy, until a row answers for it.
     Attack { actor: u64, sequence: u64 },
     /// A row gave the voice: the id of the row, the hero that acted (0 when the client
@@ -455,7 +484,10 @@ impl Candidate {
     pub fn detune(&self) -> f32 {
         match self.origin {
             Origin::Row { id, .. } => detune(id),
-            Origin::Other | Origin::Receipt { .. } | Origin::Attack { .. } => 1.0,
+            Origin::Other
+            | Origin::Receipt { .. }
+            | Origin::Heal { .. }
+            | Origin::Attack { .. } => 1.0,
         }
     }
 }
@@ -565,6 +597,26 @@ impl EventCursor {
             let outgoing =
                 event.source.kind == CombatEntityKind::Player && event.source.id == local.id;
             let gain = distance_gain(local.position, Vec3::new(event.x, event.y, event.z));
+            if let Some(healing) = event.healing {
+                let heard = if outgoing || incoming { 1.0 } else { gain };
+                if healing.is_finite()
+                    && healing > 0.0
+                    && heard > 0.0
+                    && event.source.kind == CombatEntityKind::Player
+                    && let Some(slot) = event.action_slot
+                {
+                    cues.push(Candidate::plain(
+                        AudioCue::RallyHeal,
+                        heard,
+                        Origin::Heal {
+                            id: event.id,
+                            source: event.source.id,
+                            slot,
+                        },
+                    ));
+                }
+                continue;
+            }
             let area = event.area_impact.filter(|area| area.valid());
             if let Some(area) = area.filter(|area| !self.explosions.contains(&area.id)) {
                 if self.explosions.len() == 128 {
@@ -755,14 +807,18 @@ fn row_id(key: CastKey) -> &'static str {
     }
 }
 
-/// The voice of an accepted cast: `sound.recast` on a recast edge of a row that has one,
-/// else `sound.cast`. A basic attack is voiced by its hit, not by its swing.
+/// An accepted cast uses the row's cast or recast voice. A basic action can
+/// opt into a swing voice distinct from its confirmed contact.
 fn cast_cue<'a>(
     registry: &'a SkillPresentation,
     cast: &SkillCastObserved,
 ) -> Option<(Moment, &'a SoundCue)> {
     let CastKey::Skill(key) = cast.key else {
-        return None;
+        return registry
+            .basic_round(cast.key)?
+            .swing_sound
+            .as_ref()
+            .map(|cue| (Moment::Attack, cue));
     };
     let sound = registry.row(key.id())?.sound.as_ref()?;
     match sound.recast.as_ref().filter(|_| cast.recast) {
@@ -830,6 +886,33 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             }
             true
         }
+        Origin::Heal { id, source, slot } => {
+            let Some(actor) = hero(source).filter(|actor| actor.visible) else {
+                return false;
+            };
+            let Some(CastKey::Skill(key)) = CastKey::of(actor.class, actor.loadout, slot) else {
+                return false;
+            };
+            let Some(cue) = registry
+                .row(key.id())
+                .and_then(|row| row.sound.as_ref())
+                .and_then(|sound| sound.heal.as_ref())
+            else {
+                return false;
+            };
+            *candidate = Candidate::voiced(
+                cue,
+                candidate.gain,
+                source == listener.id,
+                Origin::Row {
+                    moment: Moment::Heal,
+                    row: key.id(),
+                    actor: source,
+                    id,
+                },
+            );
+            true
+        }
         Origin::Attack { actor, sequence } => {
             let Some(hero) = hero(actor) else {
                 return true;
@@ -843,7 +926,8 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             }
             if let Some(key @ (CastKey::Basic(_) | CastKey::Rockets(_))) =
                 CastKey::of(hero.class, hero.loadout, hero.slot)
-                && let Some(cue) = hit_cue(registry, key)
+                && let Some(row) = registry.basic_round(key)
+                && let Some(cue) = row.swing_sound.as_ref().or(row.sound.as_ref())
             {
                 *candidate = Candidate::voiced(
                     cue,

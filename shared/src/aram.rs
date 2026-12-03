@@ -1,18 +1,13 @@
-//! Rules shared by ARAM authority, targeting previews and animation.
+//! Rules shared by bridge combat and Warrior contact presentation.
 use crate::{AbilityDefinition, BASIC_ATTACK_ACTION_SLOT, HeroClass, SkillSlot};
 
 /// The default bot lineup on the bridge. Players can choose any hero.
 pub const STARTER_CLASSES: [HeroClass; 3] =
     [HeroClass::Warrior, HeroClass::Ranger, HeroClass::Cleric];
 
-/// Use the Warrior's basic reach for every contact skill. Target radii are
-/// added by the caller, exactly as for basic attacks.
-pub fn cast_range(class: HeroClass, def: &AbilityDefinition, rank: u8, aram: bool) -> f32 {
-    if aram && class == HeroClass::Warrior && def.targeting == crate::TargetingMode::UnitTarget {
-        crate::basic_attack_for_class(class).range
-    } else {
-        crate::scaled_cast_range(def, rank)
-    }
+/// The stock Warrior's three unit-targeted contact skills.
+pub fn is_warrior_contact_skill(def: &AbilityDefinition) -> bool {
+    matches!(def.id, "shield_bash" | "heroic_strike" | "rampage")
 }
 
 /// Seconds from accepted input to contact or arrow release.
@@ -35,6 +30,19 @@ pub fn attack_release_secs(class: HeroClass, slot: u8) -> Option<f32> {
         (HeroClass::Ranger, BASIC_ATTACK_ACTION_SLOT) => Some(0.22),
         _ => release_secs(class, slot),
     }
+}
+
+/// Active release timing for the actor's built-in kit and current map.
+pub fn timed_attack_release_secs(
+    class: HeroClass,
+    slot: u8,
+    aram: bool,
+    equipped: bool,
+) -> Option<f32> {
+    if equipped || (!aram && class != HeroClass::Warrior) {
+        return None;
+    }
+    attack_release_secs(class, slot)
 }
 
 pub fn arrow_speed(slot: u8) -> f32 {
