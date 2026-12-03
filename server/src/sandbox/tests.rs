@@ -608,9 +608,11 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
         let enemy = &rt.world.players[&ENEMY_ADDR];
         let attacker_id = enemy.hero.identity.id;
         let sequence_before = enemy.hero.last_action.sequence;
-        let contact_melee = enemy.hero.skills.loadout.is_some_and(|loadout| {
-            loadout.attack_profile() == shared::loadout::AttackProfileId::Melee
-        });
+        let timed_contact = hero == HeroClass::Warrior && enemy.hero.skills.loadout.is_none();
+        let contact_melee = timed_contact
+            || enemy.hero.skills.loadout.is_some_and(|loadout| {
+                loadout.attack_profile() == shared::loadout::AttackProfileId::Melee
+            });
         let attack_at = now + Duration::from_secs(3);
         rt.simulate_sandbox(attack_at, 0.1);
         let action = &rt.world.players[&ENEMY_ADDR].hero.last_action;
@@ -621,15 +623,23 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
                 rt.world.projectiles.is_empty(),
                 "melee {hero:?} threw a shot"
             );
+            let receipts = if timed_contact {
+                assert_eq!(rt.world.players[&a].hero.hp, hp_before);
+                let contact = attack_at + Duration::from_millis(145);
+                common::tick::skills(&mut rt.world, &mut rt.combat_log, contact, 0.0);
+                rt.sandbox.as_mut().unwrap().now = contact;
+                rt.combat_log.snapshot(contact)
+            } else {
+                crate::skills::tick(
+                    &mut rt.world,
+                    TickCtx {
+                        now: attack_at,
+                        dt: 0.0,
+                    },
+                )
+            };
             let damage = hp_before - rt.world.players[&a].hero.hp;
             assert!(damage > 0.0, "melee {hero:?} did not damage its target");
-            let receipts = crate::skills::tick(
-                &mut rt.world,
-                TickCtx {
-                    now: attack_at,
-                    dt: 0.0,
-                },
-            );
             assert!(
                 receipts.iter().any(|event| {
                     event.source.kind == CombatEntityKind::Player
@@ -660,7 +670,7 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
             )
             .accepted
         );
-        if hero.is_standard() {
+        if hero.is_standard() || timed_contact {
             // Instant lunges and buffs need not leave a world effect.
             assert_eq!(
                 rt.world.players[&ENEMY_ADDR].hero.last_action.slot, 0,
@@ -671,6 +681,10 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
             assert!(!rt.world.projectiles.is_empty());
         }
         rt.world.projectiles.clear();
+        if timed_contact {
+            let contact = attack_at + Duration::from_millis(280);
+            common::tick::skills(&mut rt.world, &mut rt.combat_log, contact, 0.0);
+        }
         c.enemy.behavior = BotBehavior::Fight;
         c.enemy.actor.no_cooldowns = true;
         c.enemy.actor.infinite_resource = true;

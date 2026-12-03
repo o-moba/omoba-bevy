@@ -213,6 +213,7 @@ fn skill_setup(registry: SkillPresentation) -> App {
         AudioCue::Holy,
         AudioCue::Kill,
         AudioCue::LevelUp,
+        AudioCue::GuardHit,
         AudioCue::RadiantCharge,
         AudioCue::RadiantBeam,
         AudioCue::RadiantCore,
@@ -301,7 +302,7 @@ fn near(a: f32, b: f32) -> bool {
 #[test]
 fn the_notes_of_a_local_cast_start_on_time_in_the_voice_of_the_row() {
     let ms = Duration::from_millis;
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     report_cast(&mut app, ME, "rampage", 4, Vec3::ZERO);
     advance(&mut app, 0.01);
     // The first note: `melee` 0.70 `body`, at the gain of the mixer and the sample.
@@ -341,7 +342,7 @@ fn the_notes_of_a_local_cast_start_on_time_in_the_voice_of_the_row() {
 
 #[test]
 fn a_voice_whose_notes_do_not_fit_is_dropped_whole_and_never_tried_again() {
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     // Two other cues take two of the four tokens.
     for cue in [AudioCue::Kill, AudioCue::LevelUp] {
         app.world_mut().write_message(AudioCueRequest(cue));
@@ -371,7 +372,7 @@ fn a_voice_whose_notes_do_not_fit_is_dropped_whole_and_never_tried_again() {
 
 #[test]
 fn the_notes_that_are_due_count_against_what_a_frame_may_start() {
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     report_cast(&mut app, ME, "rampage", 4, Vec3::ZERO);
     advance(&mut app, 0.01);
     assert_eq!(diagnostics(&app).pending_notes, 2);
@@ -386,7 +387,7 @@ fn the_notes_that_are_due_count_against_what_a_frame_may_start() {
     );
     assert_eq!(handed(&mut app).len(), 2);
     // One note beside the two that are due fits.
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     report_cast(&mut app, ME, "rampage", 4, Vec3::ZERO);
     advance(&mut app, 0.01);
     report_cast(&mut app, 8, "rampage", 5, Vec3::ZERO);
@@ -397,7 +398,7 @@ fn the_notes_that_are_due_count_against_what_a_frame_may_start() {
 
 #[test]
 fn a_new_round_and_a_closed_mixer_clear_the_notes_that_wait() {
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     report_cast(&mut app, ME, "rampage", 4, Vec3::ZERO);
     advance(&mut app, 0.01);
     assert_eq!(diagnostics(&app).pending_notes, 2);
@@ -454,7 +455,7 @@ fn a_new_round_and_a_closed_mixer_clear_the_notes_that_wait() {
 
 #[test]
 fn another_hero_is_heard_with_one_note_by_its_distance() {
-    let mut app = skill_setup(SkillPresentation::target());
+    let mut app = skill_setup(chorded_rampage());
     report_cast(&mut app, 8, "rampage", 4, Vec3::new(21.0, 0.0, 0.0));
     advance(&mut app, 0.01);
     let heard = handed(&mut app);
@@ -528,11 +529,10 @@ fn fired_ray() -> StageEvent {
 
 #[test]
 fn receipts_and_releases_are_voiced_by_their_rows_and_the_packaged_rows_add_nothing() {
-    let ms = Duration::from_millis;
     let beam = fired_ray();
 
     let mut app = skill_setup(SkillPresentation::target());
-    // Shield Bash is on the first slot of the Warrior: its hit is `melee` 0.75 `tail`.
+    // Guard Bash is on the first Warrior slot and uses `guard_hit` on contact.
     app.world_mut()
         .resource_mut::<GameStateSnapshot>()
         .combat_events
@@ -540,9 +540,10 @@ fn receipts_and_releases_are_voiced_by_their_rows_and_the_packaged_rows_add_noth
     advance(&mut app, 0.01);
     let hit = handed(&mut app);
     assert_eq!(hit.len(), 1);
-    assert!(near(hit[0].0, 0.75 * policy::detune(1)));
-    assert_eq!((hit[0].1, hit[0].2), (Some(ms(200)), None));
-    assert!(near(hit[0].3, 0.8 * 0.7 * 0.5));
+    assert!(near(hit[0].0, 1.15 * policy::detune(1)));
+    assert_eq!((hit[0].1, hit[0].2), (None, None));
+    assert!(near(hit[0].3, 0.8 * 0.7 * 0.5 * 0.78));
+    assert_eq!(diagnostics(&app).cue_plays.get("guard_hit"), Some(&1));
     // The beam of Horizon Ray: the whole `radiant_beam`, one note that holds the chord.
     advance(&mut app, 0.4);
     assert_eq!(handed(&mut app).len(), 0);
@@ -649,7 +650,7 @@ fn a_full_frame_keeps_the_release_and_drops_what_only_adds_to_a_hit() {
     advance(&mut app, 0.01);
     let report = diagnostics(&app);
     assert_eq!((report.played, report.dropped_rate), (4, 1));
-    for cue in ["kill", "melee", "radiant_beam", "radiance_burst"] {
+    for cue in ["kill", "guard_hit", "radiant_beam", "radiance_burst"] {
         assert_eq!(report.cue_plays.get(cue), Some(&1), "{cue}");
     }
     assert!(!report.cue_plays.contains_key("radiant_core"));

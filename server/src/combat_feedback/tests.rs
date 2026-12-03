@@ -59,11 +59,10 @@ fn projectiles(rt: &mut ServerRuntime, now: Instant, dt: f32) -> Vec<CombatEvent
 }
 
 #[test]
-fn every_class_keeps_basic_and_skill_travel_with_confirmed_source_style_and_slot() {
+fn basic_attack_and_legacy_skill_confirm_source_style_and_slot_after_contact_or_travel() {
     for class in HeroClass::ALL {
         for slot in [None, Some(0)] {
-            // Standard aimed skills have separate geometry/effect tests; their
-            // basic strikes still use this same authoritative travel contract.
+            // Standard aimed skills have separate geometry/effect tests.
             if slot.is_some() && class.is_standard() {
                 continue;
             }
@@ -75,8 +74,7 @@ fn every_class_keeps_basic_and_skill_travel_with_confirmed_source_style_and_slot
                 .hero
                 .identity
                 .hero_class = class;
-            // New melee cores have a shorter legal strike range. Keep the
-            // target in range while retaining measurable projectile travel.
+            // Both melee contact and ranged projectile travel are observable here.
             rt.world.players.get_mut(&b).unwrap().hero.x = 2.0;
             let target = TargetId {
                 kind: TargetKind::Player,
@@ -93,29 +91,48 @@ fn every_class_keeps_basic_and_skill_travel_with_confirmed_source_style_and_slot
                 }
             };
             rt.handle_packet(a, packet, now);
-            let projectile = rt
-                .world
-                .projectiles
-                .values()
-                .next()
-                .unwrap_or_else(|| panic!("accepted attack for {class:?} / {slot:?}"));
-            assert_eq!(projectile.state.source_kind, CombatEntityKind::Player);
-            assert_eq!(projectile.state.style, ProjectileStyle::for_class(class));
-            assert_eq!(
-                projectile.state.action_slot,
-                Some(slot.unwrap_or(shared::BASIC_ATTACK_ACTION_SLOT))
-            );
-            assert!(projectile.state.direction.iter().all(|v| v.is_finite()));
-            assert!(projectile.state.direction[0] > 0.9);
-            assert!(projectile.state.direction[2].abs() < 0.001);
-            let expected_damage = projectile.damage;
+            let accepted_slot = slot.unwrap_or(shared::BASIC_ATTACK_ACTION_SLOT);
+            assert_eq!(rt.world.players[&a].hero.last_action.sequence, 1);
             assert_eq!(rt.world.players[&b].hero.hp, MAX_HP);
-            assert!(projectiles(&mut rt, now + Duration::from_millis(10), 0.01).is_empty());
-            assert_eq!(
-                rt.world.players[&b].hero.hp, MAX_HP,
-                "even Warrior retains travel"
-            );
-            let events = projectiles(&mut rt, now + Duration::from_millis(250), 0.24);
+            let (events, expected_damage) = if class == HeroClass::Warrior {
+                assert!(rt.world.projectiles.is_empty());
+                let expected_damage = if let Some(slot) = slot {
+                    class
+                        .ability(shared::SkillSlot::from_index(slot).unwrap())
+                        .projectile_damage
+                        .unwrap()
+                } else {
+                    crate::hero_stats::basic_attack_damage(&rt.world.players[&a])
+                };
+                let before = now + Duration::from_millis(120);
+                common::tick::skills(&mut rt.world, &mut rt.combat_log, before, 0.0);
+                assert!(rt.combat_log.snapshot(before).is_empty());
+                assert_eq!(rt.world.players[&b].hero.hp, MAX_HP);
+                let after = now + Duration::from_millis(150);
+                common::tick::skills(&mut rt.world, &mut rt.combat_log, after, 0.0);
+                assert!(rt.world.projectiles.is_empty());
+                (rt.combat_log.snapshot(after), expected_damage)
+            } else {
+                let projectile = rt
+                    .world
+                    .projectiles
+                    .values()
+                    .next()
+                    .unwrap_or_else(|| panic!("accepted attack for {class:?} / {slot:?}"));
+                assert_eq!(projectile.state.source_kind, CombatEntityKind::Player);
+                assert_eq!(projectile.state.style, ProjectileStyle::for_class(class));
+                assert_eq!(projectile.state.action_slot, Some(accepted_slot));
+                assert!(projectile.state.direction.iter().all(|v| v.is_finite()));
+                assert!(projectile.state.direction[0] > 0.9);
+                assert!(projectile.state.direction[2].abs() < 0.001);
+                let expected_damage = projectile.damage;
+                assert!(projectiles(&mut rt, now + Duration::from_millis(10), 0.01).is_empty());
+                assert_eq!(rt.world.players[&b].hero.hp, MAX_HP);
+                (
+                    projectiles(&mut rt, now + Duration::from_millis(250), 0.24),
+                    expected_damage,
+                )
+            };
             assert_eq!(events.len(), 1);
             let event = &events[0];
             assert_eq!(
@@ -134,10 +151,7 @@ fn every_class_keeps_basic_and_skill_travel_with_confirmed_source_style_and_slot
             );
             assert_eq!(event.style, ProjectileStyle::for_class(class));
             assert!((event.amount - expected_damage).abs() < 0.001);
-            assert_eq!(
-                event.action_slot,
-                Some(slot.unwrap_or(shared::BASIC_ATTACK_ACTION_SLOT))
-            );
+            assert_eq!(event.action_slot, Some(accepted_slot));
             assert!(!event.killed);
             assert!(projectiles(&mut rt, now + Duration::from_millis(300), 0.05).is_empty());
         }

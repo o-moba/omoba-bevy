@@ -2,7 +2,16 @@ use super::*;
 use shared::{BASIC_ATTACK_ACTION_SLOT, SkillSlot, combat::ProjectileStyle, wire::StructureKind};
 
 fn controlled(class: HeroClass) -> (PracticeSession, SocketAddr) {
-    let mut practice = PracticeSession::new_aram(Instant::now());
+    controlled_on(class, true)
+}
+
+fn controlled_on(class: HeroClass, aram: bool) -> (PracticeSession, SocketAddr) {
+    let now = Instant::now();
+    let mut practice = if aram {
+        PracticeSession::new_aram(now)
+    } else {
+        PracticeSession::new(now)
+    };
     practice.command(join(class));
     let defender = practice
         .world
@@ -162,35 +171,100 @@ fn aram_rejects_an_incompatible_handheld() {
 }
 
 #[test]
-fn aram_warrior_contact_has_one_reach_and_no_projectile() {
-    for slot in [BASIC_ATTACK_ACTION_SLOT, 0, 2, 3] {
-        let (mut p, enemy) = controlled(HeroClass::Warrior);
-        let target = player_target(&p, enemy);
-        let reach = 4.0 + crate::balance::PLAYER_HIT_RADIUS;
-        p.world.players.get_mut(&enemy).unwrap().hero.x = reach + 0.2;
-        press(&mut p, target, slot, 1);
-        assert!(p.world.aram_strikes.is_empty());
-        assert_eq!(p.world.players[&LOCAL_ADDR].hero.last_action.sequence, 0);
+fn warrior_contact_has_one_reach_and_no_projectile_in_either_mode() {
+    for aram in [false, true] {
+        for (slot, delay_ms) in [
+            (BASIC_ATTACK_ACTION_SLOT, 140),
+            (0, 130),
+            (2, 220),
+            (3, 380),
+        ] {
+            let (mut p, enemy) = controlled_on(HeroClass::Warrior, aram);
+            let target = player_target(&p, enemy);
+            let reach = 4.0 + crate::balance::PLAYER_HIT_RADIUS;
+            let enemy_player = p.world.players.get_mut(&enemy).unwrap();
+            enemy_player.hero.x = reach + 0.2;
+            enemy_player.modifiers.armor = 25.0;
+            enemy_player.modifiers.resistance = 100.0;
+            let hp = enemy_player.hero.hp;
+            let player = &p.world.players[&LOCAL_ADDR];
+            let mana = player.hero.mana;
+            let expected_damage = if let Some(skill) = SkillSlot::from_index(slot) {
+                let def = HeroClass::Warrior.ability(skill);
+                let rank = player.hero.progress.ranks[skill.index()].max(1);
+                let scale = crate::sim::cast::legacy_effect_scale(player, rank);
+                let mitigation = if aram { 0.8 } else { 0.5 };
+                assert_eq!(shared::scaled_cast_range(def, rank), 4.0);
+                def.projectile_damage.unwrap() * scale * mitigation
+            } else {
+                crate::hero_stats::basic_attack_damage(player) * 0.8
+            };
 
-        p.world.players.get_mut(&enemy).unwrap().hero.x = reach - 0.1;
-        let hp = p.world.players[&enemy].hero.hp;
-        press(&mut p, target, slot, 2);
-        assert!(p.world.aram_strikes.contains_key(&LOCAL_ADDR));
-        assert_eq!(
-            p.world.players[&enemy].hero.hp, hp,
-            "windup must precede contact"
-        );
-        run(&mut p, 0.5);
-        assert!(p.world.projectiles.is_empty());
-        assert!(p.world.players[&enemy].hero.hp < hp);
-        assert!(
-            p.combat_log
-                .snapshot(p.now)
-                .iter()
-                .any(|event| event.target.id == target.id
-                    && event.action_slot == Some(slot)
-                    && event.amount > 0.0)
-        );
+            press(&mut p, target, slot, 1);
+            assert!(p.world.timed_strikes.is_empty());
+            assert_eq!(p.world.players[&LOCAL_ADDR].hero.last_action.sequence, 0);
+            assert_eq!(p.world.players[&LOCAL_ADDR].hero.mana, mana);
+
+            p.world.players.get_mut(&enemy).unwrap().hero.x = reach - 0.1;
+            press(&mut p, target, slot, 2);
+            assert!(p.world.timed_strikes.contains_key(&LOCAL_ADDR));
+            assert_eq!(p.world.players[&enemy].hero.hp, hp);
+
+            let contact = p.now + Duration::from_millis(delay_ms);
+            let before = contact - Duration::from_millis(1);
+            crate::tick::skills(&mut p.world, &mut p.combat_log, before, 0.0);
+            assert_eq!(p.world.players[&enemy].hero.hp, hp);
+            assert!(p.combat_log.snapshot(before).is_empty());
+
+            let after = contact + Duration::from_millis(1);
+            crate::tick::skills(&mut p.world, &mut p.combat_log, after, 0.0);
+            crate::tick::skills(&mut p.world, &mut p.combat_log, after, 0.0);
+            assert!(p.world.timed_strikes.is_empty());
+            assert!(p.world.projectiles.is_empty());
+            let receipts = p.combat_log.snapshot(after);
+            assert_eq!(receipts.len(), 1, "{aram} {slot}");
+            let receipt = &receipts[0];
+            assert_eq!(receipt.target.id, target.id);
+            assert_eq!(receipt.action_slot, Some(slot));
+            assert!(
+                (receipt.amount - expected_damage).abs() < 0.001,
+                "{aram} {slot}"
+            );
+            assert!((hp - p.world.players[&enemy].hero.hp - receipt.amount).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn warrior_whiffs_when_target_leaves_reach_or_attacker_is_interrupted() {
+    for aram in [false, true] {
+        for interrupt in [false, true] {
+            let (mut p, enemy) = controlled_on(HeroClass::Warrior, aram);
+            let target = player_target(&p, enemy);
+            p.world.players.get_mut(&enemy).unwrap().hero.x = 3.0;
+            let hp = p.world.players[&enemy].hero.hp;
+            press(&mut p, target, 3, 1);
+            assert!(p.world.timed_strikes.contains_key(&LOCAL_ADDR));
+
+            let after = p.now + Duration::from_millis(400);
+            if interrupt {
+                p.world
+                    .players
+                    .get_mut(&LOCAL_ADDR)
+                    .unwrap()
+                    .hero
+                    .skills
+                    .control
+                    .stun_until = Some(after + Duration::from_secs(1));
+            } else {
+                p.world.players.get_mut(&enemy).unwrap().hero.x = 7.0;
+            }
+            crate::tick::skills(&mut p.world, &mut p.combat_log, after, 0.0);
+            assert_eq!(p.world.players[&enemy].hero.hp, hp);
+            assert!(p.combat_log.snapshot(after).is_empty());
+            assert!(p.world.timed_strikes.is_empty());
+            assert!(p.world.projectiles.is_empty());
+        }
     }
 }
 
@@ -233,7 +307,7 @@ fn aram_warrior_checks_reach_again_at_contact_and_honors_siege_protection() {
         0,
         2,
     );
-    assert!(p.world.aram_strikes.is_empty());
+    assert!(p.world.timed_strikes.is_empty());
     place(&mut p, tower);
     let tower_hp = p.world.structures[&tower].state.hp;
     press(
@@ -287,7 +361,7 @@ fn aram_warrior_checks_reach_again_at_contact_and_honors_siege_protection() {
 fn aram_ranger_arrows_release_in_order_and_damage_on_arrival() {
     let class = HeroClass::Ranger;
     let ranges = [SkillSlot::Q, SkillSlot::E, SkillSlot::R]
-        .map(|slot| shared::aram::cast_range(class, class.ability(slot), 1, true));
+        .map(|slot| shared::scaled_cast_range(class.ability(slot), 1));
     assert!(ranges[0] < ranges[1] && ranges[1] < ranges[2]);
     let delays = [0, 2, 3].map(|slot| shared::aram::attack_release_secs(class, slot).unwrap());
     assert!(delays[0] < delays[1] && delays[1] < delays[2]);
@@ -300,7 +374,7 @@ fn aram_ranger_arrows_release_in_order_and_damage_on_arrival() {
             || shared::basic_attack_for_class(class).range,
             |skill| {
                 let rank = p.world.players[&LOCAL_ADDR].hero.progress.ranks[skill.index()].max(1);
-                shared::aram::cast_range(class, class.ability(skill), rank, true)
+                shared::scaled_cast_range(class.ability(skill), rank)
             },
         );
         let outside = reach + crate::balance::PLAYER_HIT_RADIUS + 0.2;
@@ -320,7 +394,7 @@ fn aram_ranger_arrows_release_in_order_and_damage_on_arrival() {
             now
         ));
         press(&mut p, target, slot, 1);
-        assert!(p.world.aram_strikes.is_empty());
+        assert!(p.world.timed_strikes.is_empty());
         p.world.players.get_mut(&enemy).unwrap().hero.x = 13.0;
         let hp = p.world.players[&enemy].hero.hp;
         press(&mut p, target, slot, 2);
@@ -455,7 +529,7 @@ fn aram_draw_is_cancelled_by_an_interrupt() {
         .control
         .stun_until = Some(p.now + Duration::from_millis(100));
     run(&mut p, 0.8);
-    assert!(p.world.aram_strikes.is_empty());
+    assert!(p.world.timed_strikes.is_empty());
     assert!(p.world.projectiles.is_empty());
     assert!(p.combat_log.snapshot(p.now).is_empty());
 }

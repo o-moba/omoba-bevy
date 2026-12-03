@@ -304,6 +304,9 @@ pub(crate) struct Sound {
     pub release: Option<SoundCue>,
     #[serde(default)]
     pub impact: Option<SoundCue>,
+    /// Played on a positive healing receipt from this action.
+    #[serde(default)]
+    pub heal: Option<SoundCue>,
     #[serde(default)]
     pub recast: Option<SoundCue>,
 }
@@ -350,6 +353,9 @@ pub(crate) struct BasicProfile {
     /// of its wire style.
     #[serde(default)]
     pub sound: Option<SoundCue>,
+    /// Played at accepted basic input, independently of confirmed contact.
+    #[serde(default)]
+    pub swing_sound: Option<SoundCue>,
     /// The rocket mode of the repeater attack profile.
     #[serde(default)]
     pub rockets: Option<Box<BasicProfile>>,
@@ -1028,6 +1034,9 @@ fn cast_accent(accent: &CastAccent, owner: AccentOwner) -> Result<(), String> {
                 if !category::can_damage(key) {
                     return Err("cast.link needs a skill that can deal damage".into());
                 }
+                if category::category(key) == Category::LegacyContact {
+                    return Err("cast.link would precede a timed melee contact".into());
+                }
                 if category::travelling_body(key) && !id.is_some_and(category::recast_instant_hit) {
                     return Err("cast.link would precede the hit of a travelling body".into());
                 }
@@ -1105,6 +1114,7 @@ fn sound_block(
         ("telegraph", &sound.telegraph),
         ("release", &sound.release),
         ("impact", &sound.impact),
+        ("heal", &sound.heal),
         ("recast", &sound.recast),
     ] {
         let Some(cue) = cue else { continue };
@@ -1124,6 +1134,13 @@ fn sound_block(
     }
     if sound.impact.is_some() && !damaging {
         return Err("sound.impact needs a skill that can deal damage".into());
+    }
+    if sound.heal.is_some()
+        && !matches!(key, SkillKey::Legacy(class, slot)
+            if class.ability(slot).self_heal.is_some()
+                || matches!(class.ability(slot).ally_effect, Some(shared::AllyEffect::HealLowest { .. })))
+    {
+        return Err("sound.heal needs a skill that can restore HP".into());
     }
     Ok(())
 }
@@ -1404,10 +1421,11 @@ fn basic_row(
     if let Some(impact) = &basic.impact {
         impact_recipe(impact, None)?;
     }
-    if let Some(cue) = &basic.sound {
-        sound_cue(cue).map_err(|error| format!("sound: {error}"))?;
+    for (slot, cue) in [("sound", &basic.sound), ("swing_sound", &basic.swing_sound)] {
+        let Some(cue) = cue else { continue };
+        sound_cue(cue).map_err(|error| format!("{slot}: {error}"))?;
         if cue.base == AudioBase::Bluff {
-            return Err("sound: bluff belongs to dagger_bluff".into());
+            return Err(format!("{slot}: bluff belongs to dagger_bluff"));
         }
     }
     if let Some(rockets) = &basic.rockets {

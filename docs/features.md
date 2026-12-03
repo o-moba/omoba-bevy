@@ -2,6 +2,16 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Warrior combat
+
+Warrior commits to close-range contact on his basic attack, Guard Bash,
+Heroic Strike and Rampage in Classic and Shard Causeway. Each checks the
+target's position again when the attack connects. The target can step out of
+reach during the windup, with Rampage giving the longest warning. Short weapon
+trails follow the actual swing and damage feedback follows the confirmed hit.
+Battle Rally restores the Warrior's own HP and plays a distinct cue when it
+actually heals.
+
 ## Player-relative 3D match camera
 
 The follow camera puts the allied nexus toward the bottom of the screen for
@@ -362,8 +372,9 @@ falling fragments and delayed embers, regardless of victim count. Damage numbers
 remain per victim; a shielded detonation never prints invented damage. Fog hides
 unseen blast centres, and a vanished projectile alone produces no explosion.
 
-The timing and targeting in the launch iteration ship under gameplay revision
-`launch-roster-balance-1`. Client and server use the same revision. See
+The launch iteration introduced this timing and targeting under gameplay
+revision `launch-roster-balance-1`. Client and server use the same gameplay
+revision for each build. See
 [the launch playtest](launch-roster.md) and
 [the original implementation](progress/2026-10-09-wildspark-reference.md).
 

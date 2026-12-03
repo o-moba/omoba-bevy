@@ -1,6 +1,6 @@
 {
-  "ability.shield_bash.name": "盾击",
-  "ability.shield_bash.desc": "近距离猛击选中的敌人。",
+  "ability.shield_bash.name": "守势猛击",
+  "ability.shield_bash.desc": "防守时近距离猛击选中的敌人。",
   "ability.battle_rally.name": "战斗激励",
   "ability.battle_rally.desc": "坚定意志，恢复生命值。",
   "ability.heroic_strike.name": "英勇打击",

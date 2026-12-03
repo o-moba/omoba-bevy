@@ -270,7 +270,8 @@ fn owner_view_reproduces_the_replicated_clocks_through_a_hero_lifetime() {
     // Cast Q, read the clocks 400 ms later: Q cools down, recovery runs.
     now += Duration::from_secs(1);
     rt.handle_packet(a, ClientPacket::Cast { target, slot: 0 }, now);
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert_eq!(rt.world.players[&a].hero.last_action.slot, 0);
+    assert_eq!(rt.world.players[&a].timers.last_cast_at[0], Some(now));
     let cast_at = now;
     now += Duration::from_millis(400);
     tick(&mut rt, now);
@@ -306,7 +307,7 @@ fn owner_view_reproduces_the_replicated_clocks_through_a_hero_lifetime() {
         },
         now,
     );
-    assert_eq!(rt.world.projectiles.len(), 2);
+    assert_eq!(rt.world.players[&a].timers.last_basic_attack_at, Some(now));
     let attack_at = now;
     now += Duration::from_millis(250);
     tick(&mut rt, now);
@@ -473,6 +474,7 @@ fn owner_view_reproduces_the_replicated_clocks_for_sandbox_actors() {
     );
 
     let mut config = rt.sandbox.as_ref().unwrap().config.clone();
+    config.player = actor(&rt);
     config.enemy.enabled = true;
     config.player.no_cooldowns = true;
     config.player.unlock_all = true;

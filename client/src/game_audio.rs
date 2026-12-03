@@ -425,6 +425,8 @@ fn update_audio(
             &mut candidates,
         );
     }
+    // An unvoiced healing receipt has no generic impact sound.
+    candidates.retain(|candidate| !matches!(candidate.origin, policy::Origin::Heal { .. }));
     #[cfg(feature = "qa")]
     for candidate in &candidates {
         if let policy::Origin::Row {
@@ -669,6 +671,19 @@ fn update_audio(
     });
     diagnostics.pending_notes = waiting.len();
     runtime.pending = waiting;
+}
+
+#[cfg(test)]
+fn chorded_rampage() -> SkillPresentation {
+    SkillPresentation::target_with(|config| {
+        config["skills"]["rampage"]["sound"]["cast"] = serde_json::json!({
+            "base": "melee", "speed": 0.70, "slice": "body",
+            "notes": [
+                { "delay_ms": 90, "speed": 0.80, "gain": 0.80 },
+                { "delay_ms": 180, "speed": 0.90, "gain": 0.90 }
+            ]
+        });
+    })
 }
 
 #[cfg(test)]

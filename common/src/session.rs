@@ -428,6 +428,7 @@ impl GameWorld {
         self.structures = build_configured_structures(&self.map_config);
         self.minions.clear();
         self.projectiles.clear();
+        self.timed_strikes.clear();
         self.skill_runtime = crate::skills::SkillWorld::default();
         let mut next_neutral_id = 9_001;
         self.neutrals = build_neutral_camps(&mut next_neutral_id);

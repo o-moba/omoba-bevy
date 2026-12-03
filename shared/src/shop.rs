@@ -411,8 +411,11 @@ mod tests {
             assert!(
                 definition.range > 0.0 && definition.damage > 0.0 && definition.cooldown_secs > 0.0
             );
-            if !class.is_standard() {
-                assert!(definition.range < class.ability(SkillSlot::Q).cast_range);
+            let q_range = class.ability(SkillSlot::Q).cast_range;
+            if class == HeroClass::Warrior {
+                assert_eq!(definition.range, q_range);
+            } else if !class.is_standard() {
+                assert!(definition.range < q_range);
             }
             let base = basic_attack_cooldown(definition, ItemBonuses::NONE);
             let haste = item_bonuses(&[ItemId::FocusCharm]);

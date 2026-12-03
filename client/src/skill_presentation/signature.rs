@@ -356,6 +356,9 @@ fn users_over<T: Ord>(items: impl IntoIterator<Item = T>, limit: usize) -> usize
 fn basic_projectile_bodies(projectiles: &CombatVisualRegistry) -> Vec<BodySig> {
     let mut bodies = Vec::new();
     for class in HeroClass::ALL {
+        if class == HeroClass::Warrior {
+            continue;
+        }
         let styles = match shared::loadout::preset_for_class(class).map(|kit| kit.attack_profile())
         {
             Some(AttackProfileId::Melee) => vec![],

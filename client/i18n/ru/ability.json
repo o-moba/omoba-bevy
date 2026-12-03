@@ -1,6 +1,6 @@
 {
-  "ability.shield_bash.name": "Удар щитом",
-  "ability.shield_bash.desc": "Бьет выбранного врага на короткой дистанции.",
+  "ability.shield_bash.name": "Удар из стойки",
+  "ability.shield_bash.desc": "Бьёт выбранного врага из защитной стойки на короткой дистанции.",
   "ability.battle_rally.name": "Боевой клич",
   "ability.battle_rally.desc": "Восстанавливает здоровье.",
   "ability.heroic_strike.name": "Героический удар",

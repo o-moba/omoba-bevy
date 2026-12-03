@@ -7,7 +7,7 @@ use shared::combat::{CombatEntity, CombatEntityKind, CombatEvent, ProjectileStyl
 use shared::wire::{GameState, ProjectileState, TargetId};
 use shared::{
     AllyEffect, PlayerActionKind, SkillSlot, TargetingMode, ability_for_class_slot,
-    rank_effect_scale, scaled_mana_cost, unlocked_slots_for_level,
+    rank_effect_scale, scaled_cast_range, scaled_mana_cost, unlocked_slots_for_level,
 };
 
 use crate::balance::{CAST_SPAWN_HEIGHT, PROJECTILE_LIFETIME, PROJECTILE_RADIUS, PROJECTILE_SPEED};
@@ -102,7 +102,7 @@ pub fn handle_cast_request(
     };
     if !can_attack(caster, now)
         || caster.hero.skills.loadout.is_some()
-        || world.aram_strikes.contains_key(&caster_addr)
+        || world.timed_strikes.contains_key(&caster_addr)
     {
         return;
     }
@@ -159,7 +159,7 @@ pub fn handle_cast_request(
         let ally_heal = ally_to_heal.and_then(|(ally, amount)| {
             heal_receipt(world.players.get_mut(&ally).unwrap(), owner, slot, amount)
         });
-        if world.map_layout.is_aram() {
+        if world.map_layout.is_aram() || def.id == "battle_rally" {
             world
                 .skill_runtime
                 .queue_combat_events(self_heal.into_iter().chain(ally_heal));
@@ -220,12 +220,7 @@ pub fn handle_cast_request(
         return;
     }
 
-    let reach = shared::aram::cast_range(
-        caster.hero.identity.hero_class,
-        def,
-        rank,
-        world.map_layout.is_aram(),
-    );
+    let reach = scaled_cast_range(def, rank);
     if !within_reach(caster_position, target_position, reach, target_radius) {
         return;
     }
@@ -240,7 +235,7 @@ pub fn handle_cast_request(
     record_player_action(caster_mut, skill_slot);
     face_player_action(caster_mut, direction.x, direction.z);
 
-    // Higher invested rank = proportionally more projectile damage; active
+    // Higher invested rank = proportionally more ability damage; active
     // boss team buffs multiply the outgoing ability damage authoritatively.
     let rank_damage = def.projectile_damage.unwrap_or(0.0)
         * effect_scale
