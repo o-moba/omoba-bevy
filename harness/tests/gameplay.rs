@@ -26,10 +26,6 @@ use shared::navigation::Disc;
 const GROUND_Y: f32 = 0.5;
 /// Default warrior health follows shared class balance; mana remains independent.
 use shared::hero_balance::{DEFAULT_MAX_HP as MAX_HP, MAX_MANA};
-/// Warrior `shield_bash` cast range (`HeroClass::Warrior.ability(SkillSlot::Q)`) — the
-/// shortest Q range of any kit. We bring players closer than this before
-/// casting so every class's Q connects.
-const SHORTEST_Q_CAST_RANGE: f32 = 12.0;
 /// Warrior Q (`shield_bash`) base mana cost, mirrored from the shared kit.
 const WARRIOR_Q_MANA_COST: f32 = 10.0;
 /// Mage Q (`arc_bolt`) base mana cost, mirrored from the shared kit.
@@ -53,7 +49,9 @@ fn walk_into_cast_range(observer: &mut Bot, mover: &mut Bot, observer_id: u64, m
     mover.set_speed_boost(true);
 
     let mut routes: [BotNavigator; 2] = Default::default();
-    let target_gap = SHORTEST_Q_CAST_RANGE - 4.0; // comfortably inside range
+    // Leave room for the next snapshot and Warrior's contact windup.
+    let target_gap =
+        shared::ability_for_class_slot(HeroClass::Warrior, shared::SkillSlot::Q).cast_range - 0.75;
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut last_states = None;
     let mut last_targets = [None; 2];
@@ -453,7 +451,7 @@ fn upgrade_skill_without_points_is_noop() {
     assert_eq!(after.skill_points, 0, "skill points must stay at zero");
 
     // TODO: the real consume-and-cap path (spend a point -> rank rises and is
-    // deducted, capped at MAX_SKILL_RANK -> projectile hits harder) depends on
+    // deducted, capped at MAX_SKILL_RANK -> the skill deals more damage) depends on
     // long-form leveling and belongs in a server-side unit test (see the
     // skill-point/rank tests in `server/src/main.rs`).
 }
