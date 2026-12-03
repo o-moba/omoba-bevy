@@ -5,6 +5,10 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Tune the 3D Shard Causeway camera from the pause menu. Choose the
+  Classic or Bridge preset, then adjust pitch, rotation, field of view,
+  and distance. Camera settings carry over to later matches.
+
 - Lower the Shard Causeway 3D camera angle and tighten its perspective to
   bring the stone arches into view at the crossing.
 
