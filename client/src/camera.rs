@@ -3,6 +3,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
 use crate::input_context::{GameplayInputContext, InputContextSet};
@@ -68,6 +69,7 @@ impl Plugin for CameraPlugin {
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct CameraSettings {
     pub zoom: f32,
+    pub(crate) causeway: CausewayCameraSettings,
 }
 
 impl Default for CameraSettings {
@@ -78,6 +80,7 @@ impl Default for CameraSettings {
             } else {
                 1.0
             },
+            causeway: Default::default(),
         }
     }
 }
@@ -92,6 +95,7 @@ impl CameraSettings {
             } else {
                 Self::default().zoom
             },
+            causeway: self.causeway.sanitized(),
         }
     }
 
@@ -108,14 +112,148 @@ impl CameraSettings {
     }
 }
 
-/// A loaded or menu-edited distance drives the live camera.
-fn apply_camera_settings(settings: Res<CameraSettings>, mut cam_state: ResMut<CameraState>) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CausewayCameraPreset {
+    Classic,
+    Bridge,
+}
+
+impl CausewayCameraPreset {
+    fn framing(self) -> (Vec3, f32) {
+        match self {
+            Self::Classic => (Vec3::new(-16.8, 27.0, 13.2), 45.0),
+            Self::Bridge => (Vec3::new(-31.0, 33.0, 25.0), 31.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CausewayCameraControl {
+    Pitch,
+    Yaw,
+    Fov,
+}
+
+impl CausewayCameraControl {
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            Self::Pitch => (32.0, 60.0),
+            Self::Yaw => (24.0, 56.0),
+            Self::Fov => (28.0, 48.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct CausewayCameraSettings {
+    pitch_degrees: f32,
+    yaw_degrees: f32,
+    fov_degrees: f32,
+}
+
+impl Default for CausewayCameraSettings {
+    fn default() -> Self {
+        Self::from_preset(CausewayCameraPreset::Bridge)
+    }
+}
+
+impl CausewayCameraSettings {
+    pub(crate) fn from_preset(preset: CausewayCameraPreset) -> Self {
+        let (offset, fov_degrees) = preset.framing();
+        Self {
+            pitch_degrees: offset.y.atan2(offset.x.hypot(offset.z)).to_degrees(),
+            yaw_degrees: offset.z.atan2(-offset.x).to_degrees(),
+            fov_degrees,
+        }
+    }
+
+    pub(crate) fn preset(self) -> Option<CausewayCameraPreset> {
+        [CausewayCameraPreset::Classic, CausewayCameraPreset::Bridge]
+            .into_iter()
+            .find(|&preset| self == Self::from_preset(preset))
+    }
+
+    fn value_mut(&mut self, control: CausewayCameraControl) -> &mut f32 {
+        match control {
+            CausewayCameraControl::Pitch => &mut self.pitch_degrees,
+            CausewayCameraControl::Yaw => &mut self.yaw_degrees,
+            CausewayCameraControl::Fov => &mut self.fov_degrees,
+        }
+    }
+
+    pub(crate) fn sanitized(mut self) -> Self {
+        let mut defaults = Self::default();
+        for control in [
+            CausewayCameraControl::Pitch,
+            CausewayCameraControl::Yaw,
+            CausewayCameraControl::Fov,
+        ] {
+            let (low, high) = control.bounds();
+            let value = self.value_mut(control);
+            *value = if value.is_finite() {
+                value.clamp(low, high)
+            } else {
+                *defaults.value_mut(control)
+            };
+        }
+        self
+    }
+
+    pub(crate) fn adjust(&mut self, control: CausewayCameraControl, direction: i8) {
+        let (low, high) = control.bounds();
+        let value = self.value_mut(control);
+        *value = (*value + f32::from(direction.signum())).clamp(low, high);
+    }
+
+    pub(crate) fn label(mut self, control: CausewayCameraControl) -> String {
+        let value = *self.value_mut(control);
+        if value.fract() == 0.0 {
+            format!("{value:.0}°")
+        } else {
+            format!("{value:.1}°")
+        }
+    }
+
+    fn offset(self) -> Vec3 {
+        if let Some(preset) = self.preset() {
+            return preset.framing().0;
+        }
+        // Compensate a lens adjustment with distance so it changes perspective
+        // without also acting as the separate distance control.
+        let (anchor, anchor_fov) = CausewayCameraPreset::Bridge.framing();
+        let half_view_height = anchor.length() * (anchor_fov.to_radians() * 0.5).tan();
+        let radius = half_view_height / (self.fov_degrees.to_radians() * 0.5).tan();
+        let (sin_pitch, cos_pitch) = self.pitch_degrees.to_radians().sin_cos();
+        let (sin_yaw, cos_yaw) = self.yaw_degrees.to_radians().sin_cos();
+        Vec3::new(-cos_pitch * cos_yaw, sin_pitch, cos_pitch * sin_yaw) * radius
+    }
+}
+
+/// A loaded or menu-edited preference drives the live camera.
+fn apply_camera_settings(
+    settings: Res<CameraSettings>,
+    layout: Option<Res<MapLayout>>,
+    mode: Option<Res<PlayerVisualMode>>,
+    mut cam_state: ResMut<CameraState>,
+) {
     if !settings.is_changed() {
         return;
     }
-    let zoom = settings.sanitized().zoom;
-    if (cam_state.zoom - zoom).abs() > 1e-4 {
-        cam_state.zoom = zoom;
+    let settings = settings.sanitized();
+    let aram = layout.is_some_and(|layout| layout.is_aram())
+        && mode.as_deref() == Some(&PlayerVisualMode::Models3d);
+    if (cam_state.zoom - settings.zoom).abs() > 1e-4 {
+        cam_state.zoom = settings.zoom;
+        if aram && cam_state.locked {
+            cam_state.causeway_preview = true;
+        }
+    }
+    if cam_state.causeway != settings.causeway {
+        cam_state.causeway = settings.causeway;
+        if aram {
+            cam_state.preview_causeway_settings();
+        }
     }
 }
 
@@ -154,6 +292,8 @@ pub struct CameraState {
     pub zoom: f32,
     pub orbit_yaw: f32,
     pub orbit_height: f32,
+    pub(crate) causeway: CausewayCameraSettings,
+    pub(crate) causeway_preview: bool,
 }
 
 impl Default for CameraState {
@@ -165,6 +305,8 @@ impl Default for CameraState {
             zoom: 1.0,
             orbit_yaw: 0.0,
             orbit_height: 1.0,
+            causeway: Default::default(),
+            causeway_preview: false,
         }
     }
 }
@@ -174,6 +316,18 @@ impl CameraState {
         self.locked = true;
         self.orbit_yaw = 0.0;
         self.orbit_height = 1.0;
+    }
+
+    pub(crate) fn preview_causeway_settings(&mut self) {
+        self.reset_follow();
+        self.causeway_preview = true;
+    }
+
+    fn follow_offset(&self, layout: MapLayout, team: Team) -> Vec3 {
+        let mut offset = Quat::from_rotation_y(self.orbit_yaw)
+            * battlefield_offset(layout, self.zoom, team, self.causeway);
+        offset.y *= self.orbit_height;
+        offset
     }
 }
 
@@ -198,12 +352,24 @@ pub fn locked_camera_offset_for_team(zoom: f32, team: Team) -> Vec3 {
     team_relative_offset(locked_camera_offset(zoom), team)
 }
 
-pub(crate) fn battlefield_offset(layout: MapLayout, zoom: f32, team: Team) -> Vec3 {
+pub(crate) fn battlefield_offset(
+    layout: MapLayout,
+    zoom: f32,
+    team: Team,
+    causeway: CausewayCameraSettings,
+) -> Vec3 {
     if layout.is_aram() {
-        // The bridge rises from left to right at about 45 degrees in the follow view.
-        team_relative_offset(Vec3::new(-16.8, 27.0, 13.2) * zoom, team)
+        team_relative_offset(causeway.offset() * zoom, team)
     } else {
         locked_camera_offset_for_team(zoom, team)
+    }
+}
+
+fn battlefield_fov(layout: MapLayout, causeway: CausewayCameraSettings) -> f32 {
+    if layout.is_aram() {
+        causeway.fov_degrees.to_radians()
+    } else {
+        PerspectiveProjection::default().fov
     }
 }
 
@@ -378,6 +544,22 @@ fn update_camera(
         return;
     };
 
+    let aram = map_layout.is_aram() && *mode == PlayerVisualMode::Models3d;
+    if *mode == PlayerVisualMode::Models3d
+        && (aram || map_layout.is_changed() || projection.is_added())
+    {
+        let fov = battlefield_fov(*map_layout, cam_state.causeway);
+        if matches!(&*projection, Projection::Perspective(lens) if lens.fov != fov)
+            && let Projection::Perspective(lens) = &mut *projection
+        {
+            lens.fov = fov;
+        }
+    }
+    let aram_preview = aram && cam_state.causeway_preview;
+    if cam_state.causeway_preview {
+        cam_state.causeway_preview = false;
+    }
+
     // Always drain mouse motion events to avoid delta bursts after mode switches.
     let mut delta_xy = Vec2::ZERO;
     for event in mouse_motion_events.read() {
@@ -386,21 +568,25 @@ fn update_camera(
 
     if !context.camera_allowed() {
         mouse_wheel_events.clear();
-        // Sandbox commands can relocate/rebuild the actor while the panel is
-        // modal. Keep passive follow alive without consuming camera gestures.
-        if sandbox.as_ref().is_some_and(|s| s.enabled && s.open)
+        // Preview an explicit camera setting while the menu is open. Sandbox
+        // commands can also relocate the hero while the panel is modal.
+        if (aram_preview || sandbox.as_ref().is_some_and(|s| s.enabled && s.open))
             && let Ok(player) = player_query.single()
         {
-            let target = player.translation;
+            let target = if aram_preview {
+                ally_target
+                    .or_else(|| minimap_nav.as_ref().and_then(|nav| nav.focus_target))
+                    .unwrap_or(player.translation)
+            } else {
+                player.translation
+            };
             if *mode == PlayerVisualMode::Sprite2d {
                 let xy = crate::world2d::simulation_xz_to_render_xy(target);
                 camera_transform.translation.x = xy.x;
                 camera_transform.translation.y = xy.y;
             } else {
                 let team = player_team.single().copied().unwrap_or(Team::Green);
-                let mut offset = Quat::from_rotation_y(cam_state.orbit_yaw)
-                    * battlefield_offset(*map_layout, cam_state.zoom, team);
-                offset.y *= cam_state.orbit_height;
+                let offset = cam_state.follow_offset(*map_layout, team);
                 *camera_transform = Transform::from_translation(target + offset)
                     .looking_at(Vec3::new(target.x, PLAYER_SIZE / 2.0, target.z), Vec3::Y);
             }
@@ -484,11 +670,8 @@ fn update_camera(
                 .map(|transform| transform.translation)
         };
         if let Some(target) = follow_target {
-            let zoom = cam_state.zoom;
             let team = player_team.single().copied().unwrap_or(Team::Green);
-            let mut offset = Quat::from_rotation_y(cam_state.orbit_yaw)
-                * battlefield_offset(*map_layout, zoom, team);
-            offset.y *= cam_state.orbit_height;
+            let offset = cam_state.follow_offset(*map_layout, team);
             let mut target_position = target + offset;
             // A small travel lift preserves the overview without turning towards movement.
             if focus_override.is_some() {
@@ -793,7 +976,11 @@ mod tests {
 
     #[test]
     fn camera_settings_clamp_round_and_follow_the_wheel() {
-        let mut settings = CameraSettings { zoom: f32::NAN }.sanitized();
+        let mut settings = CameraSettings {
+            zoom: f32::NAN,
+            ..default()
+        }
+        .sanitized();
         assert_eq!(settings, CameraSettings::default());
         settings.adjust(-CAMERA_ZOOM_STEP * 40.0);
         assert_eq!(settings.zoom, CAMERA_MIN_ZOOM);
@@ -818,6 +1005,153 @@ mod tests {
         app.world_mut().resource_mut::<CameraState>().zoom = 1.3;
         app.update();
         assert!((app.world().resource::<CameraSettings>().zoom - 1.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn causeway_presets_reproduce_both_previous_views() {
+        let layout = MapLayout::aram();
+        let verdant = MapLayout::default();
+        for (preset, expected, degrees) in [
+            (
+                CausewayCameraPreset::Classic,
+                Vec3::new(-16.8, 27.0, 13.2),
+                45.0_f32,
+            ),
+            (
+                CausewayCameraPreset::Bridge,
+                Vec3::new(-31.0, 33.0, 25.0),
+                31.0_f32,
+            ),
+        ] {
+            let settings = CausewayCameraSettings::from_preset(preset);
+            assert_eq!(settings.preset(), Some(preset));
+            assert_eq!(battlefield_fov(layout, settings), degrees.to_radians());
+            assert_eq!(battlefield_fov(verdant, settings), 45.0_f32.to_radians());
+            for zoom in [CAMERA_MIN_ZOOM, 1.0, CAMERA_MAX_ZOOM] {
+                assert_eq!(
+                    battlefield_offset(layout, zoom, Team::Green, settings),
+                    expected * zoom
+                );
+                assert_eq!(
+                    battlefield_offset(layout, zoom, Team::Blue, settings),
+                    Vec3::new(-expected.x, expected.y, -expected.z) * zoom
+                );
+                assert_eq!(
+                    battlefield_offset(verdant, zoom, Team::Green, settings),
+                    locked_camera_offset(zoom)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn causeway_custom_angles_clamp_and_keep_distance_independent_of_lens() {
+        let mut settings = CausewayCameraSettings {
+            pitch_degrees: f32::NAN,
+            yaw_degrees: -40.0,
+            fov_degrees: 100.0,
+        }
+        .sanitized();
+        assert_eq!(
+            settings.pitch_degrees,
+            CausewayCameraSettings::default().pitch_degrees
+        );
+        assert_eq!(settings.yaw_degrees, 24.0);
+        assert_eq!(settings.fov_degrees, 48.0);
+        let framing = |camera: CausewayCameraSettings| {
+            camera.offset().length() * (camera.fov_degrees.to_radians() * 0.5).tan()
+        };
+        let original = framing(settings);
+        for control in [
+            CausewayCameraControl::Pitch,
+            CausewayCameraControl::Yaw,
+            CausewayCameraControl::Fov,
+        ] {
+            let (low, high) = control.bounds();
+            for _ in 0..80 {
+                settings.adjust(control, -1);
+            }
+            assert_eq!(*settings.value_mut(control), low);
+            for _ in 0..80 {
+                settings.adjust(control, 1);
+            }
+            assert_eq!(*settings.value_mut(control), high);
+        }
+        assert!(settings.preset().is_none());
+        assert!((framing(settings) - original).abs() < 1e-4);
+        // Even the widest allowed lens sees below the horizon at minimum pitch.
+        assert!(
+            CausewayCameraControl::Pitch.bounds().0 > CausewayCameraControl::Fov.bounds().1 / 2.0
+        );
+    }
+
+    #[test]
+    fn causeway_camera_previews_preferences_while_settings_are_modal() {
+        let layout = MapLayout::aram();
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<CameraState>()
+            .init_resource::<CameraSettings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(PlayerVisualMode::Models3d)
+            .insert_resource(layout)
+            .insert_resource(GameplayInputContext {
+                modal_open: true,
+                ..default()
+            })
+            .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>()
+            .add_systems(Update, (apply_camera_settings, update_camera).chain());
+        let hero = Vec3::new(-10.0, 0.5, 0.0);
+        app.world_mut().spawn((
+            Player,
+            Team::Green,
+            crate::net::PlayerUtility::default(),
+            Transform::from_translation(hero),
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                MainCamera,
+                Camera::default(),
+                Projection::Perspective(default()),
+                Transform::default(),
+            ))
+            .id();
+        app.update();
+
+        let settings = CausewayCameraSettings::from_preset(CausewayCameraPreset::Classic);
+        app.world_mut().resource_mut::<CameraState>().orbit_yaw = 1.0;
+        app.world_mut().resource_mut::<CameraSettings>().causeway = settings;
+        app.update();
+        let expected = hero + battlefield_offset(layout, 1.0, Team::Green, settings);
+        let transform = app.world().get::<Transform>(camera).unwrap();
+        assert!(transform.translation.abs_diff_eq(expected, 1e-4));
+        assert_eq!(app.world().resource::<CameraState>().orbit_yaw, 0.0);
+        let lens = app.world().get::<Projection>(camera).unwrap();
+        assert!(matches!(lens, Projection::Perspective(lens) if lens.fov == 45.0_f32.to_radians()));
+
+        app.world_mut().resource_mut::<CameraSettings>().causeway =
+            CausewayCameraSettings::default();
+        app.update();
+        let lens = app.world().get::<Projection>(camera).unwrap();
+        assert!(matches!(lens, Projection::Perspective(lens) if lens.fov == 31.0_f32.to_radians()));
+
+        app.insert_resource(MapLayout::default());
+        app.update();
+        let lens = app.world().get::<Projection>(camera).unwrap();
+        assert!(matches!(lens, Projection::Perspective(lens) if
+            lens.fov == PerspectiveProjection::default().fov));
+
+        app.insert_resource(layout)
+            .insert_resource(PlayerVisualMode::Sprite2d);
+        app.world_mut().resource_mut::<CameraState>().locked = false;
+        app.world_mut().resource_mut::<CameraSettings>().causeway = settings;
+        app.update();
+        let state = app.world().resource::<CameraState>();
+        assert_eq!(state.causeway, settings);
+        assert!(!state.locked);
     }
 
     #[test]
@@ -921,8 +1255,10 @@ mod tests {
         let dragon = layout.boss_pit_centers()[1];
         let dragon = Vec3::new(dragon.x, center.y, dragon.y);
         for zoom in [CAMERA_MIN_ZOOM, 1.0, CAMERA_MAX_ZOOM] {
-            let green = battlefield_offset(layout, zoom, Team::Green);
-            let blue = battlefield_offset(layout, zoom, Team::Blue);
+            let green =
+                battlefield_offset(layout, zoom, Team::Green, CausewayCameraSettings::default());
+            let blue =
+                battlefield_offset(layout, zoom, Team::Blue, CausewayCameraSettings::default());
             assert_eq!(green, locked_camera_offset(zoom));
             assert_eq!(blue, Vec3::new(-green.x, green.y, -green.z));
             for (team, offset, dragon_side) in [(Team::Green, green, -1.0), (Team::Blue, blue, 1.0)]
@@ -947,20 +1283,37 @@ mod tests {
     fn aram_follow_projects_the_bridge_up_to_the_right_from_both_bases() {
         let layout = MapLayout::aram();
         let center = (layout.home_spawn + layout.away_spawn) / 2.0;
-        for team in [Team::Green, Team::Blue] {
-            let spawn = layout.team_spawn(team);
-            let lane = (center - spawn).normalize();
-            let offset = battlefield_offset(layout, 1.0, team);
-            let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
-            let run = view.right().dot(lane);
-            let rise = view.up().dot(lane);
-            let angle = rise.atan2(run).to_degrees();
-            assert!(
-                (43.0..=47.0).contains(&angle),
-                "{team:?} bridge angle {angle:.1}°"
-            );
-            assert_eq!(offset.y, 27.0);
-            assert!((offset.x.hypot(offset.z) - 21.38).abs() < 0.05);
+        let lens_height_at_target =
+            |offset: Vec3, fov: f32| 2.0 * offset.length() * (fov * 0.5).tan();
+        // Compare with the previous Causeway view at its default zoom.
+        let previous_height = lens_height_at_target(
+            Vec3::new(-16.8, 27.0, 13.2),
+            PerspectiveProjection::default().fov,
+        );
+        for zoom in [CAMERA_MIN_ZOOM, 1.0, CAMERA_MAX_ZOOM] {
+            let green =
+                battlefield_offset(layout, zoom, Team::Green, CausewayCameraSettings::default());
+            let blue =
+                battlefield_offset(layout, zoom, Team::Blue, CausewayCameraSettings::default());
+            assert_eq!(blue, Vec3::new(-green.x, green.y, -green.z));
+            let aram_height = lens_height_at_target(
+                green,
+                battlefield_fov(layout, CausewayCameraSettings::default()),
+            ) / zoom;
+            assert!((0.96..=1.04).contains(&(aram_height / previous_height)));
+
+            for (team, offset) in [(Team::Green, green), (Team::Blue, blue)] {
+                let spawn = layout.team_spawn(team);
+                let lane = (center - spawn).normalize();
+                let view = Transform::from_translation(spawn + offset).looking_at(spawn, Vec3::Y);
+                let run = view.right().dot(lane);
+                let rise = view.up().dot(lane);
+                let angle = rise.atan2(run).to_degrees();
+                assert!(
+                    (37.0..=40.0).contains(&angle),
+                    "{team:?} bridge angle {angle:.1}°"
+                );
+            }
         }
     }
 

@@ -13,9 +13,14 @@ use bevy::{
 };
 
 use crate::audio_settings::AudioSettings;
-use crate::camera::{CAMERA_ZOOM_STEP, CameraSettings};
+use crate::camera::{
+    CAMERA_ZOOM_STEP, CameraSettings, CameraState, CausewayCameraControl, CausewayCameraPreset,
+    CausewayCameraSettings,
+};
+use crate::frontend::AppScreen;
 use crate::help_overlay::BeginnerTips;
 use crate::i18n::{Locale, Localized, tr, trf};
+use crate::maps::MapLayout;
 use crate::mobile_controls::HudPositionSettings;
 use crate::model_scale::{
     DEFAULT_MODEL_TARGET_HEIGHT, MAX_MODEL_TARGET_HEIGHT, MIN_MODEL_TARGET_HEIGHT,
@@ -26,6 +31,7 @@ use crate::persistence::{
     ClientPrefsSaveGate, ClientSessionId, ResolvedServerAddressForPrefs, reset_graphics_to_defaults,
 };
 use crate::render_settings::RenderSettings;
+use crate::sprite::PlayerVisualMode;
 use crate::team::TeamSelection;
 use crate::ui::living_background::{
     self, LivingBackground, LivingBands, LivingScene, MotionSettings,
@@ -114,9 +120,11 @@ impl Plugin for PauseMenuPlugin {
                     apply_beginner_tips,
                     apply_pause_session,
                     apply_pause_language,
+                    update_causeway_camera_controls.after(apply_pause_settings),
                     update_setting_labels
                         .after(apply_pause_settings)
-                        .after(apply_render_and_hud_settings),
+                        .after(apply_render_and_hud_settings)
+                        .after(update_causeway_camera_controls),
                     update_language_value.after(apply_pause_language),
                     sync_pause_menu_visibility,
                     sync_pause_menu_sections,
@@ -184,6 +192,9 @@ struct SettingsScrollTrack;
 
 #[derive(Component)]
 struct SettingsScrollThumb;
+
+#[derive(Component)]
+struct CausewayCameraControls;
 
 #[derive(Component, Clone, Copy)]
 enum SettingsSlider {
@@ -298,6 +309,7 @@ struct PauseLivingBackground;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setting {
     CameraZoom,
+    CausewayCamera(CausewayCameraControl),
     RenderFps,
     JoystickX,
     JoystickY,
@@ -329,6 +341,7 @@ pub(crate) enum PauseAction {
     ResetHud,
     /// One step of a setting; the sign is the direction.
     Step(Setting, i8),
+    CameraPreset(CausewayCameraPreset),
     Audio(AudioButton),
     OpenPractice,
     /// Switch to the next shipped language.
@@ -860,6 +873,136 @@ fn setting_row(
                 );
             });
         });
+}
+
+fn causeway_camera_controls(parent: &mut ChildSpawnerCommands, form: theme::Form) {
+    let settings = CameraSettings::default().causeway;
+    parent
+        .spawn((
+            Node {
+                display: Display::None,
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            CausewayCameraControls,
+            crate::ui::TestId::from("PauseMenuCausewayCameraControls"),
+        ))
+        .with_children(|controls| {
+            controls
+                .spawn(Node {
+                    column_gap: Val::Px(8.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_children(|presets| {
+                    for (preset, key, id) in [
+                        (
+                            CausewayCameraPreset::Classic,
+                            "pause.camera.preset.classic",
+                            "PauseMenuCameraClassic",
+                        ),
+                        (
+                            CausewayCameraPreset::Bridge,
+                            "pause.camera.preset.bridge",
+                            "PauseMenuCameraBridge",
+                        ),
+                    ] {
+                        let kind = ButtonKind::Secondary;
+                        let button = widgets::button(
+                            presets,
+                            Localized::new(key),
+                            kind,
+                            PauseAction::CameraPreset(preset),
+                            id,
+                        );
+                        presets.commands().entity(button).insert(Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            min_width: Val::Px(0.0),
+                            ..widgets::button_node(widgets::ButtonSize::Regular, kind, form)
+                        });
+                    }
+                });
+            for (control, key, id) in [
+                (
+                    CausewayCameraControl::Pitch,
+                    "pause.camera.pitch",
+                    "PauseMenuCameraPitchControls",
+                ),
+                (
+                    CausewayCameraControl::Yaw,
+                    "pause.camera.rotation",
+                    "PauseMenuCameraRotationControls",
+                ),
+                (
+                    CausewayCameraControl::Fov,
+                    "pause.camera.fov",
+                    "PauseMenuCameraFovControls",
+                ),
+            ] {
+                setting_row(
+                    controls,
+                    Localized::new(key),
+                    settings.label(control),
+                    Setting::CausewayCamera(control),
+                    id,
+                );
+            }
+        });
+}
+
+fn update_causeway_camera_controls(
+    mut activated: MessageReader<Activated<PauseAction>>,
+    mut camera: ResMut<CameraSettings>,
+    mut state: Option<ResMut<CameraState>>,
+    layout: Option<Res<MapLayout>>,
+    mode: Option<Res<PlayerVisualMode>>,
+    screen: Option<Res<State<AppScreen>>>,
+    menu: Res<PauseMenuState>,
+    mut controls: Query<&mut Node, With<CausewayCameraControls>>,
+    mut buttons: Query<(&UiAction<PauseAction>, &mut widgets::ButtonStyle)>,
+) {
+    let available = layout.as_ref().is_some_and(|layout| layout.is_aram())
+        && mode.as_deref() == Some(&PlayerVisualMode::Models3d)
+        && screen
+            .as_ref()
+            .is_some_and(|screen| *screen.get() == AppScreen::InMatch);
+    let display = if available {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut controls {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    for Activated { action, .. } in activated.read() {
+        if !available || !menu.open || !menu.in_settings {
+            continue;
+        }
+        match *action {
+            PauseAction::CameraPreset(preset) => {
+                camera.causeway = CausewayCameraSettings::from_preset(preset);
+                if let Some(state) = state.as_deref_mut() {
+                    state.preview_causeway_settings();
+                }
+            }
+            PauseAction::Step(Setting::CausewayCamera(control), direction) => {
+                camera.causeway.adjust(control, direction);
+            }
+            _ => {}
+        }
+    }
+    let preset = camera.causeway.preset();
+    for (action, mut style) in &mut buttons {
+        if let PauseAction::CameraPreset(choice) = action.0 {
+            widgets::ButtonStyle::set_selected(&mut style, preset == Some(choice));
+        }
+    }
 }
 
 pub(crate) fn menu_button(
@@ -1472,6 +1615,7 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                                     Setting::CameraZoom,
                                     "PauseMenuCameraZoomControls",
                                 );
+                                causeway_camera_controls(settings, form);
                             });
                             settings_group(settings, SettingsTab::Graphics, |settings| {
                                 section_title(
@@ -1793,7 +1937,8 @@ fn apply_pause_settings(
                 let sign = f32::from(direction.signum());
                 match setting {
                     Setting::CameraZoom => camera.adjust(sign * CAMERA_ZOOM_STEP),
-                    Setting::RenderFps
+                    Setting::CausewayCamera(_)
+                    | Setting::RenderFps
                     | Setting::JoystickX
                     | Setting::JoystickY
                     | Setting::CombatX
@@ -2085,6 +2230,9 @@ fn update_setting_labels(
                 format!("{value:+.0}")
             }
             Setting::CameraZoom if camera.is_changed() => camera.percent_label(),
+            Setting::CausewayCamera(control) if camera.is_changed() => {
+                camera.causeway.label(control)
+            }
             Setting::ModelScale if model.is_changed() => format!("{:.2}", model.target_height),
             Setting::Light if lighting.is_changed() => format!("{:.0}", lighting.illuminance),
             Setting::Ambient if lighting.is_changed() => {
@@ -3541,6 +3689,80 @@ mod tests {
         );
         let body = app.world().get::<ChildOf>(section).unwrap().parent();
         assert!(app.world().get::<SettingsSection>(body).is_some());
+    }
+
+    #[test]
+    fn causeway_camera_controls_apply_only_in_3d_matches() {
+        let mut app = App::new();
+        app.init_resource::<CameraSettings>()
+            .init_resource::<ModelScaleSettings>()
+            .init_resource::<LightingSettings>()
+            .insert_resource(PauseMenuState {
+                open: true,
+                in_settings: true,
+            })
+            .add_message::<Activated<PauseAction>>()
+            .add_systems(Startup, setup_pause_menu_ui)
+            .add_systems(
+                Update,
+                (update_causeway_camera_controls, update_setting_labels).chain(),
+            );
+        app.world_mut().resource_mut::<CameraSettings>().zoom = 1.2;
+        app.update();
+
+        let controls = named(&mut app, "PauseMenuCausewayCameraControls");
+        let distance = named(&mut app, "PauseMenuCameraZoomControls");
+        let classic = named(&mut app, "PauseMenuCameraClassic");
+        let bridge = named(&mut app, "PauseMenuCameraBridge");
+        let fov_up = named(&mut app, "PauseMenuCameraFovControls-Up");
+        let fov_value = named(&mut app, "PauseMenuCameraFovControls-Value");
+        let display = |app: &App, entity| app.world().get::<Node>(entity).unwrap().display;
+        let selected = |app: &App, entity| {
+            app.world()
+                .get::<widgets::ButtonStyle>(entity)
+                .unwrap()
+                .selected
+        };
+        let activate = |app: &mut App, source| {
+            let action = app.world().get::<UiAction<PauseAction>>(source).unwrap().0;
+            app.world_mut().write_message(Activated { source, action });
+            app.update();
+        };
+
+        assert_eq!(display(&app, controls), Display::None);
+        assert_eq!(display(&app, distance), Display::Flex);
+        app.insert_resource(MapLayout::aram())
+            .insert_resource(PlayerVisualMode::Models3d)
+            .insert_resource(State::new(AppScreen::Home));
+        activate(&mut app, classic);
+        assert_eq!(display(&app, controls), Display::None);
+        assert!(selected(&app, bridge));
+
+        app.insert_resource(State::new(AppScreen::InMatch));
+        activate(&mut app, classic);
+        assert_eq!(display(&app, controls), Display::Flex);
+        assert!(selected(&app, classic));
+        assert!(!selected(&app, bridge));
+        assert_eq!(app.world().get::<Text>(fov_value).unwrap().0, "45°");
+        activate(&mut app, fov_up);
+        assert_eq!(app.world().get::<Text>(fov_value).unwrap().0, "46°");
+        assert!(!selected(&app, classic));
+        assert!(!selected(&app, bridge));
+        activate(&mut app, bridge);
+        assert_eq!(app.world().get::<Text>(fov_value).unwrap().0, "31°");
+        assert!(selected(&app, bridge));
+        assert_eq!(app.world().resource::<CameraSettings>().zoom, 1.2);
+
+        app.insert_resource(PlayerVisualMode::Sprite2d);
+        activate(&mut app, classic);
+        assert_eq!(display(&app, controls), Display::None);
+        assert!(selected(&app, bridge));
+        app.insert_resource(PlayerVisualMode::Models3d)
+            .insert_resource(MapLayout::default());
+        activate(&mut app, classic);
+        assert_eq!(display(&app, controls), Display::None);
+        assert!(selected(&app, bridge));
+        assert_eq!(display(&app, distance), Display::Flex);
     }
 
     #[test]
