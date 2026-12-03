@@ -7,8 +7,10 @@ The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker o
 The follow camera puts the allied nexus toward the bottom of the screen for
 either team. On the upper Nexus side, the 3D view turns 180 degrees around
 the vertical axis, putting Dragon lane above mid. Both teams use the same
-follow pitch, distance, and zoom. Shard Causeway also keeps the bridge rising from
-the player's side. The tactical map uses its canonical world projection.
+follow pitch, distance, and zoom. On Shard Causeway, a lower viewing angle and a
+narrower perspective lens expose the stone arches while keeping the deck on a
+rising diagonal from either side. The Verdant and 2D minimaps keep their
+fixed map orientation.
 
 ## Ranked hero draft and team lineup
 
@@ -44,8 +46,24 @@ classes. Five bots fill the match from the original Warrior, Ranger, and Cleric
 lineup. Allied bots fill roles the player's hero leaves open, including Support
 when needed. Each side defends one tower and one nexus on a single bridge
 lane. The tower protects the nexus until it falls. In the default 3D view, the
-bridge rises from lower left to upper right at about 45 degrees. Rematches
-reuse the same arena.
+bridge rises diagonally from lower left to upper right. Rematches reuse the
+same arena.
+
+The 3D arena crosses a deep chasm between flowering cliffs. Three open stone
+arches support a timber deck with a gold center emblem, stone parapets, and
+amber lanterns. Cool crystal light picks out the walls below the deck.
+
+During a 3D Shard Causeway match, open **Pause → Settings → Camera** to
+choose **Classic** for the former view or **Bridge** for the default view
+that shows more of the stone arches. Adjust **Pitch** from 32° to 60°,
+**Rotation** from 24° to 56°, and **Field of view** from 28° to 48° in 1°
+steps. **Distance** ranges from 55% to 225%. Both presets keep your selected
+distance, and your camera settings are saved for later matches.
+
+In 3D Shard Causeway, the upper-left minimap turns with the camera. The
+bridge points diagonally from your side toward the opposing side. Fog,
+markers, routes, and the camera outline stay aligned in the square frame.
+Click or tap a spot on the map to target its displayed location.
 
 ## Desktop utility controls
 
