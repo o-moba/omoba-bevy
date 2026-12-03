@@ -7,8 +7,10 @@ The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker o
 The follow camera puts the allied nexus toward the bottom of the screen for
 either team. On the upper Nexus side, the 3D view turns 180 degrees around
 the vertical axis, putting Dragon lane above mid. Both teams use the same
-follow pitch, distance, and zoom. Shard Causeway also keeps the bridge rising from
-the player's side. The tactical map uses its canonical world projection.
+follow pitch, distance, and zoom. On Shard Causeway, a lower viewing angle and a
+narrower perspective lens expose the stone arches while keeping the deck on a
+rising diagonal from either side. The tactical map uses its canonical world
+projection.
 
 ## Ranked hero draft and team lineup
 
