@@ -97,7 +97,7 @@ pub(super) fn handle_player_input(
             pointer_state.consumed_secondary_press,
             minimap_nav
                 .as_ref()
-                .is_some_and(|nav| nav.consumed_primary_click),
+                .is_some_and(|nav| nav.consumed_pointer_press),
             ui_interactions
                 .iter()
                 .any(|interaction| *interaction != Interaction::None),
