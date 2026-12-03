@@ -144,7 +144,52 @@ def original_cues():
     echo(b)
     out['vital_break'] = b
     out.update(dawn_cues())
+    out.update(warrior_cues())
     return out
+
+
+def warrior_cues():
+    cues = {}
+    # A short leather lift leads into a concentrated blade swish.
+    b = blank(.23)
+    air(b, 0, .075, .25, seed=251, lowpass=.16)
+    air(b, .022, .184, .82, seed=257, lowpass=.49, swell=True)
+    note(b, .057, .113, 1020, .10, 'sine', 280)
+    cues['blade_swing'] = b
+
+    # Edge contact has one hard attack and a restrained steel ring.
+    b = blank(.27)
+    air(b, 0, .07, .66, seed=263, lowpass=.75)
+    note(b, 0, .12, 242, .40, 'warm', 77)
+    note(b, .005, .23, 1460, .20, 'bell', 1110)
+    note(b, .008, .15, 2263, .10, 'sine')
+    cues['blade_hit'] = b
+
+    # The bash is a blunt guard strike with a low thud and a brief hilt ring.
+    b = blank(.25)
+    air(b, 0, .095, .6, seed=269, lowpass=.28)
+    note(b, 0, .18, 148, .72, 'warm', 53)
+    note(b, .009, .14, 690, .16, 'bell', 390)
+    cues['guard_hit'] = b
+
+    # Battle Rally is a deliberate lift, followed by a resolving tone only on healing.
+    b = blank(.40)
+    air(b, 0, .22, .24, seed=271, lowpass=.24, swell=True)
+    note(b, .019, .33, 174, .48, 'warm', 232)
+    note(b, .078, .24, 348, .11, 'warm', 464)
+    cues['rally_cast'] = b
+    b = blank(.34)
+    note(b, 0, .23, 392, .30, 'warm')
+    note(b, .066, .26, 523.25, .32, 'bell')
+    cues['rally_heal'] = b
+
+    # The longest windup rises to the end of the committed strike window.
+    b = blank(.43)
+    air(b, .012, .32, .31, seed=277, lowpass=.2, swell=True)
+    note(b, 0, .35, 71, .55, 'warm', 154, swell=True)
+    air(b, .22, .193, .86, seed=281, lowpass=.56, swell=True)
+    cues['rampage_windup'] = b
+    return cues
 
 
 def windup_secs(skill):

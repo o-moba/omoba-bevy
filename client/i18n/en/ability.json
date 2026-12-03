@@ -1,6 +1,6 @@
 {
-  "ability.shield_bash.name": "Shield Bash",
-  "ability.shield_bash.desc": "Slams the selected enemy at close range.",
+  "ability.shield_bash.name": "Guard Bash",
+  "ability.shield_bash.desc": "Bashes the selected enemy from a guarded stance at close range.",
   "ability.battle_rally.name": "Battle Rally",
   "ability.battle_rally.desc": "Steels yourself, restoring health.",
   "ability.heroic_strike.name": "Heroic Strike",

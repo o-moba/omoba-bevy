@@ -1058,10 +1058,19 @@ pub(super) fn sync_player_animation_state(
             .as_ref()
             .map_or(&[][..], |g| g.skill_effects.as_slice());
         let owner_id = id.unwrap_or(0);
+        let loadout = loadout.and_then(|loadout| loadout.0.as_ref());
+        let aram = game_state.as_ref().is_some_and(|game| game.is_aram());
+        let equipped = loadout.is_some_and(|loadout| loadout.recipe.is_some());
+        let timed_release = class.and_then(|class| {
+            shared::aram::timed_attack_release_secs(class.0, action.slot, aram, equipped)
+        });
+        let interrupted_strike = timed_release.is_some()
+            && class.is_some_and(|class| class.0 == shared::HeroClass::Warrior)
+            && loadout.is_some_and(|loadout| loadout.stun_remaining_secs > 0.0);
         let kit = skill_profiles
             .as_deref()
             .zip(class)
-            .map(|(registry, class)| (registry, class.0, loadout.and_then(|l| l.0.as_ref())));
+            .map(|(registry, class)| (registry, class.0, loadout));
         // The hero's own telegraph, whatever action it has accepted since.
         let own_cue = kit.and_then(|(registry, class, loadout)| {
             crate::skill_presentation::own_windup_cue(registry, class, loadout, owner_id, effects)
@@ -1083,24 +1092,14 @@ pub(super) fn sync_player_animation_state(
                 owner: owner_id,
                 effects,
             })?;
-            if game_state.as_ref().is_some_and(|game| game.is_aram())
-                && let Some(release) = shared::aram::attack_release_secs(class, action.slot)
-            {
-                plan.start = 0.0;
+            if let Some(release) = timed_release {
                 if class == shared::HeroClass::Ranger {
                     // The held bow poses both hands over this aiming base.
                     plan.motion = "aim_loose_r".into();
+                    plan.start = 0.0;
                     plan.rate = 0.55 / (release + 0.18);
                 } else {
-                    // Fit the authored contact key to the authoritative strike.
-                    let (motion, contact) = match action.slot {
-                        0 => ("two_hand_push", 0.1),
-                        2 => ("slash_down", 0.165),
-                        3 => ("cleave_slam", 0.3),
-                        _ => ("slash_rising", 0.125),
-                    };
-                    plan.motion = motion.into();
-                    plan.rate = contact / release;
+                    plan.fit_contact(release);
                 }
             }
             Some(plan)
@@ -1223,6 +1222,7 @@ pub(super) fn sync_player_animation_state(
                 && (own_hold || binding.unseen_hold_secs < UNSEEN_HOLD_SECS);
             let cancelled = held && !holding && !matches!(telegraph, Telegraph::Start(_));
             let finished = cancelled
+                || interrupted_strike
                 || (!holding
                     && active.is_none_or(|active| {
                         active.is_finished()
@@ -1233,7 +1233,7 @@ pub(super) fn sync_player_animation_state(
             // The accepted edge of a telegraphed skill plays nothing by itself, and an
             // action accepted during a held windup does not take the body from it.
             let mut confirmed_action = action;
-            if own_hold || (requires_phase && plan.is_none()) {
+            if own_hold || interrupted_strike || (requires_phase && plan.is_none()) {
                 confirmed_action.kind = shared::PlayerActionKind::None;
             }
             let mut restart = binding.playback.advance(
@@ -1243,10 +1243,10 @@ pub(super) fn sync_player_animation_state(
                 finished,
                 |state| set.available(state),
             );
-            if !live || cancelled {
+            if !live || cancelled || interrupted_strike {
                 binding.skill_motion = None;
             }
-            if live {
+            if live && !interrupted_strike {
                 let seen = matches!(telegraph, Telegraph::Start(_));
                 let started = match telegraph {
                     Telegraph::Start(cue) => Some(Some(cue)),

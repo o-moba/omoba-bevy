@@ -1,5 +1,6 @@
 //! The same bone attachment path serves packaged and SDK-imported handhelds.
 mod aram_bow;
+mod warrior_trail;
 pub(crate) use aram_bow::AramBow;
 
 use crate::skill_presentation::cast::CastKey;
@@ -52,6 +53,13 @@ impl Plugin for HeldWeaponsPlugin {
             .add_systems(
                 PostUpdate,
                 emit_muzzle.after(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
+                warrior_trail::emit
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .before(crate::game_vfx::VfxPresentation),
             );
     }
 }
@@ -181,6 +189,9 @@ fn sync_held_weapons(
         ));
         if let Some(bow) = bow {
             attachment.insert(bow);
+        }
+        if let Some(trail) = warrior_trail::Trail::for_prop(&def.id) {
+            attachment.insert(trail);
         }
     }
 }
@@ -358,6 +369,7 @@ struct ActionTime {
     age: f32,
     rotor: f32,
     muzzle_sequence: u64,
+    warrior_contact: Option<f32>,
 }
 
 impl ActionTime {
@@ -387,17 +399,22 @@ fn track_actions(
 ) {
     let aram = game.as_ref().is_some_and(|game| game.is_aram());
     let tracked = |class| {
-        class == shared::HeroClass::Wildspark || (aram && class == shared::HeroClass::Ranger)
+        matches!(
+            class,
+            shared::HeroClass::Warrior | shared::HeroClass::Wildspark
+        ) || (aram && class == shared::HeroClass::Ranger)
     };
     let able = |class,
                 loadout: Option<&crate::net::PlayerLoadout>,
                 stats: Option<&crate::combat::CombatStats>| {
         tracked(class)
             && stats.is_none_or(|stats| stats.is_alive())
-            && !(class == shared::HeroClass::Ranger
-                && loadout
-                    .and_then(|l| l.0.as_ref())
-                    .is_some_and(|l| l.stun_remaining_secs > 0.0))
+            && !(matches!(
+                class,
+                shared::HeroClass::Ranger | shared::HeroClass::Warrior
+            ) && loadout
+                .and_then(|l| l.0.as_ref())
+                .is_some_and(|l| l.stun_remaining_secs > 0.0))
     };
     actions.0.retain(|entity, _| {
         actors
@@ -415,6 +432,7 @@ fn track_actions(
             age: 10.0,
             rotor: 0.0,
             muzzle_sequence: action.sequence,
+            warrior_contact: None,
         });
         let delta = if aram && class.0 == shared::HeroClass::Ranger {
             // The local authority caps an offline simulation frame at 100 ms.
@@ -425,6 +443,7 @@ fn track_actions(
         state.age = (state.age + delta).min(10.0);
         if action.sequence != state.sequence {
             state.sequence = action.sequence;
+            state.warrior_contact = None;
             if action.kind == shared::PlayerActionKind::None {
                 state.slot = u8::MAX;
                 state.skill = None;
@@ -432,8 +451,14 @@ fn track_actions(
                 state.muzzle_sequence = action.sequence;
                 continue;
             }
+            let loadout = loadout.and_then(|loadout| loadout.0.as_ref());
+            let equipped = loadout.is_some_and(|loadout| loadout.recipe.is_some());
             state.slot = action.slot;
-            state.skill = CastKey::of(class.0, loadout.and_then(|l| l.0.as_ref()), action.slot)
+            if class.0 == shared::HeroClass::Warrior {
+                state.warrior_contact =
+                    shared::aram::timed_attack_release_secs(class.0, action.slot, aram, equipped);
+            }
+            state.skill = CastKey::of(class.0, loadout, action.slot)
                 .and_then(CastKey::skill)
                 .and_then(|key| key.modular());
             state.age = 0.0;
@@ -688,6 +713,7 @@ mod tests {
             age,
             rotor: 1.25,
             muzzle_sequence: 1,
+            warrior_contact: None,
         }
     }
 

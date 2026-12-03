@@ -674,6 +674,40 @@ fn a_recast_edge_plays_the_recast_clip() {
     assert_eq!(recasts, 8);
 }
 
+#[test]
+fn warrior_contacts_use_the_authored_pose_at_the_server_release_time() {
+    use shared::{BASIC_ATTACK_ACTION_SLOT, HeroClass};
+    let registry = profiles();
+    let library = crate::humanoid::SharedHumanoidMotion::embedded().unwrap();
+    for aram in [false, true] {
+        for (slot, clip) in [
+            (BASIC_ATTACK_ACTION_SLOT, "slash_rising"),
+            (0, "two_hand_push"),
+            (2, "slash_down"),
+            (3, "cleave_slam"),
+        ] {
+            let release =
+                shared::aram::timed_attack_release_secs(HeroClass::Warrior, slot, aram, false)
+                    .unwrap();
+            let mut cue = motion_plan(&MotionInputs {
+                registry: &registry,
+                class: HeroClass::Warrior,
+                loadout: None,
+                slot,
+                sequence: 1,
+                recast: false,
+                owner: 1,
+                effects: &[],
+            })
+            .unwrap();
+            cue.fit_contact(release);
+            assert_eq!(cue.motion, clip);
+            assert_eq!(cue.start, 0.0);
+            assert!((library.contact(clip).unwrap() / cue.rate - release).abs() < 1e-5);
+        }
+    }
+}
+
 /// AC12 as the engine plays it: every clip that starts on an accepted edge of the final
 /// data shows its contact pose within 0.15 s, measured on the cue the plan returns and not
 /// on the fields of the row. A cue that is held starts no contact: it waits for a telegraph.
@@ -1158,7 +1192,7 @@ fn the_origin_fingerprint_is_fnv_1a_of_the_packaged_bytes() {
 
 #[test]
 fn identity_reads_motion_family_body_and_impact() {
-    use signature::{BodyLead, BodySig, ImpactSig, ProjectileBody};
+    use signature::{BodyLead, BodySig, ImpactSig};
     assert_eq!(signature::motion_family("slash_down_m"), "slash_down");
     assert_eq!(signature::motion_family("slash_rising_m"), "slash_rising");
     assert_eq!(signature::motion_family("aim_loose_r"), "cast_thrust_r");
@@ -1213,16 +1247,17 @@ fn identity_reads_motion_family_body_and_impact() {
             lead: vocab::ParticleShape::Glow
         }
     );
-    // A legacy projectile is read from the cosmetics file, whatever the row says.
+    // The packaged Warrior strike has a local cast accent, with no thrown body.
+    let strike = signature::identity(&profiles(), &projectiles, "heroic_strike").unwrap();
     assert_eq!(
-        identity("heroic_strike").body,
-        BodySig::Projectile {
-            body: ProjectileBody::Form(vocab::ProjectileForm::Wavefront),
-            silhouette: Some(vocab::Silhouette::Crescent),
-            presentation: vocab::ProjectilePresentation::Wave,
+        strike.body,
+        BodySig::Choreography {
+            pattern: vocab::AccentPattern::RisingMotes,
+            lead: Some(vocab::ParticleShape::Slash),
+            movement: None,
         }
     );
-    assert_eq!(identity("heroic_strike").motion, "slash_down");
+    assert_eq!(strike.motion, "slash_down");
     // A prop is named by its model, and a skill that deals no damage has no impact.
     assert_eq!(
         identity("guiding_lantern").body.key(),
@@ -1473,7 +1508,7 @@ fn budget_from_data() {
         draw_registry(&profiles()),
         Drawn {
             accents: 68 + 14,
-            silent_accents: 1,
+            silent_accents: 2,
             recasts: 7,
             areas: 3,
             moves: 10,
