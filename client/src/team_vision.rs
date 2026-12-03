@@ -3,6 +3,7 @@
 use crate::{
     camera::MainCamera,
     maps::MapLayout,
+    minimap::{MinimapProjection, MinimapProjectionSet},
     net::{GameState, GameStateSnapshot},
     sprite::PlayerVisualMode,
 };
@@ -55,7 +56,9 @@ impl Plugin for TeamVisionPlugin {
                     update_world_mask
                         .after(bevy::camera::CameraUpdateSystems)
                         .after(bevy::transform::TransformSystems::Propagate),
-                    update_minimap_mask,
+                    update_minimap_mask
+                        .after(MinimapProjectionSet)
+                        .before(bevy::ui::UiSystems::Layout),
                 ),
             );
     }
@@ -74,6 +77,7 @@ pub(crate) struct VisionPresentation {
     minimap_elapsed: f32,
     minimap_identity: Option<(u64, u64)>,
     minimap_bounds: Option<(Vec2, Vec2)>,
+    minimap_projection: MinimapProjection,
 }
 #[derive(Component)]
 struct FogOverlay;
@@ -267,6 +271,7 @@ fn setup(
         minimap_elapsed: UPDATE_SECS,
         minimap_identity: None,
         minimap_bounds: None,
+        minimap_projection: MinimapProjection::default(),
     });
     commands.spawn((
         Name::new("Team fog of war"),
@@ -766,6 +771,7 @@ fn update_minimap_mask(
     game: Option<Res<GameStateSnapshot>>,
     mut art: ResMut<VisionPresentation>,
     layout: Res<MapLayout>,
+    projection: Option<Res<MinimapProjection>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     if !art.active {
@@ -778,9 +784,11 @@ fn update_minimap_mask(
     art.minimap_elapsed += time.delta_secs();
     let identity = (game.meta.server_epoch, game.meta.match_id);
     let bounds = (layout.min, layout.max);
+    let projection = projection.as_deref().copied().unwrap_or_default();
     if art.minimap_elapsed < UPDATE_SECS
         && art.minimap_identity == Some(identity)
         && art.minimap_bounds == Some(bounds)
+        && art.minimap_projection == projection
     {
         return;
     }
@@ -798,7 +806,7 @@ fn update_minimap_mask(
                 (x as f32 + 0.5) / MAP_SIZE as f32,
                 (y as f32 + 0.5) / MAP_SIZE as f32,
             );
-            let p = crate::minimap::minimap_uv_to_world(*layout, uv);
+            let p = projection.world_xz(*layout, uv);
             let i = ((y * MAP_SIZE + x) * 4) as usize;
             data[i..i + 4].copy_from_slice(&[
                 4,
@@ -811,6 +819,7 @@ fn update_minimap_mask(
     art.minimap_elapsed = 0.;
     art.minimap_identity = Some(identity);
     art.minimap_bounds = Some(bounds);
+    art.minimap_projection = projection;
 }
 #[cfg(test)]
 mod tests {
@@ -991,7 +1000,7 @@ mod tests {
         assert!(alphas.windows(2).all(|p| p[0] <= p[1]));
     }
     #[test]
-    fn moving_camera_refreshes_only_world_mask_until_minimap_update_is_due() {
+    fn minimap_fog_refreshes_on_rotation_without_waiting_for_the_next_update() {
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
 
         let mut app = App::new();
@@ -1036,6 +1045,7 @@ mod tests {
             minimap_elapsed: UPDATE_SECS,
             minimap_identity: None,
             minimap_bounds: None,
+            minimap_projection: MinimapProjection::default(),
         });
         let camera = world
             .spawn((
@@ -1059,7 +1069,7 @@ mod tests {
 
         app.update();
         let pixel = ((MAP_SIZE / 2 * MAP_SIZE + MAP_SIZE / 2) * 4 + 3) as usize;
-        let alpha = |app: &App| {
+        let alpha = |app: &App, pixel: usize| {
             app.world()
                 .resource::<Assets<Image>>()
                 .get(&minimap)
@@ -1068,7 +1078,7 @@ mod tests {
                 .as_ref()
                 .unwrap()[pixel]
         };
-        assert_eq!(alpha(&app), 0);
+        assert_eq!(alpha(&app, pixel), 0);
         app.world_mut()
             .resource_mut::<GameStateSnapshot>()
             .vision
@@ -1081,16 +1091,47 @@ mod tests {
             .insert(GlobalTransform::from(
                 Transform::from_xyz(10.0, 30.0, 30.0).looking_at(Vec3::ZERO, Vec3::Y),
             ));
-        let original_alpha = alpha(&app);
+        let original_alpha = alpha(&app, pixel);
         app.update();
         assert_eq!(app.world().resource::<VisionPresentation>().updates, 2);
-        assert_eq!(alpha(&app), original_alpha);
+        assert_eq!(alpha(&app, pixel), original_alpha);
 
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_millis(80));
         app.update();
-        assert!(alpha(&app) > 150);
+        assert!(alpha(&app, pixel) > 150);
+
+        let layout = MapLayout::aram();
+        let camera = GlobalTransform::from(
+            Transform::from_xyz(-31.0, 33.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        );
+        let projection = MinimapProjection::from_camera(&camera);
+        let (x, y) = (MAP_SIZE * 3 / 4, MAP_SIZE * 3 / 10);
+        let uv = (Vec2::new(x as f32, y as f32) + Vec2::splat(0.5)) / MAP_SIZE as f32;
+        let pixel = ((y * MAP_SIZE + x) * 4 + 3) as usize;
+        app.insert_resource(layout)
+            .world_mut()
+            .resource_mut::<GameStateSnapshot>()
+            .vision
+            .as_mut()
+            .unwrap()
+            .sources
+            .push(VisionSource {
+                position: projection.world_xz(layout, uv).to_array(),
+                radius: 4.0,
+            });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::ZERO);
+        app.update();
+        assert!(alpha(&app, pixel) > 150);
+
+        // The pixel follows the same sight source immediately as the minimap
+        // rotates, even without a new snapshot or a periodic refresh.
+        app.insert_resource(projection);
+        app.update();
+        assert_eq!(alpha(&app, pixel), 0);
     }
     #[test]
     fn projected_ground_roundtrip_matches_camera_ray_and_orbit() {
