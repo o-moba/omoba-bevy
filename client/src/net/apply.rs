@@ -1637,7 +1637,8 @@ mod tests {
                 Some(Team::Blue)
             );
             let transform = app.world().get::<Transform>(camera_entity).unwrap();
-            let expected = spawn + battlefield_offset(layout, state.zoom, Team::Blue);
+            let expected =
+                spawn + battlefield_offset(layout, state.zoom, Team::Blue, state.causeway);
             assert!(transform.translation.abs_diff_eq(expected, 0.001));
             assert!(transform.forward().dot((spawn - expected).normalize()) > 0.999);
         }

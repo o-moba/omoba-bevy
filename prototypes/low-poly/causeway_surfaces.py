@@ -7,7 +7,7 @@ import random
 import struct
 from collections import defaultdict
 
-from causeway_textures import LANE_HALF_LENGTH, LANE_HALF_WIDTH, surface_maps
+from causeway_textures import BRIDGE_HALF_DECK, LANE_HALF_LENGTH, LANE_HALF_WIDTH, surface_maps
 
 
 def linear_rgb(hex_color):
@@ -78,26 +78,7 @@ def cross(a, b):
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def center_bridge(document, terrain):
-    """Align the baked bridge assembly with the native lane midpoint."""
-    parts = [
-        document["nodes"][i] for i in terrain
-        if document["nodes"][i]["name"].split(".", 1)[0] in {"Bridge apron", "Bridge stone", "Bridge curb"}
-    ]
-    if not parts:
-        raise ValueError("Missing the authored Shard Causeway bridge")
-    extents = []
-    for part in parts:
-        x = part.get("translation", [0, 0, 0])[0]
-        for primitive in document["meshes"][part["mesh"]]["primitives"]:
-            positions = document["accessors"][primitive["attributes"]["POSITION"]]
-            extents.append((x + positions["min"][0], x + positions["max"][0]))
-    midpoint = (min(low for low, _ in extents) + max(high for _, high in extents)) / 2
-    for part in parts:
-        part.setdefault("translation", [0, 0, 0])[0] -= midpoint
-
-
-def surface_coordinates(document, binary, primitive, style, x_offset):
+def surface_coordinates(document, binary, primitive, style):
     positions = primitive_vectors(document, binary, primitive)
     if style == "grass":
         return [(x / 7.2, z / 7.2) for x, _, z in positions], None
@@ -105,22 +86,25 @@ def surface_coordinates(document, binary, primitive, style, x_offset):
     normals = primitive_vectors(document, binary, primitive, "NORMAL")
     half_x, half_z = {
         "stone": (LANE_HALF_LENGTH, LANE_HALF_WIDTH),
-        "bridge": (1.79, 3.18),
+        "bridge": (BRIDGE_HALF_DECK, 3.44),
     }[style]
     uv, tangents = [], []
     for (x, y, z), normal in zip(positions, normals):
         if abs(normal[1]) >= .5:
-            u = (x + x_offset + half_x) / (2 * half_x)
+            u = (x + half_x) / (2 * half_x)
             v = (z + half_z) / (2 * half_z)
             u_dir, v_dir = (1, 0, 0), (0, 0, 1)
         elif abs(normal[2]) > abs(normal[0]):
-            u = (x + x_offset + half_x) / (2 * half_x)
+            u = (x + half_x) / (2 * half_x)
             v = .12 + y * .65
             u_dir, v_dir = (1, 0, 0), (0, 1, 0)
         else:
             u = (z + half_z) / (2 * half_z)
             v = .12 + y * .65
             u_dir, v_dir = (0, 0, 1), (0, 1, 0)
+        if style == "bridge" and abs(normal[1]) >= .5:
+            u, v = v, u
+            u_dir, v_dir = v_dir, u_dir
         projection = dot(normal, u_dir)
         tangent = tuple(a - b * projection for a, b in zip(u_dir, normal))
         magnitude = math.sqrt(dot(tangent, tangent))
@@ -143,7 +127,6 @@ def paint_surfaces(document, binary, terrain):
              "Path inlays": "F3DAB0", "Tree stem": "493128", "Juniper": "3E651F",
              "Juniper tips": "75A041", "Honey leaves": "6C8426", "Honey tips": "A5AF3B"}
     materials = document["materials"]
-    deck = material(document, "Bridge deck", "FFFFFF")
     original = {m["name"]: i for i, m in enumerate(materials)}
     images = {}
     for style in ("grass", "stone", "bridge"):
@@ -154,7 +137,7 @@ def paint_surfaces(document, binary, terrain):
     for name, style in treatments.items():
         # Duplicate shared originals to preserve the four live structure scenes.
         authored = original[name]
-        destination = deck
+        destination = authored
         if name != "Bridge deck":
             destination = len(materials)
             materials.append(copy.deepcopy(materials[authored]))
@@ -175,14 +158,11 @@ def paint_surfaces(document, binary, terrain):
         node = document["nodes"][node_index]
         for primitive in document["meshes"][node["mesh"]]["primitives"]:
             name = materials[primitive["material"]]["name"]
-            if node["name"].startswith("Bridge stone."):
-                name = "Bridge deck"
             if name not in treatments:
                 if name in tinted:
                     primitive["material"] = tinted[name]
                 continue
-            x_offset = node.get("translation", [0, 0, 0])[0]
-            uv, tangents = surface_coordinates(document, binary, primitive, treatments[name], x_offset)
+            uv, tangents = surface_coordinates(document, binary, primitive, treatments[name])
             primitive["material"] = painted[name]
             primitive["attributes"]["TEXCOORD_0"] = add_accessor(document, binary, uv, "VEC2")
             if tangents is not None:
@@ -285,42 +265,13 @@ class Masonry:
         return primitives
 
 
-def add_shore_stones(document, binary, terrain, shapes, materials, rng):
-    river, = [document["nodes"][i] for i in terrain if document["nodes"][i]["name"].startswith("Mint river.")]
-    primitive, = document["meshes"][river["mesh"]]["primitives"]
-    outline = primitive_vectors(document, binary, primitive)
-    for side in (-1, 1):
-        bank = sorted((z, x) for x, _, z in outline if x * side > 0)
-        for (z0, x0), (z1, x1) in zip(bank, bank[1:]):
-            count = max(1, round((z1 - z0) * 2.55))
-            for n in range(count):
-                weight = (n + rng.uniform(.15, .85)) / count
-                z = z0 + (z1 - z0) * weight
-                if abs(z) < 3.86 or abs(z) > 10.54:
-                    continue
-                x = x0 + (x1 - x0) * weight
-                shelf = math.sin(z * 2.2 + side * 3.1) + math.sin(z * .71)
-                reach = rng.uniform(.11, .35)
-                if shelf > .24:
-                    width = rng.uniform(.30, .53)
-                    shapes.rock(x + side * reach, z, width, rng.uniform(.27, .59),
-                                rng.uniform(.23, .45), materials, rng, base=-.045)
-                    if n % 3 == 0 and abs(z) < 9.6:
-                        shapes.rock(x - side * .24, z + .12, width * .62, .27, .18,
-                                    materials, rng, base=-.060)
-                else:
-                    width = rng.uniform(.12, .24)
-                    shapes.rock(x + side * reach * 1.57, z, width, rng.uniform(.16, .39),
-                                rng.uniform(.08, .19), materials, rng, base=-.028)
-
-
-def detail_masonry(document, binary, terrain):
+def detail_masonry(document, binary, terrain, bank_x):
     brass = material(document, "Causeway / inlaid brass", "D0A24D", "493211")
     ivory = material(document, "Causeway / worn ivory enamel", "E5CFAD")
     slate = material(document, "Causeway / cut slate", "596064")
     edge = material(document, "Causeway / slate edges", "78817D")
     layers = (
-        ("wet stone", "374A51"), ("granite", "666A75"), ("granite bevel", "949198"),
+        ("weathered rock", "374A51"), ("granite", "666A75"), ("granite bevel", "949198"),
         ("dark stratum", "4D505F"), ("dense moss", "55654A"), ("warm lichen", "7C8669"),
     )
     stone_layers = tuple(material(document, f"Causeway / {name}", color) for name, color in layers)
@@ -330,13 +281,11 @@ def detail_masonry(document, binary, terrain):
     for side in (-1, 1):
         for flank in (-1, 1):
             z = flank * 2.99
-            shapes.stroke(brass, (side * 1.96, z), (side * 23.62, z), .045, .039)
+            shapes.stroke(brass, (side * 4.86, z), (side * 23.62, z), .045, .039)
             for x in (5.3, 6.0, 6.7, 7.4, 8.1, 9.0, 10.1, 11.1, 15.0, 16.1, 17.2, 20.5, 21.6):
                 z = flank * 2.61
                 shapes.stroke(ivory, (side * (x - .14), z), (side * (x + .14), z), .065, .044)
-            x, z = side * 1.64, flank * 3.21
-            shapes.post(x, z, [(.40, .127), (.429, .122), (.436, .082)], [brass, brass, amber])
-            for position in (2.55, 8.2, 16.7):
+            for position in (5.02, 8.2, 16.7):
                 x, z = side * position, flank * 3.56
                 shapes.post(x, z, [(-.04, .23), (.075, .23), (.14, .172), (.24, .135),
                                    (1.03, .098), (1.075, .119), (1.28, .119), (1.32, .155),
@@ -357,23 +306,7 @@ def detail_masonry(document, binary, terrain):
                     if i % 10 not in (0, 1):
                         shapes.stroke(brass, a, b, width, .044)
 
-    for z in (-2.88, 2.88):
-        shapes.stroke(shade, (-1.76, z), (1.76, z), .13, .210)
-        shapes.stroke(brass, (-1.76, z), (1.76, z), .044, .214)
-        for n in range(14):
-            x = (n - 6.5) * .252
-            shapes.stroke(edge, (x - .024, z), (x + .024, z), .037, .219)
-    for z in (-2.53, 2.53):
-        for x in (-1.42, -.71, .71, 1.42):
-            shapes.stroke(ivory, (x - .10, z * .90), (x + .025, z * .85), .041, .211)
-            shapes.stroke(ivory, (x + .025, z * .85), (x + .12, z * .90), .041, .211)
-    for scale in (1.0, .51):
-        triangle = [(x * scale, z * scale) for x, z in ((2.2 / 3, 0), (-1.1 / 3, .70), (-1.1 / 3, -.70))]
-        for a, b in zip(triangle, triangle[1:] + triangle[:1]):
-            shapes.stroke(ivory, a, b, .067, .214)
-
     rng = random.Random(85)
-    add_shore_stones(document, binary, terrain, shapes, stone_layers, rng)
     clusters = ((-2.63, -5.85, 1.32), (2.90, -5.21, 1.50), (-2.67, 5.66, 1.41),
                 (3.30, 5.36, 1.36), (-7.00, -4.57, 1.44), (7.82, 4.66, 1.39),
                 (-3.42, 8.40, 1.24), (2.76, -8.33, 1.22),
@@ -383,17 +316,17 @@ def detail_masonry(document, binary, terrain):
         for dx, dz, factor in ((0, .17, 1), (-.76, .28, .68), (.75, .41, .47),
                                (.34, -.47, .61), (-.51, -.42, .37), (-1.07, .71, .30)):
             r = size * factor
-            shapes.rock(x + dx * size, z + flank * dz, r, r * .79,
+            depth = z + flank * dz
+            side = -1 if x < 0 else 1
+            center = side * max(side * (x + dx * size), side * bank_x(side, depth) + .56 * r)
+            shapes.rock(center, depth, r, r * .79,
                         r * rng.uniform(.82, 1.17), stone_layers, rng)
 
-    name = "Causeway / bridge inlays and bank masonry"
+    put_masonry(document, binary, terrain, "Causeway / approach inlays and verge masonry", shapes)
+
+
+def put_masonry(document, binary, terrain, name, shapes):
     mesh = len(document["meshes"])
     document["meshes"].append({"name": name, "primitives": shapes.export(document, binary)})
     terrain.append(len(document["nodes"]))
     document["nodes"].append({"name": name, "mesh": mesh})
-
-
-def add_causeway_surfaces(document, binary, terrain):
-    center_bridge(document, terrain)
-    paint_surfaces(document, binary, terrain)
-    detail_masonry(document, binary, terrain)

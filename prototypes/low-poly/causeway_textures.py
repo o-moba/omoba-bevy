@@ -8,7 +8,8 @@ import zlib
 
 
 LANE_HALF_LENGTH = 24.2
-LANE_HALF_WIDTH = 3.13
+LANE_HALF_WIDTH = 3.20
+BRIDGE_HALF_DECK = 4.42
 
 
 def smooth(low, high, value):
@@ -115,11 +116,11 @@ def make_wood():
             knot += 1 - smooth(.17, 1.12, d / size)
             lateral += (u - x) * .45 * max(0.0, 1 - d / (size * 1.85))
         fiber_line = (.5 + .5 * math.sin(lateral * math.tau * 155 + 2 * slow)) ** 6
-        thin_seam = smooth(.009, .033, abs(u * 8 - round(u * 8)))
+        thin_seam = smooth(.009, .033, abs(u * 16 - round(u * 16)))
         seam = thin_seam * (.87 + .13 * smooth(.0, .45, abs(v - .5) + slow * .65))
         shade = (6 * slow + 19 * worn + 13 * pores - 16 * fiber_line - 21 * knot
                  - 28 * (1 - seam))
-        tint = plank_tints[int(u * 8) % len(plank_tints)]
+        tint = plank_tints[int(u * 16) % len(plank_tints)]
         color = tuple((c + shade) * tint for c in (84, 73, 64))
         height = .009 * pores + .013 * seam + .004 * worn - .006 * knot - .003 * fiber_line
         return color, height, 164 + 58 * pores + 22 * (1 - seam), 184 + 71 * seam
@@ -173,7 +174,7 @@ def surface_maps(style):
     # actual surface dimensions after the board's 2.5x horizontal scale.
     meters_u, meters_v = {
         "stone": (2 * LANE_HALF_LENGTH * 2.5, 2 * LANE_HALF_WIDTH * 2.5),
-        "bridge": (3.58 * 2.5, 6.36 * 2.5),
+        "bridge": (6.88 * 2.5, 2 * BRIDGE_HALF_DECK * 2.5),
     }[style]
     tangent_u, tangent_v = width / (2 * meters_u), height / (2 * meters_v)
     for y in range(height):

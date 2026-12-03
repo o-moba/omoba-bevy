@@ -95,6 +95,7 @@ impl Plugin for CombatPlugin {
         .add_systems(
             PostUpdate,
             (standard::draw_minimap_aim, standard::draw_minimap_traps)
+                .after(crate::minimap::MinimapProjectionSet)
                 .before(bevy::ui::UiSystems::Layout),
         )
         .add_ui_action::<hotbar::HotbarAction>()

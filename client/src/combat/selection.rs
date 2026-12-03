@@ -164,7 +164,7 @@ pub(super) fn select_target_system(
         let blocked = ui_interactions.iter().any(|i| *i != Interaction::None)
             || minimap_nav
                 .as_ref()
-                .is_some_and(|n| n.consumed_primary_click);
+                .is_some_and(|n| n.consumed_pointer_press);
         if blocked {
             return;
         }

@@ -4,7 +4,10 @@
 import json
 from pathlib import Path
 
-from causeway_surfaces import add_causeway_surfaces, linear_rgb
+from causeway_bridge import add_causeway_bridge
+from causeway_chasm import add_causeway_chasm, bank_x
+from causeway_mist import add_causeway_mist
+from causeway_surfaces import detail_masonry, linear_rgb, paint_surfaces
 from export_vrm import CHUNK_HEADER, GLB_HEADER, read_glb
 from flowering_scenery import add_flowering_scenery
 
@@ -65,8 +68,12 @@ def build():
 
     terrain = [i for i in roots if i not in live]
     binary = bytearray(binary)
-    add_causeway_surfaces(source, binary, terrain)
-    binary = add_flowering_scenery(source, binary, terrain)
+    add_causeway_bridge(source, binary, terrain)
+    paint_surfaces(source, binary, terrain)
+    add_causeway_chasm(source, binary, terrain)
+    detail_masonry(source, binary, terrain, bank_x)
+    add_causeway_mist(source, binary, terrain)
+    binary = add_flowering_scenery(source, binary, terrain, bank_x)
     for prefix, name, x, width, _ in STRUCTURES:
         color, kind = prefix.split(" ")
         footprint = f"{kind} stone footprint • {color.lower()}"
