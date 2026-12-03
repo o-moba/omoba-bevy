@@ -277,8 +277,10 @@ def encode(buf, target, temp, ffmpeg):
         w.writeframes(pcm_normalized(buf).tobytes())
     # `+bitexact` on the output also fixes the Ogg stream serial, so one encoder build
     # writes the same bytes on every run.
+    # Keep the broadband blade swing well above the packaged fidelity floor.
+    quality = '8' if target.stem == 'blade_swing' else '4'
     subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-fflags', '+bitexact',
-                    '-i', str(source), '-map_metadata', '-1', '-c:a', 'libvorbis', '-q:a', '4',
+                    '-i', str(source), '-map_metadata', '-1', '-c:a', 'libvorbis', '-q:a', quality,
                     '-flags:a', '+bitexact', '-fflags', '+bitexact', str(target)], check=True)
 
 
