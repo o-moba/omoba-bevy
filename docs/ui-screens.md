@@ -170,6 +170,7 @@ Harness: `client/src/qa/frontend_qa/party.rs`; server: none; env: `OMOBA_PARTY_Q
 - `client/src/qa/team_vision_qa.rs`: brush visibility, not UI
 - `client/src/qa/targeting_qa.rs`: targeting proof (in-world markers), not UI screens
 - `client/src/qa/combat_qa.rs`: projectile/impact proof, not UI
+- `client/src/qa/vfx_occupancy.rs`: Opt-in JSONL telemetry for live and delayed particle slots and replicated skill-effect counts (OMOBA_VFX_OCCUPANCY_QA_FILE).
 - `client/src/qa/forest_pickup_qa.rs`: forest pickups, not UI
 - `client/src/qa/navigation_qa.rs`: minimap routing proof, not UI screens
 - `client/src/qa/demo_qa.rs`: demo video director, not screenshots
