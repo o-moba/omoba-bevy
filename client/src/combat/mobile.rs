@@ -90,10 +90,7 @@ pub(super) fn mobile_cast_system(
     mut pending: ResMut<PendingCast>,
     mut feedback: ResMut<ActionFeedback>,
     mut commands: MessageWriter<NetworkCommand>,
-    (world, game): (
-        super::aim_preview::AimWorld,
-        Option<Res<crate::net::GameStateSnapshot>>,
-    ),
+    world: super::aim_preview::AimWorld,
 ) {
     let Some(mobile) = mobile.as_deref_mut().filter(|mobile| mobile.enabled) else {
         return;
@@ -175,12 +172,7 @@ pub(super) fn mobile_cast_system(
         let Ok((camera, camera_transform)) = camera.single() else {
             return;
         };
-        let range = shared::aram::cast_range(
-            class,
-            definition,
-            prog.ranks[intent.slot].max(1),
-            game.as_ref().is_some_and(|game| game.is_aram()),
-        );
+        let range = shared::scaled_cast_range(definition, prog.ranks[intent.slot].max(1));
         let pick = if intent.aim.is_none() && target.selected_entity.is_some() {
             // An explicit lock wins even when currently out of range. The skill
             // resolver reports that range error instead of hitting another foe.
@@ -190,6 +182,7 @@ pub(super) fn mobile_cast_system(
                 transform.translation,
                 *team,
                 range,
+                shared::aram::is_warrior_contact_skill(definition),
                 intent.aim,
                 &candidates,
                 &validity,
@@ -369,6 +362,7 @@ pub(crate) fn mobile_assisted_target(
     position: Vec3,
     team: Team,
     range: f32,
+    target_surface: bool,
     aim: Option<Vec2>,
     candidates: &TargetCandidates,
     validity: &crate::targeting::TargetValidity,
@@ -393,6 +387,11 @@ pub(crate) fn mobile_assisted_target(
             return;
         }
         let distance = position.xz().distance(p.xz());
+        let range = if target_surface {
+            range + validity.radius(entity, id)
+        } else {
+            range
+        };
         if distance > range {
             return;
         }

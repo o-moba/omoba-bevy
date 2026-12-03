@@ -378,6 +378,7 @@ fn fresh_level_one_heroes_can_clear_three_camps_with_basic_attacks_and_unlocked_
     ] {
         let start = Instant::now();
         let (mut world, addr) = player_fixture(class, start);
+        let mut combat_log = crate::combat_feedback::CombatLog::default();
         let mut tick = 0_u64;
         for id in [9_001, 9_005, 9_003] {
             let anchor = world.neutrals[&id].anchor;
@@ -392,6 +393,11 @@ fn fresh_level_one_heroes_can_clear_three_camps_with_basic_attacks_and_unlocked_
             while world.neutrals[&id].state.hp > 0.0 && tick - fight_start < 300 {
                 tick += 1;
                 let now = start + Duration::from_millis(100 * tick);
+                // Complete earlier windups before starting this frame's next input.
+                crate::tick::skills(&mut world, &mut combat_log, now, 0.1);
+                if world.neutrals[&id].state.hp <= 0.0 {
+                    break;
+                }
                 let hero = &mut world.players.get_mut(&addr).unwrap().hero;
                 hero.mana = (hero.mana + MANA_REGEN_PER_SECOND * 0.1).min(hero.max_mana);
                 handle_basic_attack_request(&mut world, addr, target, tick, now);

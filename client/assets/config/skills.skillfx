@@ -22,9 +22,10 @@
   "basic_attacks": {
     "warrior": {
       "motions": ["slash_rising"], "rate": 1.2,
-      "accent": { "pattern": "muzzle_flash", "shape": "slash", "count": 2, "scale": 0.7, "lifetime": 0.25, "slots": ["secondary", "accent"] },
+      "accent": { "pattern": "none", "slots": ["secondary", "accent"] },
       "impact": { "kind": "spark_fork", "count": 5, "scale": 0.8, "lifetime": 0.3, "slots": ["secondary", "accent"] },
-      "sound": { "base": "melee", "speed": 0.85, "slice": "tick", "gain": 0.55 }
+      "sound": { "base": "blade_hit", "speed": 1.05, "gain": 0.70 },
+      "swing_sound": { "base": "blade_swing", "gain": 0.65 }
     },
     "mage": {
       "motions": ["toss_underhand"], "rate": 1.2,
@@ -662,36 +663,37 @@
     "shield_bash": {
       "home": "warrior", "release": "two_hand_push", "color": [0.9, 0.64, 0.22], "hdr_gain": 3.4, "secondary": [0.55, 0.33, 0.1],
       "motion": { "rate": 1.15 },
-      "cast": { "pattern": "thrust_line", "shape": "kite", "count": 6, "scale": 1.0, "lifetime": 0.5, "slots": ["primary", "accent"] },
-      "impact": { "kind": "thud_ring", "shape": "kite", "count": 12, "scale": 1.0, "lifetime": 0.7, "slots": ["primary", "secondary"] },
+      "cast": { "pattern": "inward_gather", "shape": "glow", "count": 3, "scale": 0.6, "lifetime": 0.16, "slots": ["secondary", "accent"] },
+      "impact": { "kind": "thud_ring", "shape": "ringlet", "count": 8, "scale": 0.85, "lifetime": 0.4, "slots": ["primary", "accent"] },
       "sound": {
-        "cast": { "base": "melee", "speed": 0.85, "slice": "body", "gain": 0.8 },
-        "impact": { "base": "melee", "speed": 0.75, "slice": "tail" } }
+        "cast": { "base": "blade_swing", "speed": 1.35, "slice": "tick", "gain": 0.65 },
+        "impact": { "base": "guard_hit", "speed": 1.15, "gain": 0.78 } }
     },
     "battle_rally": {
       "home": "warrior", "release": "rally_raise", "color": [1.0, 0.62, 0.12], "hdr_gain": 4.0, "secondary": [0.55, 0.33, 0.1],
       "motion": { "rate": 0.85, "start": 0.1 },
-      "cast": { "pattern": "rising_motes", "shape": "chevron", "count": 8, "scale": 1.5, "lifetime": 0.5, "slots": ["primary", "secondary"] },
+      "cast": { "pattern": "rising_motes", "shape": "chevron", "count": 6, "scale": 1.12, "lifetime": 0.42, "slots": ["primary", "accent"] },
       "sound": {
-        "cast": { "base": "melee", "speed": 0.8, "slice": "tail", "gain": 0.7, "notes": [{ "delay_ms": 140, "speed": 0.95, "gain": 0.5 }] } }
+        "cast": { "base": "rally_cast", "gain": 0.82 },
+        "heal": { "base": "rally_heal", "gain": 0.72 } }
     },
     "heroic_strike": {
       "home": "warrior", "release": "slash_down", "color": [1.0, 0.42, 0.08], "hdr_gain": 3.4, "secondary": [0.45, 0.12, 0.0],
       "motion": { "rate": 0.85, "start": 0.12 },
-      "cast": { "pattern": "muzzle_burst", "shape": "crescent", "count": 5, "scale": 1.4, "lifetime": 0.45, "slots": ["primary", "accent"] },
-      "impact": { "kind": "slash_cut", "count": 12, "scale": 1.3, "lifetime": 0.7, "slots": ["accent", "primary"] },
+      "cast": { "pattern": "rising_motes", "shape": "slash", "count": 3, "scale": 0.65, "lifetime": 0.2, "slots": ["secondary", "accent"] },
+      "impact": { "kind": "slash_cut", "count": 9, "scale": 1.05, "lifetime": 0.47, "slots": ["accent", "primary"] },
       "sound": {
-        "cast": { "base": "melee", "speed": 0.75, "slice": "body" },
-        "impact": { "base": "melee", "speed": 0.75, "slice": "full" } }
+        "cast": { "base": "blade_swing", "speed": 0.75, "gain": 0.92 },
+        "impact": { "base": "blade_hit", "speed": 0.80, "gain": 0.88 } }
     },
     "rampage": {
-      "home": "warrior", "release": "spin_cleave", "color": [0.94, 0.13, 0.15], "hdr_gain": 2.6,
-      "motion": { "rate": 1.2 },
-      "cast": { "pattern": "arc_sweep", "shape": "arc", "count": 8, "scale": 1.25, "lifetime": 0.5, "slots": ["primary", "primary"] },
-      "impact": { "kind": "cross_cut", "count": 12, "scale": 1.6, "lifetime": 0.9, "slots": ["white", "primary"] },
+      "home": "warrior", "release": "cleave_slam", "color": [0.94, 0.13, 0.15], "hdr_gain": 2.6,
+      "motion": { "start": 0.2 },
+      "cast": { "pattern": "inward_gather", "shape": "arc", "count": 6, "scale": 0.95, "lifetime": 0.38, "slots": ["primary", "accent"] },
+      "impact": { "kind": "cross_cut", "count": 10, "scale": 1.15, "lifetime": 0.56, "slots": ["white", "primary"] },
       "sound": {
-        "cast": { "base": "melee", "speed": 0.7, "slice": "body", "notes": [{ "delay_ms": 90, "speed": 0.8, "gain": 0.8 }, { "delay_ms": 180, "speed": 0.9, "gain": 0.9 }] },
-        "impact": { "base": "melee", "speed": 0.7, "slice": "full" } }
+        "cast": { "base": "rampage_windup", "gain": 0.95 },
+        "impact": { "base": "guard_hit", "speed": 0.70, "gain": 0.98 } }
     },
     "arc_bolt": {
       "home": "mage", "release": "cast_thrust_r", "color": [0.52, 0.22, 1.0], "hdr_gain": 3.0, "secondary": [0.9, 0.95, 1.0],

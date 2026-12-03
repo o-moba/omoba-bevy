@@ -112,7 +112,7 @@ pub fn handle_basic_attack_request(
     if !matches!(world.game_state, GameState::Running) || attacker.hero.hp <= 0.0 {
         return;
     }
-    if world.aram_strikes.contains_key(&addr) {
+    if world.timed_strikes.contains_key(&addr) {
         return;
     }
     if !can_attack(attacker, now) {
@@ -293,25 +293,16 @@ mod critical_tests {
         };
         let mut damages = Vec::new();
         for request in 1..=4 {
-            handle_basic_attack_request(
-                &mut world,
-                a,
-                target,
-                request,
-                now + Duration::from_secs(request * 2),
-            );
-            assert_eq!(world.projectiles.len(), 1);
-            damages.push(world.projectiles.values().next().unwrap().damage);
+            let accepted_at = now + Duration::from_secs(request * 2);
+            handle_basic_attack_request(&mut world, a, target, request, accepted_at);
+            assert!(world.projectiles.is_empty());
             let meter = world.players[&a].economy.basic_crit_meter;
-            handle_basic_attack_request(
-                &mut world,
-                a,
-                target,
-                request,
-                now + Duration::from_secs(request * 2),
-            );
+            handle_basic_attack_request(&mut world, a, target, request, accepted_at);
             assert_eq!(world.players[&a].economy.basic_crit_meter, meter);
-            world.projectiles.clear();
+            let hits =
+                crate::aram::release_strikes(&mut world, accepted_at + Duration::from_millis(150));
+            assert_eq!(hits.len(), 1);
+            damages.push(hits[0].amount);
         }
         assert_eq!(damages[0], damages[1]);
         assert_eq!(damages[0], damages[2]);

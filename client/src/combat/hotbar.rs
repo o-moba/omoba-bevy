@@ -470,8 +470,8 @@ pub(super) fn update_skill_bar_system(
 
     let has_target = target.selected_entity.is_some();
     let aram = game.as_ref().is_some_and(|game| game.is_aram());
-    let radius = cast_target_radius(aram, &target, &validity);
     let out_of_range = |definition: &shared::AbilityDefinition, rank: u8| {
+        let radius = cast_target_radius(aram, definition, &target, &validity);
         local
             .zip(
                 target
@@ -482,7 +482,7 @@ pub(super) fn update_skill_bar_system(
                 !within_cast_range(
                     player.translation,
                     target.translation,
-                    shared::aram::cast_range(class, definition, rank, aram) + radius,
+                    shared::scaled_cast_range(definition, rank) + radius,
                 )
             })
     };
@@ -575,10 +575,11 @@ pub(super) fn update_skill_bar_system(
 
 fn cast_target_radius(
     aram: bool,
+    definition: &shared::AbilityDefinition,
     target: &TargetState,
     validity: &crate::targeting::TargetValidity,
 ) -> f32 {
-    if aram {
+    if aram || shared::aram::is_warrior_contact_skill(definition) {
         target
             .selected_entity
             .zip(target.selected_target)
@@ -674,7 +675,7 @@ pub(super) fn update_skill_tooltip(
     );
     let definition = skills.ability(SkillSlot::ALL[slot]);
     let aram = game.as_ref().is_some_and(|game| game.is_aram());
-    let radius = cast_target_radius(aram, &target, &validity);
+    let radius = cast_target_radius(aram, definition, &target, &validity);
     let out_of_range = target
         .selected_entity
         .and_then(|entity| targets.get(entity).ok())
@@ -682,7 +683,7 @@ pub(super) fn update_skill_tooltip(
             !within_cast_range(
                 position.translation,
                 target.translation,
-                shared::aram::cast_range(class, definition, rank, aram) + radius,
+                shared::scaled_cast_range(definition, rank) + radius,
             )
         });
     // Dead: read-only card, no status line.

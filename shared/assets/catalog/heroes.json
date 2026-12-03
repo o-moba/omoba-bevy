@@ -20,12 +20,12 @@
       "abilities": [
         {
           "id": "shield_bash",
-          "name": "Shield Bash",
-          "description": "Slams the selected enemy at close range.",
+          "name": "Guard Bash",
+          "description": "Bashes the selected enemy from a guarded stance at close range.",
           "targeting": "unit_target",
           "mana_cost": 10.0,
           "cooldown_secs": 2.0,
-          "cast_range": 12.0,
+          "cast_range": 4.0,
           "projectile_damage": 24.0
         },
         {
@@ -45,7 +45,7 @@
           "targeting": "unit_target",
           "mana_cost": 22.0,
           "cooldown_secs": 2.8,
-          "cast_range": 10.0,
+          "cast_range": 4.0,
           "projectile_damage": 38.0
         },
         {
@@ -55,7 +55,7 @@
           "targeting": "unit_target",
           "mana_cost": 40.0,
           "cooldown_secs": 14.0,
-          "cast_range": 14.0,
+          "cast_range": 4.0,
           "projectile_damage": 60.0
         }
       ],
