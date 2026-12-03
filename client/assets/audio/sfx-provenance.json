@@ -181,7 +181,7 @@
       "path": "audio/sfx/blade_swing.ogg",
       "license": "CC0-1.0",
       "duration_seconds": 0.23,
-      "sha256": "829453cb40cebf6de97d4af2051d10025eb74d17180c61d03fb3f060949de9c1"
+      "sha256": "033c63e4eaa949b6d0c0efba674281607606d7154c61ad88e93650e2eee93c0a"
     },
     "blade_hit": {
       "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
