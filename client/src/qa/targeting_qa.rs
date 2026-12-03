@@ -404,7 +404,7 @@ fn selection_gates(
         "right_just_pressed":scene.mouse.just_pressed(MouseButton::Right),"gameplay_allowed":context.gameplay_allowed(),
         "modal_open":context.modal_open,"mobile_enabled":mobile.enabled,"mobile_focused":mobile.focused,
         "consumed_primary":scene.pointer.consumed_primary_press,"consumed_secondary":scene.pointer.consumed_secondary_press,
-        "minimap_consumed_primary":scene.minimap.consumed_primary_click,"blocking_buttons":buttons,"candidates":candidates,
+        "minimap_consumed_primary":scene.minimap.consumed_pointer_press,"blocking_buttons":buttons,"candidates":candidates,
         "selected_target":target.selected_target,"selected_entity":target.selected_entity.map(|e|format!("{e:?}")),
         "camera":scene.cameras.single().ok().map(|(_,transform)|serde_json::json!({"position":transform.translation().to_array(),"rotation":transform.rotation().to_array()}))})
 }

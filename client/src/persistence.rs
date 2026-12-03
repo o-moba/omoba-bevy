@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared::{HeroClass, handheld::HandheldSelection};
 
-use crate::camera::CameraSettings;
+use crate::camera::{CameraSettings, CausewayCameraSettings};
 use crate::model_scale::{
     DEFAULT_MODEL_TARGET_HEIGHT, MAX_MODEL_TARGET_HEIGHT, MIN_MODEL_TARGET_HEIGHT,
     ModelScaleSettings,
@@ -140,6 +140,8 @@ struct ClientPreferencesFile {
     /// Follow-camera distance multiplier; absent in files written before it existed.
     #[serde(default)]
     camera_zoom: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    causeway_camera: Option<CausewayCameraSettings>,
     /// Accessibility: disable decorative parallax and particles.
     #[serde(default)]
     reduce_motion: bool,
@@ -388,9 +390,11 @@ pub(crate) fn load_persistent_client_settings(
     *hud_position = disk.hud_position.sanitized();
     motion.reduce = disk.reduce_motion;
     saved_language.0 = stored_language(disk.language.as_deref());
-    if let Some(zoom) = disk.camera_zoom {
-        *camera = CameraSettings { zoom }.sanitized();
-    }
+    let camera_preferences = CameraSettings {
+        zoom: disk.camera_zoom.unwrap_or(camera.zoom),
+        causeway: disk.causeway_camera.unwrap_or(camera.causeway),
+    };
+    camera.set_if_neq(camera_preferences.sanitized());
 
     if let Some(raw_session_id) = disk.client_session_id.as_deref() {
         if let Some(session_id) = validate_client_session_id(raw_session_id) {
@@ -508,6 +512,7 @@ fn build_file_from_state(
     audio: &AudioSettings,
     camera: &CameraSettings,
 ) -> ClientPreferencesFile {
+    let camera = camera.sanitized();
     ClientPreferencesFile {
         handheld: Default::default(),
         handheld_by_class: None,
@@ -526,7 +531,8 @@ fn build_file_from_state(
         beginner_tips: BeginnerTips::default(),
         render: RenderSettings::default(),
         hud_position: HudPositionSettings::default(),
-        camera_zoom: Some(camera.sanitized().zoom),
+        camera_zoom: Some(camera.zoom),
+        causeway_camera: Some(camera.causeway),
         reduce_motion: false,
         language: None,
     }
@@ -913,8 +919,16 @@ mod tests {
         for _ in 0..5 {
             app.update();
         }
+        use crate::camera::{CausewayCameraControl, CausewayCameraPreset};
+        let mut causeway = CausewayCameraSettings::from_preset(CausewayCameraPreset::Classic);
+        causeway.adjust(CausewayCameraControl::Pitch, -1);
+        causeway.adjust(CausewayCameraControl::Yaw, 1);
+        causeway.adjust(CausewayCameraControl::Fov, -1);
         app.world_mut().resource_mut::<BeginnerTips>().enabled = false;
-        app.world_mut().resource_mut::<CameraSettings>().zoom = 0.9;
+        *app.world_mut().resource_mut::<CameraSettings>() = CameraSettings {
+            zoom: 0.9,
+            causeway,
+        };
         app.update();
         assert!(
             !read_preferences_file(&dir.join(PREFS_FILENAME))
@@ -925,7 +939,13 @@ mod tests {
         let mut next = launch();
         next.update();
         assert!(!next.world().resource::<BeginnerTips>().enabled);
-        assert_eq!(next.world().resource::<CameraSettings>().zoom, 0.9);
+        assert_eq!(
+            *next.world().resource::<CameraSettings>(),
+            CameraSettings {
+                zoom: 0.9,
+                causeway
+            }
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1109,7 +1129,10 @@ mod tests {
             "game.local:5000",
             "camera-test-install",
             &AudioSettings::default(),
-            &CameraSettings { zoom: 0.8 },
+            &CameraSettings {
+                zoom: 0.8,
+                ..default()
+            },
         );
         let restored: ClientPreferencesFile =
             serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -1122,12 +1145,28 @@ mod tests {
             "game.local:5000",
             "camera-test-install",
             &AudioSettings::default(),
-            &CameraSettings { zoom: 9.0 },
+            &CameraSettings {
+                zoom: 9.0,
+                ..default()
+            },
         );
         assert_eq!(clamped.camera_zoom, Some(crate::camera::CAMERA_MAX_ZOOM));
         let legacy: ClientPreferencesFile =
             serde_json::from_str(r#"{"schema_version":5,"audio":{}}"#).unwrap();
         assert_eq!(legacy.camera_zoom, None);
+        assert_eq!(legacy.causeway_camera, None);
+        assert_eq!(
+            restored.causeway_camera,
+            Some(CausewayCameraSettings::default())
+        );
+        let partial: ClientPreferencesFile =
+            serde_json::from_str(r#"{"camera_zoom":0.8,"causeway_camera":{"fov_degrees":200}}"#)
+                .unwrap();
+        let causeway = partial.causeway_camera.unwrap().sanitized();
+        assert_eq!(
+            causeway.label(crate::camera::CausewayCameraControl::Fov),
+            "48°"
+        );
     }
 
     #[test]

@@ -10,6 +10,20 @@ All notable changes are recorded here. The canonical version is
   a short trail through the swing, impacts follow confirmed hits, and Battle
   Rally shows and sounds the HP actually restored.
 
+- Rotate the 3D Shard Causeway minimap with the gameplay camera. The
+  bridge, markers, and routes turn together inside the square frame.
+
+- Tune the 3D Shard Causeway camera from the pause menu. Choose the
+  Classic or Bridge preset, then adjust pitch, rotation, field of view,
+  and distance. Camera settings carry over to later matches.
+
+- Lower the Shard Causeway 3D camera angle and tighten its perspective to
+  bring the stone arches into view at the crossing.
+
+- Cross a deep, crystal-lit chasm in Shard Causeway 3×3. The new bridge
+  spans three stone arches with amber lanterns, carved railings, and a
+  gold-inlaid timber deck.
+
 - Orient the 3D match camera from each team's own nexus. The upper side gets
   the same framing with a 180-degree turn, putting Dragon lane above mid.
 
