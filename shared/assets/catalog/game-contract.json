@@ -6,13 +6,13 @@
     "id": "omoba",
     "name": "OMOBA"
   },
-  "revision": "sha256-0076c2e3acfe9ee74d6b80b3c72667d4aac5ed2746f9436f8a332ee22918e3e2",
-  "previousRevision": "sha256-a8f3ffaf95b4f57bab3f56ce0aed8d44d713c5d10ae47ed576ceb7bfbf8101b4",
+  "revision": "sha256-882e086254e6bf80b2ff9d6ea47cbd470ee5b0b7d67413c70684ec37b8fc866b",
+  "previousRevision": "sha256-0076c2e3acfe9ee74d6b80b3c72667d4aac5ed2746f9436f8a332ee22918e3e2",
   "license": "CC0-1.0",
   "source": {
-    "commit": "666ab99a1b4d20c43d63a9b3e230d66b5a2936b7",
+    "commit": "58ea49cab16fa68b9921ba02301518df62523904",
     "exporter": "scripts/export_game_contract.py",
-    "inputsSha256": "32b075e4b184de2290389b8896aac96f6e8922f447b1431fa2e47c8857711691"
+    "inputsSha256": "b66659233340e8042fb0ebf66eaa1c5da8cd66c8d20e69ce4d76ae8a5a7cc1b9"
   },
   "profiles": {
     "required": [],
@@ -823,7 +823,8 @@
       "required": false,
       "reserved": false,
       "sharesDefaultWith": [
-        "skill.primal_maul.release"
+        "skill.primal_maul.release",
+        "skill.rampage.release"
       ],
       "socket": null,
       "usedBy": [
@@ -2662,9 +2663,7 @@
       "label": "Chain Sweep (E) — release",
       "required": false,
       "reserved": false,
-      "sharesDefaultWith": [
-        "skill.rampage.release"
-      ],
+      "sharesDefaultWith": [],
       "socket": null,
       "usedBy": [
         "chainkeeper"
@@ -6115,7 +6114,8 @@
       "required": false,
       "reserved": false,
       "sharesDefaultWith": [
-        "basic.cinderforge.0"
+        "basic.cinderforge.0",
+        "skill.rampage.release"
       ],
       "socket": null,
       "usedBy": [
@@ -6274,7 +6274,7 @@
           "contact": {
             "maxSecs": 0.15,
             "required": true,
-            "targetSecs": 0.0833
+            "targetSecs": 0.12
           }
         },
         "minIntervalSecs": null,
@@ -6283,7 +6283,7 @@
         "window": {
           "maxSecs": 1.2,
           "minSecs": 0.15,
-          "targetSecs": 0.5
+          "targetSecs": 0.72
         }
       },
       "asset": null,
@@ -6292,10 +6292,10 @@
       "default": {
         "loop": false,
         "markers": {
-          "contact": 0.0833
+          "contact": 0.12
         },
-        "name": "spin_cleave",
-        "playSecs": 0.5,
+        "name": "cleave_slam",
+        "playSecs": 0.72,
         "preview": null
       },
       "description": null,
@@ -6312,13 +6312,13 @@
           "phase": "instant",
           "role": "release",
           "row": {
-            "contactSecs": 0.1,
-            "durationSecs": 0.6,
-            "effectiveContactSecs": 0.0833,
-            "motion": "spin_cleave",
-            "rate": 1.2,
+            "contactSecs": 0.3,
+            "durationSecs": 0.9,
+            "effectiveContactSecs": 0.12,
+            "motion": "cleave_slam",
+            "rate": 1,
             "standInFor": null,
-            "start": 0
+            "start": 0.2
           },
           "skill": "rampage",
           "telegraph": null
@@ -6329,7 +6329,8 @@
       "required": false,
       "reserved": false,
       "sharesDefaultWith": [
-        "skill.chain_sweep.release"
+        "basic.cinderforge.0",
+        "skill.primal_maul.release"
       ],
       "socket": null,
       "usedBy": [
@@ -6819,7 +6820,7 @@
         }
       },
       "kind": "animation",
-      "label": "Shield Bash (Q) — release",
+      "label": "Guard Bash (Q) — release",
       "required": false,
       "reserved": false,
       "sharesDefaultWith": [
@@ -7974,7 +7975,7 @@
           "kit": [
             {
               "key": "q",
-              "name": "Shield Bash",
+              "name": "Guard Bash",
               "skill": "shield_bash"
             },
             {
@@ -8022,7 +8023,7 @@
         {
           "id": "q",
           "key": "Q",
-          "label": "Shield Bash",
+          "label": "Guard Bash",
           "slots": [
             "skill.shield_bash.release"
           ]
@@ -10139,7 +10140,7 @@
         "schemaVersion": 1,
         "sha256": "2af1a6a0332bee5a840554efd7f4efdbf85941efe744c4b03df7fad382879a9a"
       },
-      "presentationSha256": "ed3cea8c368b73b67cea1fb456a40221b98776c72d47949721dcf4f99c7eeabe",
+      "presentationSha256": "fb1d6043be84ad7447ce64ee0d2e25084dcf7e525d171a291f237667e78db4fa",
       "protocolVersion": 16,
       "timing": {
         "blendSecs": 0.12,

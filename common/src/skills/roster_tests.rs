@@ -1114,7 +1114,8 @@ fn new_stuns_disable_real_basic_attack_admission() {
         1,
         now + duration(0.1),
     );
-    assert!(w.projectiles.is_empty());
+    assert!(w.timed_strikes.is_empty());
+    assert_eq!(w.players[&addr(2)].hero.last_action.sequence, 0);
     crate::basic_attack::handle_basic_attack_request(
         &mut w,
         addr(2),
@@ -1122,7 +1123,12 @@ fn new_stuns_disable_real_basic_attack_admission() {
         2,
         now + duration(2.0),
     );
-    assert_eq!(w.projectiles.len(), 1);
+    assert!(w.timed_strikes.contains_key(&addr(2)));
+    assert!(w.projectiles.is_empty());
+    let receipts = crate::aram::release_strikes(&mut w, now + duration(2.15));
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].target.id, owner);
+    assert!(receipts[0].amount > 0.0);
 }
 #[test]
 fn death_and_actor_reset_remove_orb_and_owned_objects() {

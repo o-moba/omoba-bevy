@@ -15,23 +15,25 @@ abilities. The tests column gives focused examples to start with.
 ## Legacy classes
 
 Q/W/E/R are authored inline in each hero record. Unit-target casts share
-visibility and target admission. ARAM adds a timed [release or contact path](../common/src/aram.rs)
-for Warrior and Ranger. Self and ally utility effects use the utility branch of
-the cast handler.
+visibility and target admission. Warrior uses the timed [melee contact path](../common/src/aram.rs) in Classic
+and ARAM. Ranger uses the timed arrow release path in ARAM. Self and ally utility
+effects use the utility branch of the cast handler.
 
 | Class | Draft role | Mechanics in the simulation | Focused tests |
 | --- | --- | --- | --- |
-| [Warrior / Воин](../shared/assets/catalog/heroes.json#L5) | Solo | ARAM basic and Q/E/R use [sword contact](../common/src/aram.rs) within 4 units plus target radius. W restores HP. | [ARAM melee reach, contact, and siege](../common/src/offline/tests/aram_role_tests.rs), [W unlock and healing](../server/src/tests/cast.rs#L193) |
+| [Warrior / Воин](../shared/assets/catalog/heroes.json#L5) | Solo | Basic and Q/E/R use [timed melee contact](../common/src/aram.rs) in Classic and ARAM within 4 units plus target radius. Q is Guard Bash. W restores HP and emits a receipt for actual healing. | [Contact, whiffs and siege](../common/src/offline/tests/aram_role_tests.rs), [cooldowns and healing](../server/src/tests/cast.rs) |
 | [Mage / Маг](../shared/assets/catalog/heroes.json#L82) | Mid | Q/E/R [targeted spells](../common/src/sim/cast.rs#L202), W [mana restore](../common/src/sim/cast.rs#L168). | [Class kit values](../server/src/tests/cast.rs#L152), [Mage bot mana use](../common/src/bots.rs#L3238) |
 | [Ranger / Следопыт](../shared/assets/catalog/heroes.json#L159) | Carry | Basic and Q/E/R [release arrows after a visible draw](../client/src/held_weapons/aram_bow.rs) in ARAM. W restores HP. | [ARAM release and arrival](../common/src/offline/tests/aram_role_tests.rs), [Field Dressing while moving](../client/src/combat/tests.rs#L2250) |
 | [Cleric / Жрец](../shared/assets/catalog/heroes.json#L236) | Support | Dawn Scepter by default in ARAM. Q deals holy damage, W [confirms the actual recipient of Renew](../common/src/sim/cast.rs), E restores mana, and R shields the caster and nearby allies. | [ARAM recipient, shield absorption and expiry](../common/src/offline/tests/aram_role_tests.rs) |
 | [Warden / Хранитель](../shared/assets/catalog/heroes.json#L313) | Jungle | Q/E/R [targeted strikes](../common/src/sim/cast.rs#L202), W [self-heal](../common/src/sim/cast.rs#L164), Forest Tracker [increases neutral damage](../common/src/sim/neutrals.rs#L47) and [camp gold with standard XP](../shared/src/jungle.rs#L50). | [Forest Tracker rewards](../common/src/neutrals/tests.rs#L535), [side-swapped jungle opening](../common/src/bots/jungle_opening_test.rs#L123) |
 
-### ARAM opening tuning
+### Contact and bow timing
 
-[Shared ARAM rules](../shared/src/aram.rs) keep Warrior's 4-unit contact band
-consistent across basic attacks and Q/E/R, with the target radius added.
-Basic/Q/E/R windups are 140/130/220/380 ms. Ranger retains the catalogue's
+[Shared combat timings](../shared/src/aram.rs) give Warrior a 4-unit contact
+band across basic attacks and Q/E/R in both modes, with the target radius
+added. Basic/Q/E/R windups are 140/130/220/380 ms. The three abilities retain
+Magic mitigation in Classic and Physical mitigation on the bridge. In ARAM,
+Ranger retains the catalogue's
 24/34/40-unit rank-one Q/E/R reaches with 160/320/520 ms draws, compared
 with 220 ms for a basic attack. The heavier E arrow flies at 38 units/s,
 the quicker Q arrow at 48, and the long-range R at 57. These timings keep the

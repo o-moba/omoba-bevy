@@ -11,13 +11,11 @@ use crate::balance::{
     MAX_HP, MAX_MANA, MINION_RADIUS, MOVEMENT_POSITION_TOLERANCE, NEUTRAL_RADIUS, PLAYER_GROUND_Y,
     PLAYER_HIT_RADIUS, PLAYER_SPEED,
 };
-use crate::game_world::TickCtx;
 use crate::hero_stats::StatModifiers;
 use crate::match_rules::MatchConfig;
 use crate::progression::{apply_level_up, grant_player_xp};
 use crate::runtime::ServerRuntime;
 use crate::session::{handle_respawns, handle_transform_request, reset_player_round};
-use crate::sim::projectiles::simulate_projectiles;
 use crate::world::spawn_minion_wave_for_team_lane;
 use crate::{hero_stats, hero_timers};
 
@@ -69,6 +67,11 @@ fn strike(runtime: &mut ServerRuntime, addr: SocketAddr, target: TargetId, id: u
     runtime.handle_packet(addr, packet(runtime, target, id), now);
 }
 
+fn resolve_contacts(rt: &mut ServerRuntime, at: Instant) -> Vec<shared::combat::CombatEvent> {
+    common::tick::skills(&mut rt.world, &mut rt.combat_log, at, 0.0);
+    rt.combat_log.snapshot(at)
+}
+
 #[test]
 fn zero_mana_basic_attack_and_q_have_independent_costs_and_clocks() {
     let (mut rt, a, _, target, now) = fixture();
@@ -76,7 +79,7 @@ fn zero_mana_basic_attack_and_q_have_independent_costs_and_clocks() {
     attacker.hero.mana = 0.0;
     attacker.timers.last_cast_at = [Some(now); 4];
     strike(&mut rt, a, target, 1, now);
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert!(rt.world.projectiles.is_empty());
     let player = &rt.world.players[&a];
     assert_eq!(player.hero.mana, 0.0);
     assert_eq!(player.timers.last_cast_at, [Some(now); 4]);
@@ -86,18 +89,20 @@ fn zero_mana_basic_attack_and_q_have_independent_costs_and_clocks() {
     let player = rt.world.players.get_mut(&a).unwrap();
     player.hero.mana = MAX_MANA;
     player.timers.last_cast_at = [None; 4];
-    rt.handle_packet(a, ClientPacket::Cast { target, slot: 0 }, now);
-    assert_eq!(
-        rt.world.projectiles.len(),
-        2,
-        "Q remains available while basic attack cools down"
-    );
+    let after_basic = now + Duration::from_millis(145);
+    assert_eq!(resolve_contacts(&mut rt, after_basic).len(), 1);
+    rt.handle_packet(a, ClientPacket::Cast { target, slot: 0 }, after_basic);
+    assert_eq!(rt.world.players[&a].hero.last_action.slot, 0);
     assert_eq!(rt.world.players[&a].timers.last_basic_attack_at, Some(now));
     assert_eq!(rt.world.players[&a].hero.mana, MAX_MANA - 10.0);
+    assert_eq!(
+        resolve_contacts(&mut rt, after_basic + Duration::from_millis(135)).len(),
+        2
+    );
     strike(&mut rt, a, target, 2, now + Duration::from_millis(899));
-    assert_eq!(rt.world.projectiles.len(), 2);
+    assert_eq!(rt.world.players[&a].hero.last_action.sequence, 2);
     strike(&mut rt, a, target, 3, now + Duration::from_millis(901));
-    assert_eq!(rt.world.projectiles.len(), 3);
+    assert_eq!(rt.world.players[&a].hero.last_action.sequence, 3);
 }
 
 #[test]
@@ -127,7 +132,7 @@ fn packet_replay_and_wrong_round_cannot_attack_or_poison_fresh_sequence() {
     }
     strike(&mut rt, a, target, 1, now + Duration::from_secs(5));
     strike(&mut rt, a, target, 0, now + Duration::from_secs(5));
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert_eq!(rt.world.players[&a].hero.last_action.sequence, 1);
     let old_packet = packet(&rt, target, 100);
     rt.restart_round(now + Duration::from_secs(6));
     rt.handle_packet(a, old_packet, now + Duration::from_secs(7));
@@ -245,16 +250,17 @@ fn target_surface_range_and_base_protection_are_authoritative_for_all_kinds() {
             }
         };
         strike(&mut rt, a, target, 1, now);
+        let accepted = &rt.world.players[&a].hero.last_action;
         assert_eq!(
-            rt.world.projectiles.len(),
-            1,
+            accepted.sequence, 1,
             "surface within {range}+{radius} for {kind:?}"
         );
+        let contacts = resolve_contacts(&mut rt, now + Duration::from_millis(150));
+        assert_eq!(contacts.len(), 1, "contact for {kind:?}");
         rt.world.players.get_mut(&a).unwrap().hero.x = -0.1;
         strike(&mut rt, a, target, 2, now + Duration::from_secs(2));
         assert_eq!(
-            rt.world.projectiles.len(),
-            1,
+            rt.world.players[&a].hero.last_action.sequence, 1,
             "outside surface range for {kind:?}"
         );
     }
@@ -272,8 +278,8 @@ fn target_surface_range_and_base_protection_are_authoritative_for_all_kinds() {
         id: base.state.id,
     };
     strike(&mut rt, a, target, 1, now);
-    assert!(
-        rt.world.projectiles.is_empty(),
+    assert_eq!(
+        rt.world.players[&a].hero.last_action.sequence, 0,
         "protected base cannot be attacked"
     );
 }
@@ -293,34 +299,22 @@ fn equipment_changes_basic_deadline_without_rescaling_elapsed_time() {
         .abs()
             < 0.00001
     );
-    strike(
-        &mut rt,
-        a,
-        target,
-        2,
-        now + duration + Duration::from_millis(1),
-    );
-    let damage = rt
-        .world
-        .projectiles
-        .values()
-        .find(|p| p.state.id == 2)
+    resolve_contacts(&mut rt, now + elapsed);
+    let second = now + duration + Duration::from_millis(1);
+    strike(&mut rt, a, target, 2, second);
+    let damage = resolve_contacts(&mut rt, second + Duration::from_millis(145))
+        .last()
         .unwrap()
-        .damage;
+        .amount;
     assert!((damage - 12.0 * 1.12).abs() < 0.0001);
 }
 
 #[test]
-fn accepted_strike_deals_real_projectile_damage_and_death_retains_replay_guard() {
+fn accepted_strike_deals_contact_damage_and_death_retains_replay_guard() {
     let (mut rt, a, b, target, now) = fixture();
     strike(&mut rt, a, target, 7, now);
-    simulate_projectiles(
-        &mut rt.world,
-        TickCtx {
-            now: now + Duration::from_millis(250),
-            dt: 0.25,
-        },
-    );
+    let receipts = resolve_contacts(&mut rt, now + Duration::from_millis(250));
+    assert_eq!(receipts.len(), 1);
     assert_eq!(rt.world.players[&b].hero.hp, MAX_HP - 12.0);
     assert!(rt.world.projectiles.is_empty());
     let attacker = rt.world.players.get_mut(&a).unwrap();
@@ -374,23 +368,19 @@ fn actual_udp_receiver_accepts_the_basic_wire_contract_once() {
             .unwrap();
     }
     let deadline = Instant::now() + Duration::from_secs(1);
-    while rt.world.projectiles.is_empty() && Instant::now() < deadline {
+    while rt.world.players[&addr].hero.last_action.sequence == 0 && Instant::now() < deadline {
         rt.receive_packets();
     }
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert_eq!(rt.world.players[&addr].hero.last_action.sequence, 1);
     assert_eq!(rt.world.players[&addr].economy.basic_attack_request_id, 1);
-    simulate_projectiles(
-        &mut rt.world,
-        TickCtx {
-            now: Instant::now(),
-            dt: 0.25,
-        },
-    );
+    let receipts = resolve_contacts(&mut rt, Instant::now() + Duration::from_millis(145));
+    assert_eq!(receipts.len(), 1);
+    assert!(rt.world.projectiles.is_empty());
     assert_eq!(rt.world.players[&b].hero.hp, MAX_HP - 12.0);
 }
 
 #[test]
-fn skill_recovery_blocks_cross_slot_bursts_without_spending_and_basics_overlap() {
+fn skill_recovery_blocks_cross_slot_bursts_and_preserves_class_attack_timing() {
     for class in HeroClass::LEGACY {
         let (mut rt, a, _, target, now) = fixture();
         if class == HeroClass::Cleric {
@@ -422,7 +412,10 @@ fn skill_recovery_blocks_cross_slot_bursts_without_spending_and_basics_overlap()
         let mana = player.hero.mana;
         let cost = scaled_mana_cost(ability_for_class_slot(class, SkillSlot::Q), 1);
         rt.handle_packet(a, ClientPacket::Cast { target, slot: 0 }, now);
-        assert_eq!(rt.world.projectiles.len(), 1, "{class:?}: first Q");
+        assert_eq!(
+            rt.world.players[&a].hero.last_action.sequence, 1,
+            "{class:?}: first Q"
+        );
         assert!((rt.world.players[&a].hero.mana - (mana - cost)).abs() < 0.0001);
         let after_q = rt.world.players[&a].hero.mana;
         for slot in [0, 1, 1] {
@@ -435,11 +428,26 @@ fn skill_recovery_blocks_cross_slot_bursts_without_spending_and_basics_overlap()
         assert!(view.skill_recovery_remaining_secs > 0.0);
         assert_eq!(view.skill_cooldown_remaining_secs[1], 0.0);
         strike(&mut rt, a, target, 1, now);
-        assert_eq!(
-            rt.world.projectiles.len(),
-            2,
-            "{class:?}: basic overlaps skill"
-        );
+        if class == HeroClass::Warrior {
+            assert_eq!(rt.world.players[&a].hero.last_action.sequence, 1);
+            let contact = now + Duration::from_millis(135);
+            assert_eq!(resolve_contacts(&mut rt, contact).len(), 1);
+            strike(&mut rt, a, target, 2, contact);
+            assert_eq!(
+                rt.world.players[&a].hero.last_action.slot,
+                BASIC_ATTACK_ACTION_SLOT
+            );
+            assert_eq!(
+                resolve_contacts(&mut rt, contact + Duration::from_millis(145)).len(),
+                2
+            );
+        } else {
+            assert_eq!(
+                rt.world.projectiles.len(),
+                2,
+                "{class:?}: basic overlaps skill"
+            );
+        }
         let recovery = Duration::from_secs_f32(shared::hero_balance::skill_recovery_secs(2));
         rt.handle_packet(a, ClientPacket::Cast { target, slot: 1 }, now + recovery);
         let p = &rt.world.players[&a];
@@ -521,11 +529,14 @@ fn explicit_sandbox_no_cooldowns_bypasses_inter_skill_recovery() {
         unlock_all: true,
         ..Default::default()
     };
+    let mut time = now;
     for slot in [0, 1, 0] {
-        rt.handle_packet(a, ClientPacket::Cast { target, slot }, now);
+        rt.handle_packet(a, ClientPacket::Cast { target, slot }, time);
+        time += Duration::from_millis(135);
+        resolve_contacts(&mut rt, time);
     }
     assert_eq!(rt.world.players[&a].hero.last_action.sequence, 3);
-    let view = rt.player_view(a, now);
+    let view = rt.player_view(a, time);
     assert_eq!(view.skill_recovery_remaining_secs, 0.0);
     assert_eq!(view.skill_cooldown_remaining_secs, [0.0; 4]);
 }

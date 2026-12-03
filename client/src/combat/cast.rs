@@ -697,8 +697,8 @@ pub(super) fn resolve_pending_cast_system(
         let progression = progression.copied().unwrap_or_default();
         let rank = progression.ranks[slot.index()].clamp(1, definition.max_rank);
         let aram = game.as_ref().is_some_and(|game| game.is_aram());
-        let mut cast_range = shared::aram::cast_range(class, definition, rank, aram);
-        if aram {
+        let mut cast_range = shared::scaled_cast_range(definition, rank);
+        if aram || shared::aram::is_warrior_contact_skill(definition) {
             cast_range += validity.radius(target_entity, target);
         }
         if !within_cast_range(

@@ -62,7 +62,7 @@ pub(crate) fn hero_tagline(class: HeroClass) -> &'static str {
     lookup_composed("hero.", class.id(), ".tagline").unwrap_or_else(|| class.tagline())
 }
 
-/// An ability's name (`Shield Bash`).
+/// An ability's name (`Guard Bash`).
 pub(crate) fn ability_name(ability: &AbilityDefinition) -> &'static str {
     lookup_composed("ability.", ability.id, ".name").unwrap_or(ability.name)
 }
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(lookup_composed("ability.", &long, ".name"), None);
         assert_eq!(
             lookup_composed("ability.", "shield_bash", ".name"),
-            Some("Shield Bash")
+            Some("Guard Bash")
         );
     }
     #[test]

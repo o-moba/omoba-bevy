@@ -715,16 +715,22 @@ fn a_registry_without_the_row_and_basic_rows_resolve_as_data_says() {
     assert!(target.basic(HeroClass::Mage).unwrap().accent.is_none());
     assert!(!target.themed_cast(HeroClass::Mage, None, BASIC_ATTACK_ACTION_SLOT));
 
-    // A basic attack is drawn from the row of its class, in the class colours.
+    // Warrior's silent authored accent leaves the actual blade to draw the attack.
     let basic = observer.observe(ROUND, true, [acted(cast, 3, BASIC_ATTACK_ACTION_SLOT)]);
     assert_eq!(basic.casts[0].key, CastKey::Basic(HeroClass::Warrior));
+    assert!(accents::cast_burst(&target, &basic.casts[0], &[]).is_empty());
+
+    // A basic attack with an accent draws from its own class data and colours.
+    let (mut observer, warden) = first_cast_legacy(HeroClass::Warden, SkillSlot::Q);
+    let basic = observer.observe(ROUND, true, [acted(warden, 3, BASIC_ATTACK_ACTION_SLOT)]);
+    assert_eq!(basic.casts[0].key, CastKey::Basic(HeroClass::Warden));
     let burst = accents::cast_burst(&target, &basic.casts[0], &[]);
-    let row = target.basic(HeroClass::Warrior).unwrap();
+    let row = target.basic(HeroClass::Warden).unwrap();
     assert_eq!(
         burst,
         accents::accent_particles(
             row.accent.as_ref().unwrap(),
-            &Palette::of_class(target.theme(HeroClass::Warrior).unwrap()),
+            &Palette::of_class(target.theme(HeroClass::Warden).unwrap()),
             &CastContext {
                 origin: HOME,
                 direction: Vec2::NEG_Y,
@@ -735,7 +741,7 @@ fn a_registry_without_the_row_and_basic_rows_resolve_as_data_says() {
             },
         )
     );
-    assert_eq!(burst.len(), 2);
+    assert_eq!(burst.len(), 3);
     assert_eq!(accents::cast_burst(&empty, &basic.casts[0], &[]), []);
 }
 

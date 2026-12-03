@@ -2012,15 +2012,18 @@ pub(crate) fn emit_cast(
                 .collect();
             let viewer = viewer.single().ok().map(|pose| pose.translation);
             for cast in casts.read() {
-                let class = match cast.key {
-                    CastKey::Skill(key) => key.home(),
-                    CastKey::Basic(class) | CastKey::Rockets(class) => class,
-                };
-                if game.as_ref().is_some_and(|game| game.is_aram())
-                    && shared::aram::attack_release_secs(class, cast.slot).is_some()
+                let legacy_bow = matches!(
+                    cast.key,
+                    CastKey::Basic(shared::HeroClass::Ranger)
+                        | CastKey::Skill(SkillKey::Legacy(shared::HeroClass::Ranger, _))
+                );
+                if legacy_bow
+                    && game.as_ref().is_some_and(|game| game.is_aram())
+                    && shared::aram::attack_release_secs(shared::HeroClass::Ranger, cast.slot)
+                        .is_some()
                 {
-                    // The sword animation and nocked arrow show the windup.
-                    // Draw the actual release and confirmed impact at their own stages.
+                    // The nocked arrow shows the windup. Draw its release and
+                    // confirmed impact at their own stages.
                     continue;
                 }
                 let specs = cast_burst(&registry, cast, &appeared);

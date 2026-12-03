@@ -388,6 +388,15 @@ fn team_buff_multiplies_cast_damage_for_buffed_team_only() {
     );
     let caster_id = world.players.get(&caster_addr).unwrap().hero.identity.id;
     let base_damage = q.projectile_damage.unwrap();
+    let receipt_damage = |world: &mut GameWorld, cast_at| {
+        let contact = cast_at + Duration::from_millis(135);
+        let mut log = common::combat_feedback::CombatLog::default();
+        common::tick::skills(world, &mut log, contact, 0.0);
+        let hits = log.snapshot(contact);
+        assert_eq!(hits.len(), 1);
+        assert!(world.projectiles.is_empty());
+        hits[0].amount
+    };
 
     // Buff the caster's team (Green): outgoing damage is multiplied.
     world
@@ -403,18 +412,14 @@ fn team_buff_multiplies_cast_damage_for_buffed_team_only() {
         0,
         now,
     );
-    let buffed = world
-        .projectiles
-        .values()
-        .next()
-        .expect("buffed cast fires");
+    let buffed = receipt_damage(&mut world, now);
     assert!(
-        (buffed.damage - base_damage * BOTTOM_BOSS_BUFF_DAMAGE_MULT).abs() < EPSILON,
+        (buffed - base_damage * BOTTOM_BOSS_BUFF_DAMAGE_MULT).abs() < EPSILON,
         "buffed team damage must include the boss multiplier"
     );
 
     // The enemy (Blue) caster gets no multiplier from Green's buff.
-    world.projectiles.clear();
+    let counter_at = now + Duration::from_millis(150);
     cast_slot(
         &mut world,
         target_addr,
@@ -423,16 +428,15 @@ fn team_buff_multiplies_cast_damage_for_buffed_team_only() {
             id: caster_id,
         },
         0,
-        now,
+        counter_at,
     );
-    let unbuffed = world.projectiles.values().next().expect("enemy cast fires");
-    assert!((unbuffed.damage - base_damage).abs() < EPSILON);
+    let unbuffed = receipt_damage(&mut world, counter_at);
+    assert!((unbuffed - base_damage).abs() < EPSILON);
 
     // Both buffs active: multiplicative stacking on the buffed team.
     world
         .team_buffs
         .grant(Team::Green, TeamBuffKind::MutatioMight, now);
-    world.projectiles.clear();
     let later = now + scaled_cooldown(q, 1) + Duration::from_millis(1);
     cast_slot(
         &mut world,
@@ -444,16 +448,11 @@ fn team_buff_multiplies_cast_damage_for_buffed_team_only() {
         0,
         later,
     );
-    let double_buffed = world
-        .projectiles
-        .values()
-        .next()
-        .expect("double-buffed cast fires");
+    let double_buffed = receipt_damage(&mut world, later);
     let expected = base_damage * BOTTOM_BOSS_BUFF_DAMAGE_MULT * TOP_BOSS_BUFF_DAMAGE_MULT;
-    assert!((double_buffed.damage - expected).abs() < EPSILON);
+    assert!((double_buffed - expected).abs() < EPSILON);
 
     // After expiry the multiplier is gone.
-    world.projectiles.clear();
     let after_expiry = now + TOP_BOSS_BUFF_DURATION + scaled_cooldown(q, 1);
     cast_slot(
         &mut world,
@@ -465,12 +464,8 @@ fn team_buff_multiplies_cast_damage_for_buffed_team_only() {
         0,
         after_expiry,
     );
-    let expired = world
-        .projectiles
-        .values()
-        .next()
-        .expect("post-expiry cast fires");
-    assert!((expired.damage - base_damage).abs() < EPSILON);
+    let expired = receipt_damage(&mut world, after_expiry);
+    assert!((expired - base_damage).abs() < EPSILON);
 }
 
 #[test]

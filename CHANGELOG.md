@@ -5,6 +5,11 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Warrior's basic attack, Guard Bash, Heroic Strike and Rampage now resolve
+  at melee contact in Classic and Shard Causeway. The equipped blade leaves
+  a short trail through the swing, impacts follow confirmed hits, and Battle
+  Rally shows and sounds the HP actually restored.
+
 - Rotate the 3D Shard Causeway minimap with the gameplay camera. The
   bridge, markers, and routes turn together inside the square frame.
 

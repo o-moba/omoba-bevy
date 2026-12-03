@@ -825,9 +825,9 @@ fn a_resolved_receipt_replaces_the_style_cue_and_an_unresolved_one_keeps_it() {
     assert_eq!(hit.len(), 1);
     assert_eq!(
         hit[0].variant(),
-        played(AudioCue::Melee, 0.75, AudioSlice::Tail)
+        played(AudioCue::GuardHit, 1.15, AudioSlice::Full)
     );
-    assert!(close(hit[0].gain, 1.0));
+    assert!(close(hit[0].gain, 0.78));
     assert_eq!(
         hit[0].origin,
         Origin::Row {
@@ -848,9 +848,9 @@ fn a_resolved_receipt_replaces_the_style_cue_and_an_unresolved_one_keeps_it() {
     assert_eq!(basic.len(), 1);
     assert_eq!(
         basic[0].variant(),
-        played(AudioCue::Melee, 0.85, AudioSlice::Tick)
+        played(AudioCue::BladeHit, 1.05, AudioSlice::Full)
     );
-    assert!(close(basic[0].gain, 0.55));
+    assert!(close(basic[0].gain, 0.70));
     assert_eq!(row_of(&basic[0]), Some((Moment::Impact, "warrior")));
     // Another hero's hit is heard as far away as its receipt is, at the gain of its row.
     let ally = [heard_hero(9, HeroClass::Warrior, bash)];
@@ -864,7 +864,7 @@ fn a_resolved_receipt_replaces_the_style_cue_and_an_unresolved_one_keeps_it() {
         receipts(std::slice::from_ref(&far)),
     );
     assert_eq!(row_of(&heard[0]), Some((Moment::Impact, "warrior")));
-    assert!(close(heard[0].gain, 0.25 * 0.55));
+    assert!(close(heard[0].gain, 0.25 * 0.70));
     // The local hero's own hit is confirmed in full however far it landed, even beyond
     // earshot.
     far.source.id = me;
@@ -878,7 +878,7 @@ fn a_resolved_receipt_replaces_the_style_cue_and_an_unresolved_one_keeps_it() {
             receipts(std::slice::from_ref(&far)),
         );
         assert_eq!(row_of(&own[0]), Some((Moment::Impact, "warrior")), "{x}");
-        assert!(close(own[0].gain, 0.55), "{x}");
+        assert!(close(own[0].gain, 0.70), "{x}");
     }
 
     // Whatever no row answers for keeps the cue of the wire style, untouched.
@@ -919,6 +919,54 @@ fn a_resolved_receipt_replaces_the_style_cue_and_an_unresolved_one_keeps_it() {
     let cues = voiced(&registry, &warrior, &[], &[], receipts(&[lethal]));
     assert!(has(&cues, AudioCue::VitalBreak));
     assert_eq!(cues.iter().filter(|cue| row_of(cue).is_some()).count(), 1);
+}
+
+#[test]
+fn rally_cast_and_confirmed_heal_have_distinct_voices() {
+    let registry = target();
+    let me = local().id;
+    let rally = slot_of(HeroClass::Warrior, "battle_rally");
+    let warrior = [heard_hero(me, HeroClass::Warrior, rally)];
+    let cast = observed(me, HeroClass::Warrior, rally, 3);
+    let full_hp = voiced(
+        &registry,
+        &warrior,
+        std::slice::from_ref(&cast),
+        &[],
+        Vec::new(),
+    );
+    assert_eq!(full_hp.len(), 1);
+    assert_eq!(row_of(&full_hp[0]), Some((Moment::Cast, "battle_rally")));
+    assert_eq!(
+        full_hp[0].variant(),
+        played(AudioCue::RallyCast, 1.0, AudioSlice::Full)
+    );
+
+    let mut restored = dealt(1, me, Some(rally));
+    restored.target = restored.source;
+    restored.amount = 0.0;
+    restored.healing = Some(14.0);
+    let heard = voiced(
+        &registry,
+        &warrior,
+        &[cast],
+        &[],
+        receipts(&[restored.clone(), restored.clone()]),
+    );
+    assert_eq!(heard.len(), 2);
+    assert_eq!(row_of(&heard[0]), Some((Moment::Heal, "battle_rally")));
+    assert_eq!(
+        heard[0].variant(),
+        played(AudioCue::RallyHeal, 1.0, AudioSlice::Full)
+    );
+    assert_eq!(row_of(&heard[1]), Some((Moment::Cast, "battle_rally")));
+    let hidden = [HeroHeard {
+        visible: false,
+        ..warrior[0]
+    }];
+    assert!(voiced(&registry, &hidden, &[], &[], receipts(&[restored.clone()])).is_empty());
+    restored.healing = Some(0.0);
+    assert!(receipts(&[restored]).is_empty());
 }
 
 #[test]
@@ -982,7 +1030,7 @@ fn notes_are_admitted_together_or_not_at_all() {
     // The local hero's Rampage asks for its three notes at once.
     let rampage = slot_of(HeroClass::Warrior, "rampage");
     let cast = voiced(
-        &target(),
+        &crate::game_audio::chorded_rampage(),
         &[],
         &[observed(local().id, HeroClass::Warrior, rampage, 4)],
         &[],
@@ -1004,7 +1052,7 @@ fn notes_are_admitted_together_or_not_at_all() {
 
 #[test]
 fn non_local_casts_play_one_note() {
-    let registry = target();
+    let registry = crate::game_audio::chorded_rampage();
     let rampage = slot_of(HeroClass::Warrior, "rampage");
     let own = voiced(
         &registry,
@@ -1139,8 +1187,8 @@ fn the_68_target_cast_voices_are_distinct() {
             "dagger_bluff"
         )]
     );
-    // A cast voice is built from the six general samples, that one and the charge of the
-    // Horizon Ray, which belongs to `dawn_ray` alone.
+    // Cast and swing samples may be voiced at admission. Impact and healing
+    // samples are reserved for their confirmed events.
     assert!(voices.iter().all(|(variant, _)| matches!(
         variant.cue,
         AudioCue::Melee
@@ -1151,6 +1199,9 @@ fn the_68_target_cast_voices_are_distinct() {
             | AudioCue::Tower
             | AudioCue::Bluff
             | AudioCue::RadiantCharge
+            | AudioCue::BladeSwing
+            | AudioCue::RallyCast
+            | AudioCue::RampageWindup
     )));
     assert_eq!(
         voices
@@ -1722,17 +1773,20 @@ fn an_enemy_attack_has_one_voice() {
         }
     );
 
-    // A basic attack sounds in the voice of its class row, and so does its hit: the two
-    // share a cooldown, as the two style cues did.
+    // A Warrior swing uses its own voice. The accepted action observer and the
+    // enemy attack fallback must not both play it.
     let swinging = [heard_hero(ENEMY, HeroClass::Warrior, BASIC)];
-    let swing = voiced(&registry, &swinging, &[], &[], attack(6));
+    let observed_swing = observed(ENEMY, HeroClass::Warrior, BASIC, 6);
+    let swing = voiced(&registry, &swinging, &[observed_swing], &[], attack(6));
     assert_eq!(swing.len(), 1);
     assert_eq!(row_of(&swing[0]), Some((Moment::Attack, "warrior")));
     assert_eq!(
         swing[0].variant(),
-        played(AudioCue::Melee, 0.85, AudioSlice::Tick)
+        played(AudioCue::BladeSwing, 1.0, AudioSlice::Full)
     );
-    assert!(close(swing[0].gain, 0.55));
+    assert!(close(swing[0].gain, 0.65));
+    let fallback = voiced(&registry, &swinging, &[], &[], attack(6));
+    assert_eq!(fallback[0].variant(), swing[0].variant());
     let hit = voiced(
         &registry,
         &swinging,
@@ -1740,14 +1794,21 @@ fn an_enemy_attack_has_one_voice() {
         &[],
         receipts(&[dealt(1, ENEMY, Some(BASIC))]),
     );
-    assert_eq!(hit[0].variant(), swing[0].variant());
+    assert_eq!(
+        hit[0].variant(),
+        played(AudioCue::BladeHit, 1.05, AudioSlice::Full)
+    );
     let mut budget = RateBudget::default();
     assert!(budget.allow(swing[0].admission(), 1.0, 0, 0));
-    assert!(!budget.allow(hit[0].admission(), 1.05, 0, 0));
+    assert!(budget.allow(hit[0].admission(), 1.05, 0, 0));
+    let local_swing = observed(local().id, HeroClass::Warrior, BASIC, 6);
+    let whiff = voiced(&registry, &[], &[local_swing], &[], Vec::new());
+    assert_eq!(whiff.len(), 1);
+    assert_eq!(row_of(&whiff[0]), Some((Moment::Attack, "warrior")));
 
     // Later notes belong to the local hero: an enemy's attack never carries any.
     let chorded = SkillPresentation::target_with(|config| {
-        config["basic_attacks"]["warrior"]["sound"]["notes"] =
+        config["basic_attacks"]["warrior"]["swing_sound"]["notes"] =
             serde_json::json!([{ "delay_ms": 60, "speed": 1.0, "gain": 0.5 }]);
     });
     let swing = voiced(&chorded, &swinging, &[], &[], attack(6));
@@ -1843,11 +1904,17 @@ fn a_voice_is_a_sample_a_speed_and_a_slice_detuned_by_three_percent_at_most() {
         (AudioBase::Bluff, AudioCue::Bluff),
         (AudioBase::RadiantCharge, AudioCue::RadiantCharge),
         (AudioBase::RadiantBeam, AudioCue::RadiantBeam),
+        (AudioBase::BladeSwing, AudioCue::BladeSwing),
+        (AudioBase::BladeHit, AudioCue::BladeHit),
+        (AudioBase::GuardHit, AudioCue::GuardHit),
+        (AudioBase::RallyCast, AudioCue::RallyCast),
+        (AudioBase::RallyHeal, AudioCue::RallyHeal),
+        (AudioBase::RampageWindup, AudioCue::RampageWindup),
     ] {
         assert_eq!(AudioCue::for_base(base), cue);
         assert_eq!(base.id(), cue.id());
     }
-    assert_eq!(AudioBase::ALL.len(), 9);
+    assert_eq!(AudioBase::ALL.len(), 15);
 
     // The detune follows from the id alone, stays within 3 % and varies from id to id.
     let mut factors: Vec<f32> = (0..2000).map(detune).collect();
@@ -2045,13 +2112,12 @@ fn a_radiance_burst_and_a_core_hit_have_voices_of_their_own_once_a_frame() {
 fn every_voice_of_every_row_is_a_variant_of_its_own() {
     // Shares between rows of other heroes that predate this check; each belongs to the pass
     // of its own heroes. The list may only shrink.
-    const PRE_EXISTING: [[&str; 2]; 12] = [
+    const PRE_EXISTING: [[&str; 2]; 11] = [
         ["nightfall.cast", "pyroblast.impact"],
         ["shadow_lash.cast", "thorn_volley.impact"],
         ["shadow_lash.impact", "thorn_volley.cast"],
         ["arc_bolt.impact", "frost_lance.cast"],
         ["winter_divide.cast", "winter_divide.impact"],
-        ["shield_bash.cast", "veilstalker.basic"],
         ["dagger_lethal_blow.cast", "mirror_guard.impact"],
         ["dagger_lethal_blow.impact", "fourfold_duel.cast"],
         ["dagger_backstab.impact", "edgeweaver.basic"],
@@ -2073,6 +2139,7 @@ fn every_voice_of_every_row_is_a_variant_of_its_own() {
             ("recast", &sound.recast),
             ("release", &sound.release),
             ("impact", &sound.impact),
+            ("heal", &sound.heal),
         ] {
             if let Some(cue) = cue {
                 add(cue, format!("{id}.{moment}"));
@@ -2085,6 +2152,9 @@ fn every_voice_of_every_row_is_a_variant_of_its_own() {
             basic.sound.as_ref().unwrap(),
             format!("{}.basic", class.id()),
         );
+        if let Some(cue) = &basic.swing_sound {
+            add(cue, format!("{}.swing", class.id()));
+        }
         if let Some(cue) = basic
             .rockets
             .as_ref()

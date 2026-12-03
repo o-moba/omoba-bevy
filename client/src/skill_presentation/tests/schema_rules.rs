@@ -666,8 +666,8 @@ fn cast_rules_reject_out_of_range_values_and_picks_the_skill_cannot_back() {
     );
     rejects(
         &with("/skills/heroic_strike/cast/link", json!("streak")),
-        "cast.link would precede the hit of a travelling body",
-        "link ahead of a legacy projectile",
+        "cast.link would precede a timed melee contact",
+        "link ahead of Warrior contact",
     );
     rejects(
         &with("/skills/dawn_field/cast/area", json!(true)),
@@ -1537,6 +1537,7 @@ fn authored_picks_agree_with_the_catalog() {
             "{id}: cast.move"
         );
         let linked = damaging
+            && category::category(key) != Category::LegacyContact
             && (!category::travelling_body(key) || skill.is_some_and(category::recast_instant_hit));
         assert_eq!(
             cast(json!({ "link": "streak" })).contains("cast.link"),

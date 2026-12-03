@@ -249,6 +249,19 @@ impl MotionCue {
         Self::action(&profile.release, profile.motion.rate, profile.motion.start)
     }
 
+    /// Play the entire anticipation of a committed strike and fit its contact key
+    /// to the same release duration used by authoritative combat.
+    pub(crate) fn fit_contact(&mut self, release: f32) {
+        if let Some(contact) = crate::humanoid::SharedHumanoidMotion::embedded()
+            .ok()
+            .and_then(|library| library.contact(&self.motion))
+            .filter(|contact| *contact > 0.0)
+        {
+            self.start = 0.0;
+            self.rate = contact / release;
+        }
+    }
+
     /// The windup of a row, held against the telegraph of its skill: a loop repeats under
     /// it, and a clip the row fits to it spans it once.
     fn windup(profile: &SkillProfile, skill: SkillId) -> Option<Self> {

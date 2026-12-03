@@ -151,9 +151,14 @@ pub(crate) fn pad_combat(
     };
     let attack_range = crate::combat::standard::attack_range(class, loadout);
     let slot = pad.aiming_slot.or(pad.cast);
-    let skill_range = slot.and_then(|slot| {
-        SkillSlot::from_index(slot as u8)
-            .map(|s| scaled_cast_range(skills.ability(s), prog.ranks[slot].max(1)))
+    let skill = slot.and_then(|index| {
+        SkillSlot::from_index(index as u8).map(|slot| {
+            let ability = skills.ability(slot);
+            (
+                scaled_cast_range(ability, prog.ranks[index].max(1)),
+                shared::aram::is_warrior_contact_skill(ability),
+            )
+        })
     });
     if pad.locked
         && target
@@ -174,11 +179,12 @@ pub(crate) fn pad_combat(
     });
     let mut pick = if pad.locked {
         target.selected_entity.zip(target.selected_target)
-    } else if let Some(range) = skill_range {
+    } else if let Some((range, target_surface)) = skill {
         mobile_assisted_target(
             position.translation,
             *team,
             range,
+            target_surface,
             pad.aim,
             &candidates,
             &validity,
@@ -203,7 +209,7 @@ pub(crate) fn pad_combat(
         .map(|(entity, id, _)| (entity, id))
     };
     if !pad.locked
-        && skill_range.is_none()
+        && skill.is_none()
         && let (Some(direction), Some((old, old_id)), Some(origin)) = (
             pad.aim,
             pad.candidate,
@@ -243,8 +249,11 @@ pub(crate) fn pad_combat(
                 .and_then(|p| projected_position(camera, camera_transform, *mode, p)),
             in_attack_range: pick.is_some_and(|(entity, id)| {
                 validity.position(entity).is_some_and(|p| {
-                    position.translation.xz().distance(p.xz())
-                        <= skill_range.unwrap_or(attack_range + validity.radius(entity, id) - 0.08)
+                    let radius = validity.radius(entity, id);
+                    let reach = skill.map_or(attack_range + radius - 0.08, |(range, surface)| {
+                        if surface { range + radius } else { range }
+                    });
+                    position.translation.xz().distance(p.xz()) <= reach
                 })
             }),
             ..default()

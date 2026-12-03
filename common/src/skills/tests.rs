@@ -851,6 +851,7 @@ fn accepted_action_facing_is_stable_across_movement_and_rejected_casts() {
         if class.is_standard() {
             cast(&mut w, addr(1), 0, [18.0, 0.0], 1, now);
         } else {
+            w.players.get_mut(&addr(2)).unwrap().hero.x = 2.0;
             crate::sim::cast::handle_cast_request(&mut w, addr(1), target(victim), 0, now);
         }
         let accepted = w.players[&addr(1)].hero.last_action;

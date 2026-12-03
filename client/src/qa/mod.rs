@@ -46,6 +46,7 @@ mod supporter_world;
 mod targeting_qa;
 mod team_vision_qa;
 mod ui_gallery;
+mod vfx_occupancy;
 mod visual_qa;
 
 /// The env-triggered QA plugins, in the order `main` added them before the
@@ -73,6 +74,7 @@ impl PluginGroup for QaPlugins {
             .add(map_qa::MapQaPlugin)
             .add(combat_qa::CombatQaPlugin)
             .add(combat_polish_qa::CombatPolishQaPlugin)
+            .add(vfx_occupancy::VfxOccupancyQaPlugin)
             .add(standard_kits_qa::StandardKitsQaPlugin)
             .add(roster_qa::RosterQaPlugin)
             .add(forest_pickup_qa::ForestPickupQaPlugin)

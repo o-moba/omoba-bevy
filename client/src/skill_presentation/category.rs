@@ -61,6 +61,8 @@ pub(crate) enum Category {
     InstantModular,
     /// A unit-target projectile of a legacy class.
     LegacyProjectile,
+    /// A committed Warrior strike whose damage resolves at melee contact.
+    LegacyContact,
     /// A self heal or mana restore of a legacy class.
     LegacySelfCast,
 }
@@ -70,6 +72,8 @@ pub(crate) fn category(key: SkillKey) -> Category {
         SkillKey::Legacy(class, slot) => {
             if class.ability(slot).targeting == TargetingMode::SelfTarget {
                 Category::LegacySelfCast
+            } else if class == HeroClass::Warrior {
+                Category::LegacyContact
             } else {
                 Category::LegacyProjectile
             }
@@ -806,11 +810,12 @@ mod tests {
             ]
         );
         assert_eq!(
+            of(Category::LegacyContact),
+            ["shield_bash", "heroic_strike", "rampage"]
+        );
+        assert_eq!(
             of(Category::LegacyProjectile),
             [
-                "shield_bash",
-                "heroic_strike",
-                "rampage",
                 "arc_bolt",
                 "frost_lance",
                 "pyroblast",
@@ -1215,9 +1220,6 @@ mod tests {
                 "horizon_wave",
                 "iron_hook",
                 "winter_shard",
-                "shield_bash",
-                "heroic_strike",
-                "rampage",
                 "arc_bolt",
                 "frost_lance",
                 "pyroblast",
