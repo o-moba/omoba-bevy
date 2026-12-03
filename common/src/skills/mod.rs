@@ -1877,6 +1877,7 @@ mod tests;
 /// A sandbox actor edit starts a fresh local combat incarnation, not a new
 /// network request sequence. Ordinary death intentionally preserves in-flight effects.
 pub fn clear_actor(w: &mut GameWorld, id: u64) {
+    crate::aram::cancel_actor_strikes(w, id);
     advanced::clear_actor(w, id);
     w.skill_runtime.effects.retain(|_, e| e.owner != id);
     w.skill_runtime

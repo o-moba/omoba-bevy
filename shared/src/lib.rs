@@ -365,7 +365,7 @@ pub fn scaled_cooldown(def: &AbilityDefinition, rank: u8) -> Duration {
 
 #[inline]
 pub fn scaled_cast_range(def: &AbilityDefinition, rank: u8) -> f32 {
-    if loadout::SkillId::from_id(def.id).is_some() {
+    if aram::is_warrior_contact_skill(def) || loadout::SkillId::from_id(def.id).is_some() {
         return def.cast_range;
     }
     if def.cast_range <= 0.0 {

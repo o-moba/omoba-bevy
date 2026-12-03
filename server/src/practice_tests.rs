@@ -1558,6 +1558,8 @@ fn bot_defends_spawn_then_resumes_lane_when_enemy_is_gone() {
     human.hero.x = start.x + 3.0;
     human.hero.z = start.z;
     rt.simulate_bots(now, 0.05);
+    now += Duration::from_millis(400);
+    common::tick::skills(&mut rt.world, &mut rt.combat_log, now, 0.0);
     assert!(
         !rt.world.projectiles.is_empty()
             || rt.world.players[&addr(1)].hero.hp < rt.world.players[&addr(1)].hero.max_hp,

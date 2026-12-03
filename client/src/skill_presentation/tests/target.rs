@@ -135,11 +135,12 @@ fn target_parses() {
     };
     assert_eq!(voices(|sound| sound.cast.is_some()), 68);
     assert_eq!(voices(|sound| sound.impact.is_some()), 51);
+    assert_eq!(voices(|sound| sound.heal.is_some()), 1);
     assert_eq!(voices(|sound| sound.recast.is_some()), 8);
     assert_eq!(voices(|sound| sound.release.is_some()), 6);
 
-    // The thirteen thrown legacy abilities have a form, four profiles hug the ground as a
-    // wave, and the two melee basics throw nothing.
+    // The ten thrown legacy abilities have a form. Four wire-style fallback profiles
+    // use the ground wave renderer, and two basic profiles are defined as melee contact.
     let mut forms = 0;
     for (_, key, _) in &rows {
         if let SkillKey::Legacy(class, slot) = *key
@@ -159,7 +160,7 @@ fn target_parses() {
             forms += 1;
         }
     }
-    assert_eq!(forms, 13);
+    assert_eq!(forms, 10);
     let waves: BTreeSet<&str> = HeroClass::ALL
         .into_iter()
         .flat_map(|class| {
@@ -386,16 +387,14 @@ fn basic_projectile_bodies_are_unique() {
         assert!(form_lateral_extent(form, mesh) > 0.0);
     }
     // A profile that leaves the silhouette to its form has the identity of what is drawn:
-    // the wavefront of Heroic Strike is a crescent with or without the name.
+    // the dart of Frost Lance reads as a shard with or without the name.
     let mut unnamed: serde_json::Value = serde_json::from_str(TARGET_VISUALS).unwrap();
-    let strike = unnamed["profiles"]["heroic_strike"]
-        .as_object_mut()
-        .unwrap();
-    assert_eq!(strike.remove("silhouette"), Some("crescent".into()));
+    let lance = unnamed["profiles"]["frost_lance"].as_object_mut().unwrap();
+    assert_eq!(lance.remove("silhouette"), Some("shard".into()));
     let unnamed = CombatVisualRegistry::from_json(&unnamed.to_string()).unwrap();
     assert_eq!(
-        signature::identity(&registry, &unnamed, "heroic_strike"),
-        signature::identity(&registry, &visuals, "heroic_strike")
+        signature::identity(&registry, &unnamed, "frost_lance"),
+        signature::identity(&registry, &visuals, "frost_lance")
     );
 }
 
@@ -404,27 +403,23 @@ fn basic_projectile_bodies_are_unique() {
 fn findings_name_what_the_ratchet_counts() {
     let (packaged, visuals) = (target(), target_visuals());
     let samples = schema_rules::parse(&schema_rules::samples()).unwrap();
-    // Rampage as a second Heroic Strike: its swing and its hit and, in the cosmetics file,
-    // its thrown body.
+    // Rampage as a second Heroic Strike: first copy its swing and hit, then copy
+    // its cast choreography as well.
     let mut twin: serde_json::Value = serde_json::from_str(TARGET).unwrap();
     for block in ["release", "motion", "impact"] {
         twin["skills"]["rampage"][block] = twin["skills"]["heroic_strike"][block].clone();
     }
+    let swing_and_hit = schema_rules::parse(&twin).unwrap();
+    twin["skills"]["rampage"]["cast"] = twin["skills"]["heroic_strike"]["cast"].clone();
     let twin = schema_rules::parse(&twin).unwrap();
-    let mut twin_visuals: serde_json::Value = serde_json::from_str(TARGET_VISUALS).unwrap();
-    for field in ["form", "silhouette", "presentation"] {
-        twin_visuals["profiles"]["rampage"][field] =
-            twin_visuals["profiles"]["heroic_strike"][field].clone();
-    }
-    let twin_visuals = CombatVisualRegistry::from_json(&twin_visuals.to_string()).unwrap();
-    for (name, registry, visuals) in [
-        ("packaged", &packaged, &visuals),
-        ("samples", &samples, &visuals),
-        ("twin swing and hit", &twin, &visuals),
-        ("twin", &twin, &twin_visuals),
+    for (name, registry) in [
+        ("packaged", &packaged),
+        ("samples", &samples),
+        ("twin swing and hit", &swing_and_hit),
+        ("twin", &twin),
     ] {
-        let counts = signature::ratchet(registry, visuals);
-        let found = signature::findings(registry, visuals);
+        let counts = signature::ratchet(registry, &visuals);
+        let found = signature::findings(registry, &visuals);
         for (counter, count) in counts.entries() {
             assert_eq!(
                 found.iter().filter(|(of, _)| *of == counter).count(),
@@ -448,7 +443,7 @@ fn findings_name_what_the_ratchet_counts() {
         signature::ratchet(&packaged, &visuals),
         RatchetCounts::default()
     );
-    let found = signature::findings(&twin, &twin_visuals);
+    let found = signature::findings(&twin, &visuals);
     for (counter, rows) in [
         (
             "full_tuple_duplicates",
@@ -464,7 +459,7 @@ fn findings_name_what_the_ratchet_counts() {
             "{counter}: {found:?}"
         );
     }
-    let counts = signature::ratchet(&twin, &twin_visuals);
+    let counts = signature::ratchet(&twin, &visuals);
     assert_eq!(
         (
             counts.duplicate_body_keys,
@@ -474,7 +469,10 @@ fn findings_name_what_the_ratchet_counts() {
         ),
         (1, 1, 1, 1)
     );
-    assert_eq!(signature::ratchet(&twin, &visuals).full_tuple_duplicates, 0);
+    assert_eq!(
+        signature::ratchet(&swing_and_hit, &visuals).full_tuple_duplicates,
+        0
+    );
 }
 
 /// The clips a final row plays, as a release, a windup, a recast or a basic attack.
@@ -623,7 +621,7 @@ impl<'a> Used<'a> {
         if let Some(impact) = &basic.impact {
             self.impact(impact);
         }
-        if let Some(cue) = &basic.sound {
+        for cue in [&basic.sound, &basic.swing_sound].into_iter().flatten() {
             self.cue(cue);
         }
         if let Some(rockets) = &basic.rockets {
@@ -672,9 +670,15 @@ fn target_uses_every_required_vocabulary_id() {
             used.impact(impact);
         }
         if let Some(sound) = &profile.sound {
-            for cue in [&sound.cast, &sound.release, &sound.impact, &sound.recast]
-                .into_iter()
-                .flatten()
+            for cue in [
+                &sound.cast,
+                &sound.release,
+                &sound.impact,
+                &sound.heal,
+                &sound.recast,
+            ]
+            .into_iter()
+            .flatten()
             {
                 used.cue(cue);
             }
@@ -888,7 +892,13 @@ fn authored_picks_agree_with_the_catalog() {
         let replicated = category::category(key) == Category::ReplicatedEffect;
         let cast = profile.cast.as_ref().unwrap();
         let sound = profile.sound.as_ref().unwrap();
-        let cues = [&sound.cast, &sound.release, &sound.impact, &sound.recast];
+        let cues = [
+            &sound.cast,
+            &sound.release,
+            &sound.impact,
+            &sound.heal,
+            &sound.recast,
+        ];
 
         // Required blocks.
         assert_eq!(profile.impact.is_some(), damaging, "{id}: impact");

@@ -1,7 +1,7 @@
 # Game audio
 
-The client includes an instrumental background loop and twenty-four sound cues,
-and builds a voice for every skill from nine of them (see "Skill voices").
+The client includes an instrumental background loop and thirty sound cues.
+Skill voices use a subset of the bundled samples.
 Start normally with `make practice` or join a running server. Audio requires no
 separate service, network requests or installation. The existing Bevy audio stack
 decodes the bundled Ogg Vorbis assets on desktop and mobile builds.
@@ -40,6 +40,7 @@ their own acceptance checks.
 | `radiance_burst` | A confirmed `radiance_burst` receipt: a detonated Radiance mark, in place of the voice of a hit; once a frame |
 | `respawn`, `level_up` | Local authoritative alive/level changes |
 | `match_start`, `victory`, `defeat` | Observed match transitions and local team outcome |
+| `blade_swing`, `blade_hit`, `guard_hit`, `rally_cast`, `rally_heal`, `rampage_windup` | Warrior swing, contact, self-cast and confirmed healing |
 | `ui_click`, `ui_confirm` | Interface interaction and explicit presentation confirmation |
 
 These are impact sounds, not client-side claims that a predicted attack landed.
@@ -69,7 +70,7 @@ each voice is one of these samples played differently:
 
 | Field | Meaning |
 | --- | --- |
-| `base` | the sample: `melee`, `arrow`, `arcane`, `holy`, `caster`, `tower`, `radiant_charge`, `radiant_beam`, or `bluff` (Bluff only) |
+| `base` | a sample in the [skill vocabulary](skill-vocabulary.md), including the Warrior cues listed above |
 | `speed` | playback speed, 0.70 to 1.40 in steps of 0.05 (15 steps) |
 | `slice` | the part that sounds: `full`, `tick` (the first 0.12 s), `body` (0.06 to 0.40 s), `tail` (from 0.20 s on) |
 | `gain` | 0.2 to 1, multiplied with the gain the moment is heard at (the distance gain for other heroes) |
@@ -80,9 +81,10 @@ The moments are `sound.cast` (required for every row: the accepted cast),
 after its cast; only a skill with a timed telegraph may have one),
 `sound.recast` (a second press of a row that has one), `sound.release` (a
 telegraph that fired) and `sound.impact` (a confirmed hit by a hero the client
-sees). A basic-attack row has one voice, heard on its confirmed hit and, for an
-enemy, on its accepted attack. The Wildspark has a voice for each of its two
-rounds. The 68 cast voices are pairwise different (`base`, `speed`, `slice` and
+sees). A healing skill can set `sound.heal` for a positive healing receipt.
+A basic-attack row can set `swing_sound` for the accepted swing and `sound`
+for contact. Rows with only `sound` retain the same cue for confirmed hits and
+accepted enemy attacks. Wildspark has a voice for each of its two rounds. The 68 cast voices are pairwise different (`base`, `speed`, `slice` and
 notes), which the identity test checks. Every voice of every row at every
 moment, basic attacks included, is a variant of its own as well, apart from
 twelve shares between rows of other heroes that predate that check; the test
