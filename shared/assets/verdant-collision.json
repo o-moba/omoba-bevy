@@ -15882,16 +15882,16 @@
     "sources": [
       {
         "path": "client/assets/verdant/environment.glb",
-        "sha256": "c7149011b05fb544a140512729604eb66058706842b78172b72c273def267c8e",
+        "sha256": "65cad3df6ae8bfd538a94abf76f63b506668d4a90fccf94bad694c8cb864c4c5",
         "selected_roots": 20
       },
       {
         "path": "client/assets/verdant/foliage.glb",
-        "sha256": "6c44678f30713f3aa64557ac9e3655c410fdd82d9c5fc0e1115ed1cd9d0d1a73",
+        "sha256": "825679e0ff197aa294e4cf83f5bf8484d1d300e9274e89210dd3dbe6d97fddee",
         "selected_roots": 216
       }
     ],
-    "runtime_manifest_sha256": "8c24af0b7a3e695429980ce2324bab931be257c12466f4891e651d3b0a3f5988"
+    "runtime_manifest_sha256": "f80754460e9a0fcd9b090a3e30a5f8bb42cc268243309148cff69fd2e4fe6251"
   },
   "rules": {
     "coordinates": "physical XZ = fully composed shipped glTF world (x,z), meters; no axis conversion",

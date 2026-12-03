@@ -79,11 +79,14 @@ fn sync_visibility(
     } else {
         Display::None
     };
-    let tint = if layout.is_some_and(|map| map.is_aram())
-        && mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d)
-    {
-        // Keep the causeway's shoreline and foreground flowers visible.
-        Color::srgba(1.0, 1.0, 1.0, 0.55)
+    let tint = if mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d) {
+        // Keep the foreground treetops, riverbanks and flowers readable.
+        let opacity = if layout.is_some_and(|map| map.is_aram()) {
+            0.55
+        } else {
+            0.70
+        };
+        Color::srgba(1.0, 1.0, 1.0, opacity)
     } else {
         Color::WHITE
     };
@@ -143,6 +146,27 @@ mod tests {
             app.world().get::<Node>(entity).unwrap().display,
             Display::Flex
         );
+        for (layout, mode, tint) in [
+            (
+                MapLayout::default(),
+                PlayerVisualMode::Models3d,
+                Color::srgba(1.0, 1.0, 1.0, 0.70),
+            ),
+            (
+                MapLayout::aram(),
+                PlayerVisualMode::Models3d,
+                Color::srgba(1.0, 1.0, 1.0, 0.55),
+            ),
+            (
+                MapLayout::default(),
+                PlayerVisualMode::Sprite2d,
+                Color::WHITE,
+            ),
+        ] {
+            app.insert_resource(layout).insert_resource(mode);
+            app.update();
+            assert_eq!(app.world().get::<ImageNode>(entity).unwrap().color, tint);
+        }
         app.world_mut().resource_mut::<GameStateSnapshot>().state = GameState::Lobby;
         app.update();
         assert_eq!(

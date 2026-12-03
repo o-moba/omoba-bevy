@@ -39,6 +39,7 @@ fn requested(
         "OMOBA_CREATOR_LOOP_QA",
         "OMOBA_RECORD_DIR",
         "OMOBA_ARAM_SMOKE_DIR",
+        "OMOBA_VISUAL_QA_DIR",
     ]
     .into_iter()
     .any(&mut output_is_set)
@@ -51,7 +52,11 @@ fn requested(
 
 /// Called before DefaultPlugins so Winit never creates an OS window.
 pub(crate) fn configure(app: &mut App, plugins: PluginGroupBuilder) -> PluginGroupBuilder {
-    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let scenery = std::env::var("OMOBA_VISUAL_QA_SCENARIO").as_deref() == Ok("art");
+    let set = |name: &str| {
+        (name != "OMOBA_VISUAL_QA_DIR" || scenery)
+            && std::env::var_os(name).is_some_and(|v| !v.is_empty())
+    };
     let flag = std::env::var(ENV).ok();
     let mobile = cfg!(any(target_os = "ios", target_os = "android"));
     let frontend_flow_enabled = std::env::var("OMOBA_FRONTEND_QA_FLOW").as_deref() == Ok("1");
