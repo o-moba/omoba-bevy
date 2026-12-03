@@ -533,10 +533,11 @@ fn main() {
                         let dx = x - objective.x;
                         let dz = z - objective.z;
                         let distance = dx.hypot(dz);
-                        decision.move_target = (distance > 6.0).then(|| {
+                        let standoff = brain.objective_standoff(objective, 6.0);
+                        decision.move_target = (distance > standoff).then(|| {
                             (
-                                objective.x + dx / distance * 6.0,
-                                objective.z + dz / distance * 6.0,
+                                objective.x + dx / distance * standoff,
+                                objective.z + dz / distance * standoff,
                             )
                         });
                         decision.cast = Some(harness::TargetId {
