@@ -597,7 +597,8 @@ pub(crate) fn initialize_match_camera(
         transform.translation.x = render.x;
         transform.translation.y = render.y;
     } else {
-        transform.translation = spawn + battlefield_offset(layout, state.zoom, team);
+        transform.translation =
+            spawn + battlefield_offset(layout, state.zoom, team, state.causeway);
         let look_target = Vec3::new(spawn.x, PLAYER_SIZE * 0.5, spawn.z);
         *transform = transform.looking_at(look_target, Vec3::Y);
         (state.yaw, state.pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
@@ -1009,7 +1010,10 @@ mod tests {
             .single(app.world())
             .unwrap();
         let offset = view.translation - spawn;
-        assert!(offset.abs_diff_eq(battlefield_offset(layout, 1.2, Team::Blue), 0.001));
+        assert!(offset.abs_diff_eq(
+            battlefield_offset(layout, 1.2, Team::Blue, Default::default()),
+            0.001
+        ));
         assert!(offset.x > 0.0);
         assert!(view.forward().dot((spawn - view.translation).normalize()) > 0.999);
         let state = app.world().resource::<CameraState>();

@@ -223,9 +223,12 @@ impl MapLayout {
     /// Server movement remains flat XZ; Sprite2d uses `terrain_height`.
     pub fn terrain_height_3d(self, x: f32, z: f32) -> f32 {
         if self.is_aram() {
-            // The authored lane is raised by a low stone step at the bridge.
-            return if z.abs() <= 7.825 {
-                let bridge = ((5.125 - x.abs()) / 1.0).clamp(0.0, 1.0);
+            // The authored deck ends at 4.42 board units, with a 0.40-unit
+            // ramp to the path. Keep feet on that surface as it crosses the chasm.
+            const RAMP_START: f32 = 4.42 * shared::map::ARAM_ART_SCALE;
+            const RAMP_END: f32 = 4.82 * shared::map::ARAM_ART_SCALE;
+            return if z.abs() <= self.max.y {
+                let bridge = ((RAMP_END - x.abs()) / (RAMP_END - RAMP_START)).clamp(0.0, 1.0);
                 0.035 + (0.205 - 0.035) * bridge
             } else {
                 0.0
