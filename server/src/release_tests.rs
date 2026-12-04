@@ -521,7 +521,11 @@ fn siege_blocks_cast_and_damage_until_own_lane_falls_and_resets() {
         },
         now,
     );
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert!(rt.world.projectiles.is_empty());
+    assert_eq!(
+        rt.world.players[&addr(55601)].timers.last_cast_at[0],
+        Some(now)
+    );
     apply_structure_damage(
         &mut rt.world.structures,
         base.id,
@@ -633,7 +637,12 @@ fn udp_snapshot(
         let (len, _) = socket.recv_from(&mut buf).unwrap();
         assert!(len <= shared::transport::MAX_DATAGRAM_BYTES);
         if let Some(payload) = assembler.push(&buf[..len], Instant::now()).unwrap() {
-            return serde_json::from_slice(&payload).unwrap();
+            let packet = serde_json::from_slice(&payload).unwrap();
+            // The prior round may have broadcast another frame during its contact tick.
+            if matches!(&packet, ServerPacket::Snapshot { meta, .. } if meta.match_id == rt.match_id)
+            {
+                return packet;
+            }
         }
     }
 }
@@ -709,7 +718,9 @@ fn live_udp_victory_rematch_uses_real_cast_receiver_and_framed_snapshots() {
             slot: 0,
         },
     );
-    assert_eq!(rt.world.projectiles.len(), 1);
+    assert!(rt.world.projectiles.is_empty());
+    assert!(rt.world.players[&first_addr].timers.last_cast_at[0].is_some());
+    std::thread::sleep(Duration::from_millis(150));
     rt.tick(Instant::now(), 1.0);
     assert_eq!(
         rt.world.game_state,

@@ -3,12 +3,14 @@ use bevy::prelude::*;
 use shared::utility::UtilityAction;
 
 use crate::{
-    combat::PendingCast,
+    combat::{DesktopUtility, PendingCast},
     domain::{CombatStats, MovementRoute, MovementTarget, Player},
+    input_bindings::RECALL_BINDING,
     input_context::{CombatPointerInputSet, GameplayInputContext, InputContextSet},
     mobile_controls::{MobileControls, MobileControlsSet},
     net::{ClientNetPipeline, NetworkCommand, PlayerUtility},
     targeting::BasicAttackState,
+    ui::Activated,
 };
 
 pub(crate) struct RecallPlugin;
@@ -166,6 +168,7 @@ fn prepare_recall_input(
     context: Res<GameplayInputContext>,
     keys: Res<ButtonInput<KeyCode>>,
     mobile: Option<Res<MobileControls>>,
+    mut buttons: MessageReader<Activated<DesktopUtility>>,
     local: Query<(Entity, &CombatStats, &PlayerUtility), With<Player>>,
     mut input: ResMut<RecallInput>,
     mut basic: ResMut<BasicAttackState>,
@@ -173,6 +176,10 @@ fn prepare_recall_input(
     mut commands: Commands,
     mut network: MessageWriter<NetworkCommand>,
 ) {
+    let mut recall_clicked = false;
+    for button in buttons.read() {
+        recall_clicked |= button.action == DesktopUtility::Recall;
+    }
     input.interrupted_this_frame = false;
     let Ok((entity, stats, utility)) = local.single() else {
         *input = RecallInput::default();
@@ -190,21 +197,23 @@ fn prepare_recall_input(
     if !active {
         input.cancelled = false;
     }
+    let desktop = !mobile.as_ref().is_some_and(|controls| controls.enabled);
     let mobile = mobile
         .as_deref()
         .filter(|m| m.enabled && m.focused && m.landscape);
-    let key_action = keys.just_pressed(KeyCode::KeyB).then_some(if active {
-        UtilityAction::CancelRecall
-    } else {
-        UtilityAction::Recall
-    });
-    if let Some(action) = key_action {
+    let recall_action = (keys.just_pressed(RECALL_BINDING.0) || (desktop && recall_clicked))
+        .then_some(if active {
+            UtilityAction::CancelRecall
+        } else {
+            UtilityAction::Recall
+        });
+    if let Some(action) = recall_action {
         network.write(NetworkCommand::Utility {
             action,
             direction: Vec2::ZERO,
         });
     }
-    let start = key_action == Some(UtilityAction::Recall)
+    let start = recall_action == Some(UtilityAction::Recall)
         || mobile.is_some_and(|m| m.utilities.iter().any(|(a, _)| *a == UtilityAction::Recall));
     if start {
         commands
@@ -233,7 +242,7 @@ fn prepare_recall_input(
         KeyCode::KeyA,
     ]);
     input.interrupted_this_frame = interrupts;
-    if key_action == Some(UtilityAction::CancelRecall) {
+    if recall_action == Some(UtilityAction::CancelRecall) {
         input.cancelled = true;
     }
 }
@@ -301,6 +310,7 @@ mod tests {
             .init_resource::<PendingCast>()
             .insert_resource(mobile)
             .add_message::<NetworkCommand>()
+            .add_message::<Activated<DesktopUtility>>()
             .add_systems(
                 Update,
                 (
@@ -375,6 +385,31 @@ mod tests {
             "held attack does not spam cancellation"
         );
     }
+    #[test]
+    fn desktop_recall_key_and_click_share_one_start_and_cancel_path() {
+        let (mut app, hero) = fixture();
+        app.world_mut().resource_mut::<MobileControls>().enabled = false;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(RECALL_BINDING.0);
+        app.world_mut().write_message(Activated {
+            action: DesktopUtility::Recall,
+            source: hero,
+        });
+        app.update();
+        assert_eq!(actions(&mut app), [UtilityAction::Recall]);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+
+        app.world_mut().write_message(Activated {
+            action: DesktopUtility::Recall,
+            source: hero,
+        });
+        app.update();
+        assert_eq!(actions(&mut app), [UtilityAction::CancelRecall]);
+    }
+
     #[test]
     fn recall_visual_tracks_channel_and_disappears_on_cancel_death_or_fog() {
         assert_eq!(recall_progress(7.0, true, true), Some(0.0));

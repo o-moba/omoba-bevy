@@ -7,19 +7,31 @@ use crate::{
     host::CombatHost,
     match_rules::{MatchMode, MatchRules},
 };
+use shared::clock::Instant;
+#[cfg(any(test, feature = "test-support"))]
+use shared::{HeroClass, map::Team, prematch::Role};
 use shared::{
+    bot_profile::BotDifficulty,
     debug::{DebugAccess, DebugCommand, OFFLINE_PRACTICE_MODE},
+    handheld::HandheldSelection,
     protocol::{JoinRejection, SnapshotMeta},
     wire::{ClientPacket, GameState, ServerPacket},
 };
-use std::{
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
+use std::{net::SocketAddr, time::Duration};
 pub const START_LEVEL: u32 = 6;
 pub const EPOCH: u64 = u64::MAX;
 pub const LOCAL_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+pub(crate) fn prepare_practice_kit(player: &mut crate::entities::ConnectedPlayer) {
+    while player.hero.progress.level < START_LEVEL {
+        let xp = player.hero.progress.next_level_xp;
+        crate::progression::grant_player_xp(&mut player.hero, xp);
+    }
+    crate::bots::auto_rank_skills(player);
+    player.hero.hp = player.hero.max_hp;
+    player.hero.mana = player.hero.max_mana;
+}
+
 pub struct PracticeSession {
     pub world: GameWorld,
     pub bots: BotControllers,
@@ -28,34 +40,89 @@ pub struct PracticeSession {
     pub match_id: u64,
     tick: u64,
     error: Option<JoinRejection>,
+    /// Behaviour level of both teams' bots. A local practice setting, so it
+    /// survives Leave and Rematch; Elite until the host sets it.
+    bot_difficulty: BotDifficulty,
 }
 impl PracticeSession {
     pub fn new(now: Instant) -> Self {
+        Self::with_map(Default::default(), now)
+    }
+
+    pub fn new_aram(now: Instant) -> Self {
+        Self::with_map(shared::map::ResolvedMap::aram(), now)
+    }
+
+    fn with_map(map: shared::map::ResolvedMap, now: Instant) -> Self {
         Self {
-            world: GameWorld::new(Default::default(), now),
+            world: GameWorld::new(map, now),
             bots: Default::default(),
             combat_log: Default::default(),
             now,
             match_id: 1,
             tick: 0,
             error: None,
+            bot_difficulty: BotDifficulty::Elite,
         }
     }
+    pub fn bot_difficulty(&self) -> BotDifficulty {
+        self.bot_difficulty
+    }
+    /// Set the level of both teams' bots, retuning live bots in place.
+    pub fn set_bot_difficulty(&mut self, level: BotDifficulty) {
+        self.bot_difficulty = level;
+        for team in [shared::map::Team::Green, shared::map::Team::Blue] {
+            self.bots.set_difficulty(team, level, &self.world.players);
+        }
+    }
+    /// A fresh round keeping the local settings.
+    fn reset_for_round(&mut self, round: u64) {
+        let level = self.bot_difficulty;
+        *self = Self::with_map(self.world.map_config.clone(), self.now);
+        self.match_id = round;
+        self.set_bot_difficulty(level);
+    }
     pub fn host(&mut self) -> CombatHost<'_> {
+        let team_size = if self.world.map_layout.is_aram() {
+            3
+        } else {
+            5
+        };
         CombatHost {
             world: &mut self.world,
             bots: &mut self.bots,
             combat_log: &mut self.combat_log,
-            rules: MatchRules::for_mode(MatchMode::Practice, 5),
+            rules: MatchRules::for_mode(MatchMode::Practice, team_size),
             match_id: self.match_id,
         }
     }
     pub fn reject_join(&mut self, reason: JoinRejection) {
         self.error = Some(reason);
     }
+
+    /// Fill the bundled avatar before checking the associated cosmetics.
+    pub fn normalize_join(&self, packet: &mut ClientPacket) {
+        if !self.world.map_layout.is_aram() {
+            return;
+        }
+        let ClientPacket::Join {
+            hero_class, avatar, ..
+        } = packet
+        else {
+            return;
+        };
+        if avatar.is_none() {
+            *avatar = Some(hero_class.default_avatar_slug().into());
+        }
+    }
+
     /// Avatar entitlement/asset admission is supplied by the UI host before this call.
-    pub fn command(&mut self, packet: ClientPacket) {
+    pub fn command(&mut self, mut packet: ClientPacket) {
+        self.normalize_join(&mut packet);
         if let Some(debug) = DebugCommand::from_packet(&packet) {
+            if self.world.map_layout.is_aram() {
+                return;
+            }
             match debug {
                 DebugCommand::Practice(command) => {
                     let now = self.now;
@@ -104,6 +171,10 @@ impl PracticeSession {
                 {
                     return;
                 }
+                if !handheld.compatible(hero_class) {
+                    self.reject_join(JoinRejection::AvatarNotAuthorized);
+                    return;
+                }
                 self.error = None;
                 self.world.ensure_connected(LOCAL_ADDR, self.now);
                 let p = self.world.players.get_mut(&LOCAL_ADDR).unwrap();
@@ -117,33 +188,20 @@ impl PracticeSession {
                     &self.world.map_layout,
                     self.now,
                 );
-                p.hero.identity.handheld = handheld;
-                // Explicit practice configuration: all four slots available; authoritative stats/ranks.
-                while p.hero.progress.level < START_LEVEL {
-                    let xp = p.hero.progress.next_level_xp;
-                    crate::progression::grant_player_xp(&mut p.hero, xp);
-                }
-                crate::bots::auto_rank_skills(p);
-                p.hero.hp = p.hero.max_hp;
-                p.hero.mana = p.hero.max_mana;
-                self.world.game_state = GameState::Running;
-                self.world.last_wave_spawn_at = self.now
-                    - (crate::balance::MINION_WAVE_INTERVAL
-                        - crate::balance::FIRST_MINION_WAVE_DELAY);
-                crate::neutrals::schedule_boss_spawns(&mut self.world.neutrals, self.now);
-                self.combat_log
-                    .ledger
-                    .begin(Vec::new())
-                    .expect("fresh practice ledger");
-                let now = self.now;
-                self.host().fill_practice_bots(now);
-                self.register_scoreboard();
+                let handheld = if handheld.allowed_in_match() {
+                    handheld
+                } else {
+                    HandheldSelection::ClassDefault
+                };
+                p.hero.identity.handheld = if self.world.map_layout.is_aram() {
+                    crate::aram::handheld(hero_class, handheld)
+                } else {
+                    handheld
+                };
+                prepare_practice_kit(p);
+                self.start_round();
             }
-            ClientPacket::Leave => {
-                let round = self.match_id + 1;
-                *self = Self::new(self.now);
-                self.match_id = round;
-            }
+            ClientPacket::Leave => self.reset_for_round(self.match_id + 1),
             ClientPacket::RequestRematch => {
                 // A late/repeated Play Again must never reset a running round.
                 // Match the authoritative server's terminal-only transition.
@@ -165,9 +223,7 @@ impl PracticeSession {
                     session_id: None,
                     passport_ticket: None,
                 };
-                let round = self.match_id + 1;
-                *self = Self::new(self.now);
-                self.match_id = round;
+                self.reset_for_round(self.match_id + 1);
                 self.command(join);
             }
             packet => {
@@ -181,6 +237,69 @@ impl PracticeSession {
                 );
             }
         }
+    }
+    /// The round start a `Join` triggers: Running, the first wave timer, the
+    /// boss schedule and the started ledger, then the practice bots, each on
+    /// the scoreboard.
+    fn start_round(&mut self) {
+        self.start_round_with(|host, now| host.fill_practice_bots(now));
+    }
+    fn start_round_with(&mut self, spawn_bots: impl FnOnce(&mut CombatHost<'_>, Instant)) {
+        self.world.game_state = GameState::Running;
+        let (interval, initial_delay) =
+            crate::world::minion_wave_timing(self.world.map_layout.is_aram());
+        self.world.last_wave_spawn_at = self.now - (interval - initial_delay);
+        crate::neutrals::schedule_boss_spawns(&mut self.world.neutrals, self.now);
+        self.combat_log
+            .ledger
+            .begin(Vec::new())
+            .expect("fresh practice ledger");
+        let now = self.now;
+        spawn_bots(&mut self.host(), now);
+        self.register_scoreboard();
+    }
+    /// A human-less round for the difficulty simulator
+    /// (docs/plans/bot-personas.md, S3): the round start a `Join` performs,
+    /// with each team's bots at its own level, Green then Blue. The levels
+    /// are the teams' own, not the practice setting, so they do not survive
+    /// Leave or Rematch.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bots_only(now: Instant, levels: [BotDifficulty; 2]) -> Self {
+        let mut practice = Self::with_team_levels(now, levels);
+        practice.start_round();
+        practice
+    }
+
+    /// A human-less 5v5 round with explicit picks for Green then Blue.
+    /// Each roster follows `Role::ALL` order and each pick must match its role.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bots_with_rosters(
+        now: Instant,
+        levels: [BotDifficulty; 2],
+        rosters: [[HeroClass; 5]; 2],
+    ) -> Self {
+        let mut practice = Self::with_team_levels(now, levels);
+        practice.start_round_with(|host, now| {
+            for (team, roster) in [Team::Green, Team::Blue].into_iter().zip(rosters) {
+                for (role, class) in Role::ALL.into_iter().zip(roster) {
+                    assert_eq!(class.primary_role(), role, "{class:?} in {team:?} roster");
+                    host.spawn_roster_bot(team, class, role, now)
+                        .expect("fresh practice roster has room for both teams");
+                }
+            }
+        });
+        practice
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn with_team_levels(now: Instant, levels: [BotDifficulty; 2]) -> Self {
+        let mut practice = Self::new(now);
+        for (team, level) in [Team::Green, Team::Blue].into_iter().zip(levels) {
+            practice
+                .bots
+                .set_difficulty(team, level, &practice.world.players);
+        }
+        practice
     }
     pub fn advance(&mut self, dt: f32) {
         let dt = if dt.is_finite() {
@@ -209,18 +328,17 @@ impl PracticeSession {
                 .combat_log
                 .ledger
                 .register(shared::career::ParticipantResult {
+                    input_kind: Default::default(),
+                    participation: None,
                     player_id: p.hero.identity.id,
                     is_bot: p.hero.identity.is_bot,
+                    bot_persona: p.bot_persona.map(|persona| persona.slug().to_owned()),
                     profile_id: None,
-                    nickname: format!(
-                        "{} {}",
-                        if p.hero.identity.is_bot {
-                            "Bot"
-                        } else {
-                            "Practice"
-                        },
-                        p.hero.identity.id
-                    ),
+                    nickname: if p.hero.identity.is_bot {
+                        p.display_nickname()
+                    } else {
+                        format!("Practice {}", p.hero.identity.id)
+                    },
                     team: p.hero.identity.team,
                     hero_class: p.hero.identity.hero_class,
                     character: "ipfs".into(),
@@ -283,10 +401,12 @@ impl PracticeSession {
         let mut packet = ServerPacket::Snapshot {
             vision: None,
             sandbox: None,
-            debug_access: local.filter(|p| p.joined).map(|_| DebugAccess {
-                toggles: true,
-                practice: true,
-            }),
+            debug_access: local
+                .filter(|p| p.joined && !world.map_layout.is_aram())
+                .map(|_| DebugAccess {
+                    toggles: true,
+                    practice: true,
+                }),
             match_mode: OFFLINE_PRACTICE_MODE.into(),
             geometry_id: world.map_config.geometry_id.clone(),
             map_profile: world.map_config.map_profile.clone(),
@@ -306,7 +426,11 @@ impl PracticeSession {
             minions,
             neutrals,
             team_buffs: world.team_buffs.snapshot(now),
-            forest_pickups: world.forest_pickups.snapshot(&world.game_state),
+            forest_pickups: if world.map_layout.is_aram() {
+                Vec::new()
+            } else {
+                world.forest_pickups.snapshot(&world.game_state)
+            },
             game_state: world.game_state.clone(),
             rematch_in_secs: None,
         };
@@ -319,6 +443,7 @@ impl PracticeSession {
 
 #[cfg(test)]
 mod tests {
+    mod aram_role_tests;
     use super::*;
     use shared::{
         HeroClass,
@@ -352,6 +477,236 @@ mod tests {
             p.advance(0.05);
         }
     }
+
+    #[test]
+    fn cleric_legacy_cast_packets_protect_allies_offline() {
+        let mut practice = PracticeSession::new(Instant::now());
+        practice.command(join(HeroClass::Cleric));
+        let local = &practice.world.players[&LOCAL_ADDR].hero;
+        let target = TargetId {
+            kind: TargetKind::Player,
+            id: local.identity.id,
+        };
+        let (x, z) = (local.x, local.z);
+        let ally_addr = practice
+            .world
+            .players
+            .iter()
+            .filter(|(addr, player)| {
+                **addr != LOCAL_ADDR && player.hero.identity.team == Team::Green
+            })
+            .min_by_key(|(_, player)| player.hero.identity.id)
+            .map(|(&addr, _)| addr)
+            .unwrap();
+        let ally = &mut practice.world.players.get_mut(&ally_addr).unwrap().hero;
+        ally.x = x + 2.0;
+        ally.z = z;
+        ally.hp = 20.0;
+        practice.command(ClientPacket::Cast { target, slot: 1 });
+        assert!(practice.world.players[&ally_addr].hero.hp > 20.0);
+        practice.now += Duration::from_secs(1);
+        practice.command(ClientPacket::Cast { target, slot: 3 });
+        assert!(
+            crate::skills::state(&practice.world.players[&ally_addr], practice.now)
+                .is_some_and(|state| state.shield_hp > 0.0)
+        );
+    }
+
+    #[test]
+    fn incompatible_handheld_is_rejected_before_join_and_can_be_retried() {
+        use shared::handheld::HandheldSelection;
+        let mut practice = PracticeSession::new(Instant::now());
+        let equipped = |id: &str| {
+            let mut packet = join(HeroClass::Wildspark);
+            let ClientPacket::Join { handheld, .. } = &mut packet else {
+                unreachable!()
+            };
+            *handheld = HandheldSelection::Item(id.into());
+            packet
+        };
+        practice.command(equipped("forge-sword"));
+        assert_eq!(practice.error, Some(JoinRejection::AvatarNotAuthorized));
+        assert!(practice.world.players.is_empty());
+
+        practice.command(equipped("wildspark-repeater"));
+        assert_eq!(practice.error, None);
+        assert_eq!(
+            practice.world.players[&LOCAL_ADDR].hero.identity.handheld,
+            HandheldSelection::Item("wildspark-repeater".into())
+        );
+    }
+
+    #[test]
+    fn offline_join_with_empty_equipment_uses_the_class_default() {
+        for (class, expected) in [
+            (HeroClass::Warrior, Some("forge-sword")),
+            (HeroClass::Stormfist, None),
+        ] {
+            let mut practice = PracticeSession::new(Instant::now());
+            let mut packet = join(class);
+            let ClientPacket::Join { handheld, .. } = &mut packet else {
+                unreachable!()
+            };
+            *handheld = HandheldSelection::Unequipped;
+            practice.command(packet);
+            let equipped = &practice.world.players[&LOCAL_ADDR].hero.identity.handheld;
+            assert_eq!(*equipped, HandheldSelection::ClassDefault);
+            assert_eq!(equipped.resolve(class), expected);
+        }
+    }
+
+    #[test]
+    fn aram_runs_three_roles_and_one_mid_wave_per_team() {
+        use shared::map::{ARAM_GEOMETRY_ID, Lane};
+
+        let mut p = PracticeSession::new_aram(Instant::now());
+        p.command(join(HeroClass::Ranger));
+        assert_eq!(p.world.map_config.geometry_id, ARAM_GEOMETRY_ID);
+        assert!(p.world.neutrals.is_empty());
+        assert!(matches!(p.world.game_state, GameState::Running));
+        assert_eq!(p.world.structures.len(), 4);
+        for team in [Team::Green, Team::Blue] {
+            let players: Vec<_> = p
+                .world
+                .players
+                .values()
+                .filter(|player| player.joined && player.hero.identity.team == team)
+                .collect();
+            assert_eq!(players.len(), 3);
+            assert!(shared::aram::STARTER_CLASSES.iter().all(|&class| {
+                players
+                    .iter()
+                    .any(|player| player.hero.identity.hero_class == class)
+            }));
+            assert!(
+                crate::world::build_minion_path(&p.world.map_layout, Lane::Top, team).is_empty()
+            );
+            assert!(
+                crate::world::build_minion_path(&p.world.map_layout, Lane::Bot, team).is_empty()
+            );
+        }
+        let positions: Vec<_> = p
+            .world
+            .players
+            .values()
+            .map(|player| (player.hero.identity.id, player.hero.x))
+            .collect();
+        run(&mut p, 4.0);
+        assert_eq!(p.world.minions.len(), 6);
+        assert!(
+            p.world
+                .minions
+                .values()
+                .all(|minion| minion.path.iter().all(|point| point.z == 0.0))
+        );
+        assert!(
+            p.world
+                .players
+                .values()
+                .filter(|player| player.hero.identity.is_bot)
+                .all(|player| {
+                    let id = player.hero.identity.id;
+                    let from = positions.iter().find(|(other, _)| *other == id).unwrap().1;
+                    (player.hero.x - from).abs() > 1.0
+                        && p.world
+                            .map_layout
+                            .navigation()
+                            .point_clear([player.hero.x, player.hero.z])
+                })
+        );
+        assert!(
+            matches!(p.snapshot(), ServerPacket::Snapshot { forest_pickups, debug_access: None, .. } if forest_pickups.is_empty())
+        );
+    }
+
+    #[test]
+    fn aram_uses_structure_siege_and_keeps_geometry_on_rematch() {
+        use crate::sim::towers::apply_structure_damage;
+        use shared::map::{ARAM_GEOMETRY_ID, ARAM_NEXUS_X, ARAM_TOWER_X};
+        use shared::wire::StructureKind;
+
+        let mut p = PracticeSession::new_aram(Instant::now());
+        p.set_bot_difficulty(BotDifficulty::Regular);
+        p.command(join(HeroClass::Cleric));
+        let assert_objective_spacing = |practice: &PracticeSession| {
+            let objective = |team, kind| {
+                practice
+                    .world
+                    .structures
+                    .values()
+                    .map(|item| &item.state)
+                    .find(|state| state.team == team && state.kind == kind)
+                    .unwrap()
+            };
+            let green_nexus = objective(Team::Green, StructureKind::BaseTower);
+            let green_tower = objective(Team::Green, StructureKind::Tower);
+            let blue_tower = objective(Team::Blue, StructureKind::Tower);
+            let blue_nexus = objective(Team::Blue, StructureKind::BaseTower);
+            let centers = [
+                green_nexus.x,
+                green_tower.x,
+                0.0,
+                blue_tower.x,
+                blue_nexus.x,
+            ];
+            assert_eq!(
+                centers,
+                [
+                    -ARAM_NEXUS_X,
+                    -ARAM_TOWER_X,
+                    0.0,
+                    ARAM_TOWER_X,
+                    ARAM_NEXUS_X
+                ]
+            );
+            for pair in centers.windows(2) {
+                assert_eq!(pair[1] - pair[0], ARAM_TOWER_X);
+            }
+            for structure in [green_nexus, green_tower, blue_tower, blue_nexus] {
+                assert_eq!(structure.z, 0.0);
+            }
+            (blue_tower.id, blue_nexus.id)
+        };
+        let (tower, nexus) = assert_objective_spacing(&p);
+        let mut damage = |id| {
+            apply_structure_damage(
+                &mut p.world.structures,
+                id,
+                10_000.0,
+                Team::Green,
+                &mut p.world.game_state,
+            )
+        };
+        assert!(damage(nexus).is_none());
+        assert!(damage(tower).is_some());
+        assert!(damage(nexus).is_some());
+        assert!(matches!(
+            p.world.game_state,
+            GameState::Victory {
+                winner: Team::Green
+            }
+        ));
+
+        p.command(ClientPacket::RequestRematch);
+        assert_eq!(p.match_id, 2);
+        assert_eq!(p.bot_difficulty(), BotDifficulty::Regular);
+        assert_eq!(p.world.map_config.geometry_id, ARAM_GEOMETRY_ID);
+        assert_eq!(p.world.structures.len(), 4);
+        assert_objective_spacing(&p);
+        assert_eq!(
+            p.world
+                .players
+                .values()
+                .filter(|player| player.joined)
+                .count(),
+            6
+        );
+        assert_eq!(
+            p.world.players[&LOCAL_ADDR].hero.identity.hero_class,
+            HeroClass::Cleric
+        );
+    }
+
     #[test]
     fn terminal_rematch_is_once_only_and_late_retries_do_not_reset_movement() {
         let mut p = PracticeSession::new(Instant::now());
@@ -390,12 +745,67 @@ mod tests {
     }
 
     #[test]
+    fn bot_level_applies_to_both_teams_and_survives_leave_and_rematch() {
+        use crate::bots::BotProfile;
+        let profiles = |p: &PracticeSession| -> Vec<_> {
+            p.world
+                .players
+                .iter()
+                .filter(|(_, player)| player.hero.identity.is_bot)
+                .map(|(addr, _)| p.bots.profile(*addr))
+                .collect()
+        };
+        let mut p = PracticeSession::new(Instant::now());
+        assert_eq!(p.bot_difficulty(), BotDifficulty::Elite);
+        p.command(join(HeroClass::Warrior));
+        assert_eq!(profiles(&p).len(), 9);
+        assert!(profiles(&p).iter().all(|b| *b == Some(BotProfile::ELITE)));
+
+        p.set_bot_difficulty(BotDifficulty::Regular);
+        assert!(profiles(&p).iter().all(|b| *b == Some(BotProfile::REGULAR)));
+        p.world.game_state = GameState::Victory {
+            winner: Team::Green,
+        };
+        p.command(ClientPacket::RequestRematch);
+        assert_eq!(p.match_id, 2);
+        assert_eq!(profiles(&p).len(), 9);
+        assert!(profiles(&p).iter().all(|b| *b == Some(BotProfile::REGULAR)));
+        p.command(ClientPacket::Leave);
+        p.command(join(HeroClass::Mage));
+        assert_eq!(p.bot_difficulty(), BotDifficulty::Regular);
+        assert_eq!(profiles(&p).len(), 9);
+        assert!(profiles(&p).iter().all(|b| *b == Some(BotProfile::REGULAR)));
+    }
+
+    #[test]
     fn repeated_practice_keeps_roster_separated_and_movable() {
         let mut p = PracticeSession::new(Instant::now());
         p.command(join(HeroClass::Wildspark));
+        let mut previous = Vec::new();
         for _ in 0..3 {
             assert_eq!(p.world.players.values().filter(|p| p.joined).count(), 10);
             let players: Vec<_> = p.world.players.values().filter(|p| p.joined).collect();
+            let mut roster: Vec<_> = players
+                .iter()
+                .map(|p| (p.hero.identity.id, p.hero.identity.hero_class))
+                .collect();
+            roster.sort_unstable_by_key(|(id, _)| *id);
+            let classes: Vec<_> = roster.into_iter().map(|(_, class)| class).collect();
+            assert_eq!(
+                classes
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                10
+            );
+            // The selected human keeps the chosen class as bot pools rotate.
+            assert_eq!(
+                p.world.players[&LOCAL_ADDR].hero.identity.hero_class,
+                HeroClass::Wildspark
+            );
+            assert_ne!(classes, previous);
+            previous = classes;
             for (i, a) in players.iter().enumerate() {
                 for b in players.iter().skip(i + 1) {
                     assert!(
@@ -745,6 +1155,8 @@ mod tests {
         hero.z = 0.0;
         run(&mut p, 0.1);
         p.command(ClientPacket::Transform {
+            input_kind: Default::default(),
+            input_active: false,
             x: 10.5,
             y: 0.5,
             z: 0.0,
@@ -761,6 +1173,8 @@ mod tests {
         });
         let after = p.world.players[&LOCAL_ADDR].hero.x;
         p.command(ClientPacket::Transform {
+            input_kind: Default::default(),
+            input_active: false,
             x: 10.0,
             y: 0.5,
             z: 0.0,
@@ -811,6 +1225,8 @@ mod tests {
                     predicted_x += direction * speed * dt;
                     let yaw = shared::math::hero_yaw_towards(direction, 0.0);
                     p.command(ClientPacket::Transform {
+                        input_kind: Default::default(),
+                        input_active: false,
                         x: predicted_x,
                         y: crate::balance::PLAYER_GROUND_Y,
                         z: origin[1],

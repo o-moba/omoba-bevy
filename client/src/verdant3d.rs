@@ -1,5 +1,5 @@
-//! The authored Verdant scene is presentation only. Network entities remain
-//! the owners of live structures; the static GLBs exclude all eight copies.
+//! Authored 3D arenas are presentation only. Network entities remain the
+//! owners of live structures; the static terrain scenes exclude their models.
 mod surroundings;
 
 use bevy::prelude::*;
@@ -17,6 +17,9 @@ pub struct Verdant3dPlugin;
 
 impl Plugin for Verdant3dPlugin {
     fn build(&self, app: &mut App) {
+        if app.is_plugin_added::<bevy::asset::AssetPlugin>() {
+            bevy::asset::embedded_asset!(app, "verdant3d/aram.glb");
+        }
         app.init_resource::<VerdantPaletteMaterials>()
             .add_systems(
                 Startup,
@@ -27,10 +30,12 @@ impl Plugin for Verdant3dPlugin {
             .add_systems(
                 PostUpdate,
                 (
+                    sync_arena_scenery,
                     reconcile_structures,
                     apply_environment_palette,
                     animate_nexus_rings,
                 )
+                    .chain()
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_models3d()),
             );
@@ -45,6 +50,12 @@ pub struct VerdantEnvironment;
 #[derive(Component)]
 pub struct VerdantFoliage;
 
+#[derive(Component)]
+struct VerdantScenery;
+
+#[derive(Component)]
+pub(crate) struct AramEnvironment;
+
 /// Exactly one scene child belongs to each authoritative structure root.
 #[derive(Component)]
 pub struct VerdantStructureVisual {
@@ -52,7 +63,10 @@ pub struct VerdantStructureVisual {
 }
 
 #[derive(Component)]
-struct AttachedStructure(Entity);
+struct AttachedStructure {
+    visual: Entity,
+    uses_default_key: bool,
+}
 
 /// The imported ring meshes have their own crystal-centred pivots.
 fn animate_nexus_rings(
@@ -127,26 +141,26 @@ impl VerdantPaletteMaterials {
 #[derive(Component)]
 struct VerdantPaletteApplied;
 
-/// Linear RGB, matching glTF's baseColorFactor. The floor stays brighter than
-/// the banks, while cool midtones give gold/cyan skill cores room to stand out.
-/// Live structures and emissive team beacons keep their authored look.
+/// Linear RGB, matching glTF's baseColorFactor. Tune the older untextured
+/// stone and plant materials around the new terrain. Textured surfaces and
+/// live structures use their authored colors.
 fn environment_palette(name: &str) -> Option<[f32; 3]> {
     Some(match name {
         "VC / worn ceremonial paving" => [0.22, 0.265, 0.26],
-        "VC / ivory limestone" => [0.34, 0.36, 0.32],
-        "VC / cut limestone" => [0.46, 0.48, 0.42],
-        "VC / moss meadow" => [0.105, 0.205, 0.13],
-        "VC / moss shadow" => [0.075, 0.145, 0.105],
-        "VC / moss light" => [0.155, 0.255, 0.155],
-        "VC / earth and clay" => [0.145, 0.135, 0.095],
-        "VC / slate strata" => [0.17, 0.215, 0.205],
-        "VC / weathered stone" => [0.155, 0.215, 0.195],
+        "VC / ivory limestone" => [0.36, 0.38, 0.40],
+        "VC / cut limestone" => [0.43, 0.47, 0.47],
+        "VC / moss meadow" => [0.095, 0.22, 0.071],
+        "VC / moss shadow" => [0.073, 0.133, 0.066],
+        "VC / moss light" => [0.15, 0.27, 0.092],
+        "VC / earth and clay" => [0.15, 0.114, 0.072],
+        "VC / slate strata" => [0.145, 0.172, 0.208],
+        "VC / weathered stone" => [0.197, 0.221, 0.242],
         "VC / deep turquoise water" => [0.025, 0.135, 0.17],
         "VC / jade shallows" => [0.055, 0.235, 0.24],
         "VC / water glints" => [0.20, 0.375, 0.35],
-        "VC / deep teal canopy" => [0.035, 0.125, 0.10],
-        "VC / jade canopy" => [0.07, 0.23, 0.13],
-        "VC / sage canopy" => [0.17, 0.30, 0.17],
+        "VC / deep teal canopy" => [0.028, 0.112, 0.066],
+        "VC / jade canopy" => [0.066, 0.218, 0.083],
+        "VC / sage canopy" => [0.178, 0.32, 0.095],
         "VC / warm wildflower" => [0.54, 0.36, 0.13],
         // The repaired river has authored colors in its vertex attributes and
         // a white material. This multiplier covers that active surface too.
@@ -256,6 +270,30 @@ impl VerdantAssets {
     }
 }
 
+#[derive(Resource)]
+struct AramAssets([Handle<WorldAsset>; 5]);
+
+impl AramAssets {
+    fn load(server: &AssetServer) -> Self {
+        Self(std::array::from_fn(|index| {
+            server.load(
+                bevy::gltf::GltfAssetLabel::Scene(index)
+                    .from_asset("embedded://client/verdant3d/aram.glb"),
+            )
+        }))
+    }
+
+    fn structure(&self, kind: StructureKind, team: Team) -> Handle<WorldAsset> {
+        let index = match (kind, team) {
+            (StructureKind::Tower, Team::Green) => 1,
+            (StructureKind::Tower, Team::Blue) => 2,
+            (StructureKind::BaseTower, Team::Green) => 3,
+            (StructureKind::BaseTower, Team::Blue) => 4,
+        };
+        self.0[index].clone()
+    }
+}
+
 pub(crate) fn default_structure_profile(kind: StructureKind, team: Team) -> &'static str {
     match (kind, team) {
         (StructureKind::Tower, Team::Green) => "tower_green",
@@ -309,7 +347,9 @@ fn spawn_environment(
     // Source export is already Y-up, one meter per unit. Do not reorient it.
     commands.spawn((
         VerdantEnvironment,
+        VerdantScenery,
         WorldAssetRoot(assets.environment.clone()),
+        Visibility::Inherited,
         Transform::from_scale(Vec3::new(
             shared::map::WORLD_SCALE,
             1.0,
@@ -319,8 +359,10 @@ fn spawn_environment(
     ));
     commands.spawn((
         VerdantFoliage,
+        VerdantScenery,
         DecorRoot,
         WorldAssetRoot(assets.foliage.clone()),
+        Visibility::Inherited,
         Transform::from_scale(Vec3::new(
             shared::map::WORLD_SCALE,
             1.0,
@@ -334,7 +376,56 @@ fn spawn_environment(
     );
 }
 
+fn sync_arena_scenery(
+    mut commands: Commands,
+    layout: Res<MapLayout>,
+    server: Option<Res<AssetServer>>,
+    mut verdant: Query<(&mut Visibility, Has<VerdantFoliage>), With<VerdantScenery>>,
+    mut aram: Query<&mut Visibility, (With<AramEnvironment>, Without<VerdantScenery>)>,
+    mut old_foliage: Local<Option<Visibility>>,
+) {
+    let is_aram = layout.is_aram();
+    if is_aram
+        && aram.is_empty()
+        && let Some(server) = server
+    {
+        let assets = AramAssets::load(&server);
+        commands.spawn((
+            AramEnvironment,
+            WorldAssetRoot(assets.0[0].clone()),
+            Visibility::Inherited,
+            Name::new("ARAM / environment"),
+        ));
+        commands.insert_resource(assets);
+    }
+    for (mut visibility, foliage) in &mut verdant {
+        let desired = if is_aram {
+            if foliage && old_foliage.is_none() {
+                *old_foliage = Some(*visibility);
+            }
+            Visibility::Hidden
+        } else if foliage {
+            old_foliage.take().unwrap_or(*visibility)
+        } else {
+            Visibility::Inherited
+        };
+        visibility.set_if_neq(desired);
+    }
+    let desired = if is_aram {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut visibility in &mut aram {
+        visibility.set_if_neq(desired);
+    }
+}
+
 fn structure_transform(layout: &MapLayout, root: &Transform, kind: StructureKind) -> Transform {
+    if layout.is_aram() {
+        // Native ARAM GLB scene groups pivot at the static platforms' top.
+        return Transform::from_xyz(0.0, 0.27 - root.translation.y, 0.0);
+    }
     let ground = layout.terrain_height_3d(root.translation.x, root.translation.z);
     // The authoritative root's Y is the legacy box center. Keep that root
     // intact and move only its presentation child to the exported ground pivot.
@@ -358,14 +449,15 @@ fn reconcile_structures(
     mode: Res<PlayerVisualMode>,
     layout: Res<MapLayout>,
     assets: Option<Res<VerdantAssets>>,
-    roots: Query<
+    aram_assets: Option<Res<AramAssets>>,
+    mut roots: Query<
         (
             Entity,
             &Transform,
             &StructureKind,
             &Team,
             &CombatStats,
-            Option<&AttachedStructure>,
+            Option<&mut AttachedStructure>,
             Option<&NetworkMapStructure>,
         ),
         With<NetworkStructure>,
@@ -384,66 +476,92 @@ fn reconcile_structures(
     if *mode != PlayerVisualMode::Models3d {
         return;
     }
-    let Some(assets) = assets else { return };
-    for (owner, root, kind, team, stats, attached, config) in &roots {
-        let key = config.filter(|v| !v.key.is_empty()).map_or_else(
-            || format!("structure:{}", owner.to_bits()),
-            |v| v.key.clone(),
-        );
+    let is_aram = layout.is_aram();
+    let scene_for = |kind, team| {
+        if is_aram {
+            aram_assets
+                .as_ref()
+                .map(|assets| assets.structure(kind, team))
+        } else {
+            assets.as_ref().map(|assets| assets.structure(kind, team))
+        }
+    };
+    for (owner, root, kind, team, stats, attached, config) in &mut roots {
+        let Some(scene) = scene_for(*kind, *team) else {
+            continue;
+        };
+        let key = config.filter(|v| !v.key.is_empty()).map(|v| v.key.as_str());
         let profile = config.filter(|v| !v.visual_profile.is_empty()).map_or_else(
-            || default_structure_profile(*kind, *team).to_owned(),
-            |v| v.visual_profile.clone(),
+            || default_structure_profile(*kind, *team),
+            |v| v.visual_profile.as_str(),
         );
-        let transform = structure_transform(&layout, root, *kind)
-            .with_scale(structure_presentation_scale(*kind, config.map(|c| c.tier)));
+        let mut transform = structure_transform(&layout, root, *kind);
+        if !is_aram {
+            transform.scale = structure_presentation_scale(*kind, config.map(|c| c.tier));
+        }
         let visibility = if stats.hp > 0.0 {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        let scene = assets.structure(*kind, *team);
-        if let Some(attached) = attached
+        if let Some(mut attached) = attached
             && let Ok((
                 current_scene,
                 mut current_transform,
                 mut current_visibility,
                 visual,
                 marker,
-            )) = visuals.get_mut(attached.0)
+            )) = visuals.get_mut(attached.visual)
             && visual.owner == owner
         {
             if current_scene.0 == scene {
-                *current_transform = transform;
-                *current_visibility = visibility;
+                current_transform.set_if_neq(transform);
+                current_visibility.set_if_neq(visibility);
                 if let Some(mut marker) = marker {
-                    marker.key = key;
-                    marker.archetype = profile;
+                    if let Some(key) = key {
+                        if marker.key != key {
+                            marker.key = key.to_owned();
+                        }
+                    } else if !attached.uses_default_key {
+                        marker.key = format!("structure:{}", owner.to_bits());
+                    }
+                    if attached.uses_default_key != key.is_none() {
+                        attached.uses_default_key = key.is_none();
+                    }
+                    if marker.archetype != profile {
+                        marker.archetype = profile.to_owned();
+                    }
                 }
                 continue;
             }
             // A restarted server can reuse an ID for another kind/team. The
             // old presentation owns both authored mesh IDs and cached bounds;
             // replace that child as a unit while preserving the network owner.
-            commands.entity(attached.0).despawn();
+            commands.entity(attached.visual).despawn();
         }
-        let child = commands
-            .spawn((
-                WorldAssetRoot(scene),
-                transform,
-                visibility,
-                VerdantStructureVisual { owner },
-                MapPropInstance::structure(
-                    key,
-                    profile,
-                    default_structure_model(*kind, *team).into(),
-                ),
-                Name::new(format!("Verdant / {team:?} {kind:?}")),
-            ))
-            .id();
+        let name = if is_aram { "ARAM" } else { "Verdant" };
+        let mut child = commands.spawn((
+            WorldAssetRoot(scene),
+            transform,
+            visibility,
+            VerdantStructureVisual { owner },
+            Name::new(format!("{name} / {team:?} {kind:?}")),
+        ));
+        if !is_aram {
+            child.insert(MapPropInstance::structure(
+                key.map_or_else(|| format!("structure:{}", owner.to_bits()), str::to_owned),
+                profile.to_owned(),
+                default_structure_model(*kind, *team).into(),
+            ));
+        }
+        let child = child.id();
         commands
             .entity(owner)
             .add_child(child)
-            .insert(AttachedStructure(child));
+            .insert(AttachedStructure {
+                visual: child,
+                uses_default_key: key.is_none(),
+            });
     }
 }
 
@@ -466,6 +584,90 @@ mod tests {
         assert_eq!(
             structure_presentation_scale(StructureKind::BaseTower, Some(2)),
             Vec3::ONE
+        );
+    }
+
+    #[test]
+    fn aram_loads_its_authored_scenes_and_restores_verdant_after_exit() {
+        let mut app = crate::test_support::asset_app();
+        app.insert_resource(PlayerVisualMode::Models3d)
+            .init_resource::<MapLayout>()
+            .add_plugins(Verdant3dPlugin);
+        app.finish();
+        app.cleanup();
+        app.update();
+
+        let owner = structure(&mut app, StructureKind::Tower, Team::Green);
+        let foliage = app
+            .world_mut()
+            .query_filtered::<Entity, With<VerdantFoliage>>()
+            .single(app.world())
+            .unwrap();
+        *app.world_mut().get_mut::<Visibility>(foliage).unwrap() = Visibility::Visible;
+        app.update();
+        let verdant_tower = app.world().get::<AttachedStructure>(owner).unwrap().visual;
+
+        app.insert_resource(MapLayout::aram());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            app.update();
+            let server = app.world().resource::<AssetServer>();
+            let assets = app.world().resource::<AramAssets>();
+            if assets
+                .0
+                .iter()
+                .all(|asset| server.is_loaded_with_dependencies(asset.id()))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ARAM GLB did not load"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let terrain = app
+            .world_mut()
+            .query_filtered::<Entity, With<AramEnvironment>>()
+            .single(app.world())
+            .unwrap();
+        let aram_tower = app.world().get::<AttachedStructure>(owner).unwrap().visual;
+        assert_ne!(aram_tower, verdant_tower);
+        assert!(app.world().get_entity(verdant_tower).is_err());
+        assert!(app.world().get::<MapPropInstance>(aram_tower).is_none());
+        assert_eq!(
+            app.world().get::<WorldAssetRoot>(aram_tower).unwrap().0,
+            app.world()
+                .resource::<AramAssets>()
+                .structure(StructureKind::Tower, Team::Green)
+        );
+        assert!(
+            app.world_mut()
+                .query_filtered::<&Visibility, With<VerdantScenery>>()
+                .iter(app.world())
+                .all(|visibility| *visibility == Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(terrain),
+            Some(&Visibility::Inherited)
+        );
+        app.world_mut().get_mut::<CombatStats>(owner).unwrap().hp = 0.0;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(aram_tower),
+            Some(&Visibility::Hidden)
+        );
+
+        app.insert_resource(MapLayout::default());
+        app.update();
+        assert!(app.world().get_entity(aram_tower).is_err());
+        assert_eq!(
+            app.world().get::<Visibility>(foliage),
+            Some(&Visibility::Visible)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(terrain),
+            Some(&Visibility::Hidden)
         );
     }
 
@@ -517,55 +719,58 @@ mod tests {
     }
 
     #[test]
-    fn shipped_scene_uses_cool_paving_with_map_cosmetics_and_repaired_river() {
+    fn shipped_scene_loads_new_paving_timber_and_animated_river() {
+        use crate::map_visuals::river::VerdantWaterMaterial;
+
         let mut app = crate::test_support::asset_app();
         app.insert_resource(PlayerVisualMode::Models3d)
             .init_resource::<MapLayout>()
             .add_plugins((Verdant3dPlugin, crate::map_visuals::MapVisualsPlugin));
         app.finish();
         app.cleanup();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while app.world().resource::<VerdantPaletteMaterials>().count() < 17 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "packaged palette did not load: {} copies",
-                app.world().resource::<VerdantPaletteMaterials>().count()
-            );
-            app.update();
-            std::thread::sleep(std::time::Duration::from_millis(3));
-        }
-        // Let map instance discovery and original-material capture settle.
-        for _ in 0..20 {
-            app.update();
-        }
-        let mut query = app.world_mut().query::<(
-            Option<&bevy::gltf::GltfMaterialName>,
-            Option<&Name>,
+
+        let map_materials = [
+            "Verdant / sandstone lane",
+            "Verdant / slate sanctuary paving",
+            "Verdant / weathered bridge timber",
+            "Verdant / meadow sunlight",
+        ];
+        let mut surfaces = app.world_mut().query::<(
+            &bevy::gltf::GltfMaterialName,
             &MeshMaterial3d<StandardMaterial>,
         )>();
-        let materials = app.world().resource::<Assets<StandardMaterial>>();
-        let palette = app.world().resource::<VerdantPaletteMaterials>();
-        let mut paving = 0;
-        let mut rivers = 0;
-        for (name, node_name, handle) in query.iter(app.world()) {
-            if name.is_some_and(|name| name.0 == "VC / worn ceremonial paving") {
-                let material = materials.get(&handle.0).unwrap();
-                assert_eq!(material.base_color, Color::linear_rgb(0.22, 0.265, 0.26));
-                assert!(palette.contains_tuned(&handle.0));
-                paving += 1;
+        let mut water = app
+            .world_mut()
+            .query_filtered::<(&Name, &Mesh3d), With<MeshMaterial3d<VerdantWaterMaterial>>>();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let mut ready = [false; 4];
+            for (name, binding) in surfaces.iter(app.world()) {
+                let Some(index) = map_materials.iter().position(|&wanted| wanted == name.0) else {
+                    continue;
+                };
+                let material = materials.get(&binding.0).unwrap();
+                assert!(material.base_color_texture.is_some());
+                if index != 3 {
+                    assert!(material.normal_map_texture.is_some());
+                }
+                ready[index] = true;
             }
-            if node_name.is_some_and(|name| name.as_str() == "River / continuous joined surface") {
-                let material = materials.get(&handle.0).unwrap();
-                assert_eq!(material.base_color, Color::linear_rgb(0.8, 0.58, 0.64));
-                assert!(palette.contains_tuned(&handle.0));
-                rivers += 1;
+            let rivers = water
+                .iter(app.world())
+                .filter(|(name, _)| name.as_str() == "River / continuous joined surface")
+                .count();
+            if ready.into_iter().all(|loaded| loaded) && rivers == 1 {
+                break;
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "new surface materials ready: {ready:?}, animated rivers: {rivers}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(3));
         }
-        assert!(
-            paving >= 20,
-            "all authored lane/base paving is actually loaded"
-        );
-        assert_eq!(rivers, 1, "the active replacement river is also graded");
     }
 
     #[test]
@@ -770,7 +975,7 @@ mod tests {
         let assets = app.world().resource::<VerdantAssets>();
         for owner in &owners {
             let entity = app.world().entity(*owner);
-            let child = entity.get::<AttachedStructure>().unwrap().0;
+            let child = entity.get::<AttachedStructure>().unwrap().visual;
             assert_eq!(entity.get::<Children>().unwrap().len(), 1);
             let visual = app.world().entity(child);
             assert_eq!(
@@ -794,7 +999,7 @@ mod tests {
         let mut app = fixture(PlayerVisualMode::Models3d);
         let owner = structure(&mut app, StructureKind::Tower, Team::Green);
         app.update();
-        let child = app.world().get::<AttachedStructure>(owner).unwrap().0;
+        let child = app.world().get::<AttachedStructure>(owner).unwrap().visual;
         let scene = app.world().get::<WorldAssetRoot>(child).unwrap().0.clone();
         app.world_mut().get_mut::<CombatStats>(owner).unwrap().hp = 37.0;
         app.update();
@@ -813,7 +1018,7 @@ mod tests {
         app.world_mut().get_mut::<CombatStats>(owner).unwrap().hp = 100.0;
         app.update();
         assert_eq!(
-            app.world().get::<AttachedStructure>(owner).unwrap().0,
+            app.world().get::<AttachedStructure>(owner).unwrap().visual,
             child
         );
         assert_eq!(
@@ -825,7 +1030,11 @@ mod tests {
         assert!(app.world().get_entity(child).is_err());
         let restored = structure(&mut app, StructureKind::Tower, Team::Green);
         app.update();
-        let restored_child = app.world().get::<AttachedStructure>(restored).unwrap().0;
+        let restored_child = app
+            .world()
+            .get::<AttachedStructure>(restored)
+            .unwrap()
+            .visual;
         assert_eq!(
             app.world().get::<WorldAssetRoot>(restored_child).unwrap().0,
             scene
@@ -851,7 +1060,7 @@ mod tests {
         let mut app = fixture(PlayerVisualMode::Models3d);
         let owner = structure(&mut app, StructureKind::Tower, Team::Green);
         app.update();
-        let original = app.world().get::<AttachedStructure>(owner).unwrap().0;
+        let original = app.world().get::<AttachedStructure>(owner).unwrap().visual;
         let old_model = app
             .world_mut()
             .spawn((Transform::IDENTITY, ChildOf(original)))
@@ -865,7 +1074,7 @@ mod tests {
             });
         app.update();
         assert_eq!(
-            app.world().get::<AttachedStructure>(owner).unwrap().0,
+            app.world().get::<AttachedStructure>(owner).unwrap().visual,
             original,
             "profile changes use the normal safe replacement lifecycle"
         );
@@ -881,10 +1090,10 @@ mod tests {
                 "verdant/watchtower_green.glb#Scene0",
             ),
         ] {
-            let previous = app.world().get::<AttachedStructure>(owner).unwrap().0;
+            let previous = app.world().get::<AttachedStructure>(owner).unwrap().visual;
             app.world_mut().entity_mut(owner).insert((kind, team));
             app.update();
-            let current = app.world().get::<AttachedStructure>(owner).unwrap().0;
+            let current = app.world().get::<AttachedStructure>(owner).unwrap().visual;
             assert_ne!(current, previous);
             assert!(app.world().get_entity(previous).is_err());
             assert!(app.world().get_entity(old_model).is_err());

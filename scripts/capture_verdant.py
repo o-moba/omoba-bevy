@@ -9,9 +9,12 @@ The beta result is a labeled synthetic snapshot, never complete-match evidence.
 No source working directory, user configuration, CUA, or additional dependency is required.
 This is a bounded automated renderer scenario, not an interactive gameplay certification.
 """
+from qa_account_fixture import prepare_capture_account
+
 import argparse
 import hashlib
 import json
+from snapshot_payload import decode_snapshot_payload
 import catalog
 import math
 import os
@@ -33,6 +36,7 @@ FRAME_HEADER = struct.Struct("<4sHQQHHI")
 FOREST_IMAGES = ("01-forest-wings.png", "02-forest-motion.png", "03-forest-clearing.png", "04-forest-path.png")
 
 QUALITY_IMAGES = ("01-quality-dragon-river.png", "02-quality-nexus-inner.png")
+ART_IMAGES = ("01-art-mid-bridge.png", "02-art-sanctuary.png")
 
 JUNGLE_IMAGES = ("01-jungle-overview.png", "02-jungle-skirmisher.png", "03-jungle-bruiser.png", "04-jungle-spitter.png")
 
@@ -208,7 +212,7 @@ class ScenarioPeer:
                 del self.pending[key]
                 if len(data) != total:
                     raise RuntimeError("incomplete native frame reconstruction")
-            snapshot = json.loads(data)
+            snapshot = json.loads(decode_snapshot_payload(data))
             tick = snapshot.get("snapshot_tick", 0)
             if tick <= self.snapshot_tick:
                 continue
@@ -272,7 +276,7 @@ class SnapshotObserver:
                 del self.pending[key]
                 if len(data) != total:
                     raise RuntimeError("incomplete observer snapshot reconstruction")
-            packet = json.loads(data)
+            packet = json.loads(decode_snapshot_payload(data))
             if packet.get("type") != "snapshot":
                 continue
             self.joined = any(player["id"] == packet.get("your_id") for player in packet.get("players", []))
@@ -388,13 +392,16 @@ def main():
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--touch-controls", action="store_true", help="Preview phone UI at the requested viewport; requires a desktop development build")
-    parser.add_argument("--scenario", choices=("verdant", "beta-ui", "navigation", "jungle", "forest-vfx", "quality"), default="verdant")
+    parser.add_argument("--scenario", choices=("verdant", "beta-ui", "navigation", "jungle", "forest-vfx", "quality", "art"), default="verdant")
     parser.add_argument("--bots", type=int, choices=range(5), default=2)
+    parser.add_argument("--offscreen", action="store_true", help="Render the desktop art frames to a GPU texture")
     args = parser.parse_args()
+    if args.offscreen and (args.scenario != "art" or args.touch_controls):
+        parser.error("--offscreen requires --scenario art with desktop controls")
     if not (320 <= args.width <= 3840 and 320 <= args.height <= 2160):
         parser.error("viewport must be 320..3840 wide and 320..2160 high")
     expected_images = (tuple(name.replace("720p", f"{args.height}p") for name in BETA_IMAGES) if args.scenario == "beta-ui"
-                       else QUALITY_IMAGES if args.scenario == "quality" else FOREST_IMAGES if args.scenario == "forest-vfx" else NAVIGATION_IMAGES if args.scenario == "navigation" else JUNGLE_IMAGES if args.scenario == "jungle" else EXPECTED_IMAGES)
+                       else QUALITY_IMAGES if args.scenario == "quality" else ART_IMAGES if args.scenario == "art" else FOREST_IMAGES if args.scenario == "forest-vfx" else NAVIGATION_IMAGES if args.scenario == "navigation" else JUNGLE_IMAGES if args.scenario == "jungle" else EXPECTED_IMAGES)
     package = args.package.resolve() if args.package else None
     suffix = ".exe" if os.name == "nt" else ""
     client = args.client_bin or (package / ("client" + suffix) if package else None)
@@ -420,12 +427,14 @@ def main():
                   binary_sha256=dict(client=sha256(client), server=sha256(server)),
                   source_identity=json.loads((package / "BUILD.json").read_text())
                   if package and (package / "BUILD.json").exists() else None,
-                  capture_method="Bevy Screenshot::primary_window + save_to_disk",
+                  capture_method="Bevy Screenshot::image + save_to_disk" if args.offscreen
+                  else "Bevy Screenshot::primary_window + save_to_disk",
                   manual_interaction_verified=False, timeout_seconds=timeout,
-                  pixels=[args.width, args.height] if args.scenario in ("beta-ui", "navigation", "jungle", "quality") else None, team=args.team, scenario=args.scenario, result_fixture=args.scenario == "beta-ui",
+                  pixels=[args.width, args.height] if args.scenario in ("beta-ui", "navigation", "jungle", "quality", "art") else None, team=args.team, scenario=args.scenario, result_fixture=args.scenario == "beta-ui",
                   scripted_peers=args.bots, server_mode="dev; production commands; no cheats")
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="omoba-verdant-capture-") as isolated:
+        prepare_capture_account(isolated)
         result["isolated_cwd"] = isolated
         env = dict(os.environ, SERVER_ADDR=f"{address[0]}:{address[1]}",
                    GAME_SERVER_ADDR=f"{address[0]}:{address[1]}",
@@ -435,6 +444,10 @@ def main():
                    OMOBA_QA_TEAM=args.team, OMOBA_QA_WIDTH=str(args.width), OMOBA_QA_HEIGHT=str(args.height),
                    OMOBA_VISUAL_QA_DIR=str(output), OMOBA_VISUAL_QA_SCENARIO=args.scenario, OMOBA_VISUAL_QA_TIMEOUT=str(timeout - 20))
         env["OMOBA_TOUCH_CONTROLS"] = "1" if args.touch_controls else "0"
+        if args.offscreen:
+            env["OMOBA_QA_OFFSCREEN"] = "1"
+        else:
+            env.pop("OMOBA_QA_OFFSCREEN", None)
         for key in ("OMOBA_AUTOJOIN", "OMOBA_MEASURE_MODELS", "OMOBA_AVATAR_MANIFEST"):
             env.pop(key, None)
         try:
@@ -509,6 +522,22 @@ def main():
         result["navigation"] = verify_navigation(json.loads(summary_path.read_text()) if summary_path.is_file() else {},
                                                   observer.samples if observer else [])
         result["capture_pass"] = result["capture_pass"] and result["navigation"]["pass"]
+    if args.scenario == "art" and result["capture_pass"]:
+        summary = json.loads((output / "qa-summary.json").read_text())
+        captured = summary.get("captures", [])
+        viewport = [args.width, args.height]
+        ui_profile = "Mobile" if args.touch_controls else "Desktop"
+        if (summary.get("qa_fixtures") != 0 or summary.get("method") != result["capture_method"]
+                or [frame.get("file") for frame in captured] != list(ART_IMAGES)
+                or any(frame.get("pixels") != viewport or frame.get("ui_profile") != ui_profile
+                       for frame in captured)):
+            result["errors"].append("Art capture metadata differs from the requested renderer or viewport")
+        for filename in ART_IMAGES:
+            with (output / filename).open("rb") as png:
+                header = png.read(24)
+            if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:24]) != tuple(viewport):
+                result["errors"].append(f"{filename}: actual PNG dimensions differ from the requested viewport")
+        result["capture_pass"] = not result["errors"]
     if args.scenario == "forest-vfx":
         summary_path = output / "qa-summary.json"
         summary = json.loads(summary_path.read_text()) if summary_path.is_file() else {}

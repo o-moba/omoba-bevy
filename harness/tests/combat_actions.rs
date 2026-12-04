@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use harness::navigation::BotNavigator;
 use harness::{
-    Bot, Character, PlayerActionKind, ServerPacket, ServerProcess, SnapshotView, StructureKind,
-    TargetId, Team,
+    Bot, Character, HeroClass, PlayerActionKind, ServerPacket, ServerProcess, SnapshotView,
+    StructureKind, TargetId, Team,
 };
 use shared::navigation::Disc;
 
@@ -23,6 +23,8 @@ fn walk_into_range(observer: &mut Bot, caster: &mut Bot, observer_id: u64, caste
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut last_states = None;
     let mut last_targets = [None; 2];
+    let target_gap =
+        shared::ability_for_class_slot(HeroClass::Warrior, shared::SkillSlot::Q).cast_range - 0.75;
     while Instant::now() < deadline {
         observer.ping();
         caster.ping();
@@ -46,7 +48,7 @@ fn walk_into_range(observer: &mut Bot, caster: &mut Bot, observer_id: u64, caste
             snapshot.player(caster_id).is_some(),
             caster_snapshot.player(observer_id).is_some(),
         ));
-        if distance(observer_state, caster_state) < 8.0
+        if distance(observer_state, caster_state) <= target_gap
             && snapshot.player(caster_id).is_some()
             && caster_snapshot.player(observer_id).is_some()
         {

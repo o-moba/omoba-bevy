@@ -139,10 +139,154 @@
       "license": "CC0",
       "embedded_license": "CC0",
       "thumbnail": "king-mutatio.png"
+    },
+    "avatars/set01-warrior.glb": {
+      "sha256": "6001cf29aee2cccb4fd2a45304ee58e78ea89d6c333085540278d17a52ae9a2c",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-warrior.jpg"
+    },
+    "avatars/set01-mage.glb": {
+      "sha256": "06ca5ecd4bce537a7f5fa5cae9083ce72daeec3103b14ffe48d657b5797d0843",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-mage.jpg"
+    },
+    "avatars/set01-ranger.glb": {
+      "sha256": "82572b6e1be438c40d4a8193911975587ecc591f03dd3719df945baabf1048f3",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-ranger.jpg"
+    },
+    "avatars/set01-healer.glb": {
+      "sha256": "b2ff4d581655c4738e2d0b4d269630b2327fcaac49358a84201c48cdb3035fd1",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-healer.jpg"
+    },
+    "avatars/set01-warden.glb": {
+      "sha256": "a5c6a2456062a42835bfda0fe4e44ece69c0ae7367475f0ff85f16aba05768e2",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-warden.jpg"
+    },
+    "avatars/set01-dawnweaver.glb": {
+      "sha256": "70b761d45c226862f9b1ab2758c424e68f33c1b0df51ed18aa5953bbfb57e225",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-dawnweaver.jpg"
+    },
+    "avatars/set01-wildspark.glb": {
+      "sha256": "fa1d80f397f656e131a13e9c6932ca7f41eca0144378eea896cfbcfdd876cb9b",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-wildspark.jpg"
+    },
+    "avatars/set01-cinderforge.glb": {
+      "sha256": "0a05c458142d3ef380c421f4c15e98c24c22b07e0370d5df95cf256a863fe115",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-cinderforge.jpg"
+    },
+    "avatars/set01-edgeweaver.glb": {
+      "sha256": "886af97713bd9279368ca3bcb4af6d3ab21e6a514c160f89191853355e1bd924",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-edgeweaver.jpg"
+    },
+    "avatars/set01-stormfist.glb": {
+      "sha256": "45be1f65f08745143b6465dfe09bbb73561b9384079042c624ae47daf9ef87a7",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-stormfist.jpg"
+    },
+    "avatars/set01-veilstalker.glb": {
+      "sha256": "5cf624040fd65164d87b8674e5c1228300832a7d3598995ae84d334dfd5ecfb2",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-veilstalker.jpg"
+    },
+    "avatars/set01-emberveil.glb": {
+      "sha256": "e249e825eb710ce06aee891a61575fc9226654c951f18a7f21cd8401ea1a9391",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-emberveil.jpg"
+    },
+    "avatars/set01-orbitwright.glb": {
+      "sha256": "52173fe6d1b301b12aac4e05764dcec75f657001654bd4bddbaab4820479f5de",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-orbitwright.jpg"
+    },
+    "avatars/set01-riftshot.glb": {
+      "sha256": "fcffae7d7917713169d49b59989e6edcfa9b3acb7c3d7a15c51ce093c5516475",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-riftshot.jpg"
+    },
+    "avatars/set01-chainkeeper.glb": {
+      "sha256": "1a956ef9b88bf9e3a9d66043f715b3184853a1bcf43a0b556e62bb4319f2468b",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-chainkeeper.jpg"
+    },
+    "avatars/set01-frostguard.glb": {
+      "sha256": "fac80fca4b92b632abd7e928410d00d165921099b4adc3d3cf6c8f16a1af3e57",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-frostguard.jpg"
+    },
+    "avatars/set01-adventurer.glb": {
+      "sha256": "60f5c03e2664970c6d0b00fce9c8c7bee6ac43715ed4946870ee33e0047f98ae",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "Wotori",
+      "thumbnail": "set01-adventurer.jpg"
+    },
+    "avatars/set01-cherry.glb": {
+      "sha256": "3184c7df2d2ebb75678c861956b89db8095700a1d399fa6cc34779ab97e0ff3c",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "license": "VRM Public License 1.0",
+      "embedded_license": "https://vrm.dev/licenses/1.0/",
+      "author": "OMOBA local asset build",
+      "thumbnail": "set01-cherry.jpg"
     }
   },
   "environment_manifest": "verdant/manifest.json",
-  "environment_manifest_sha256": "8c24af0b7a3e695429980ce2324bab931be257c12466f4891e651d3b0a3f5988",
+  "environment_manifest_sha256": "f80754460e9a0fcd9b090a3e30a5f8bb42cc268243309148cff69fd2e4fe6251",
   "environment_provenance": "Original project-authored geometry; see art/verdant-confluence/PROVENANCE.md",
   "prop_manifest": "map-props/provenance.json",
   "prop_manifest_sha256": "f7992da07e1439f282b11e702471cca478585ac60b7795e32feaa06560b66f22",

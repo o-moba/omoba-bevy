@@ -317,6 +317,9 @@ fn prepare(
             window.resolution.set_physical_resolution(width, height);
         }
         if (9..=11).contains(&qa.stage) {
+            // Desktop casts aim only in a focused window, as for a player; a QA run in a
+            // background window must not lose its aim.
+            window.focused = true;
             window.set_cursor_position(Some(Vec2::new(850.0, 300.0)));
             let key = if qa.ux {
                 KeyCode::KeyR
@@ -625,6 +628,23 @@ fn observe(
                 exit.write(AppExit::Success);
             }
         }
+        // The Warrior phase run measures combat. Admit the actor while the
+        // pre-join snapshot is fresh, even when a locked display cannot present
+        // the selector or asset loading takes longer than the pre-join window.
+        0 if qa.phases && qa.class == HeroClass::Warrior && session.is_connected() => {
+            outgoing.write(NetworkCommand::Join {
+                handheld: Default::default(),
+                team: Team::Green,
+                character: CharacterChoice::Cube,
+                hero_class: qa.class,
+                avatar: Some(qa.avatar.clone()),
+                sprite_character: None,
+            });
+            qa.requests
+                .push(serde_json::json!({"command":"join","class":"warrior"}));
+            next_screen.set(AppScreen::InMatch);
+            qa.stage = 2;
+        }
         0 if *screen.get() == AppScreen::HeroSelect && qa.frames >= 120 && !help.0 => {
             if scenes.is_empty()
                 || !scenes.iter().all(|root| {
@@ -698,7 +718,7 @@ fn observe(
                     1 => shared::handheld::HandheldSelection::Item("forge-hammer".into()),
                     2 => shared::handheld::HandheldSelection::Item(
                         std::env::var("OMOBA_HANDHELD_QA_IMPORT")
-                            .unwrap_or_else(|_| "dawn-scepter".into()),
+                            .unwrap_or_else(|_| "forge-sword".into()),
                     ),
                     _ => shared::handheld::HandheldSelection::Unequipped,
                 };
@@ -1091,7 +1111,7 @@ fn capture(commands: &mut Commands, qa: &mut Qa, index: usize, frame: serde_json
             "01-selection.png",
             "02-sword-attack.png",
             "03-hammer-attack.png",
-            "04-scepter-avatar-swap.png",
+            "04-weapon-avatar-swap.png",
             "05-empty-hands.png",
             "06-idle.png",
             "07-running.png",
@@ -1631,7 +1651,8 @@ impl Staging {
             TargetingMode::Point => ("pick_or_melee", CLOSE_RANGE.min(ability.cast_range)),
             // A legacy kit is melee when its basic attack is.
             TargetingMode::UnitTarget
-                if !flight && shared::basic_attack_for_class(class).range <= 5.0 =>
+                if shared::aram::is_warrior_contact_skill(ability)
+                    || (!flight && shared::basic_attack_for_class(class).range <= 5.0) =>
             {
                 ("pick_or_melee", CLOSE_RANGE)
             }
@@ -1730,6 +1751,7 @@ struct CastWatch {
     edge: Option<(f64, u64)>,
     tracks: BTreeMap<u64, Track>,
     receipt: Option<Receipt>,
+    healing: Option<(u64, u64, f32)>,
 }
 impl CastWatch {
     fn observe(
@@ -1781,6 +1803,18 @@ impl CastWatch {
                     track.gone = Some(now);
                 }
             }
+        }
+        if self.healing.is_none() {
+            self.healing = game.combat_events.iter().find_map(|event| {
+                let amount = event.healing?;
+                (event.id > self.event_floor
+                    && event.source.kind == shared::combat::CombatEntityKind::Player
+                    && event.source.id == game.your_id
+                    && event.action_slot == Some(self.slot)
+                    && amount.is_finite()
+                    && amount > 0.0)
+                    .then_some((event.id, event.target.id, amount))
+            });
         }
         if self.receipt.is_none() {
             self.receipt = game
@@ -1842,6 +1876,9 @@ impl CastWatch {
                 "how": how,
                 "after_edge_secs": after(fired),
                 "telegraph_secs": after(fired) - after(seen),
+            })),
+            "healing": self.healing.map(|(id, target, amount)| serde_json::json!({
+                "id": id, "target": target, "amount": amount,
             })),
             "receipt": self.receipt.as_ref().map(|receipt| serde_json::json!({
                 "id": receipt.id,
@@ -1907,6 +1944,9 @@ struct Phases {
     /// The basic attack is being captured a second time, as the rocket of a repeater.
     rockets: bool,
     basic_record: Option<serde_json::Value>,
+    /// HP before the enemy fires the real hit used to stage Battle Rally.
+    full_hp: Option<f32>,
+    hp_at_cast: Option<f32>,
     aim_taken: bool,
     recast_aim_taken: bool,
     /// The orb was ordered away for the aim still of this slot.
@@ -1976,6 +2016,8 @@ impl Phases {
         self.keep.clear();
         self.span = (0.0, 0);
         self.peaks = Peaks::default();
+        self.full_hp = None;
+        self.hp_at_cast = None;
         self.recast_aim_note = None;
         self.enter(Step::Arrange);
     }
@@ -2397,9 +2439,22 @@ impl PhaseWorld<'_, '_> {
             .get(&self.game.your_id)
             .map(|(label, _)| label.as_str())
     }
-    /// Library contact time of the release clip the slot's profile names.
+    /// Authoritative contact time for Warrior, otherwise the authored key time.
     fn release_contact(&self, slot: u8) -> Option<f32> {
         let (class, _, loadout, ..) = self.local.single().ok()?;
+        if class.0 == HeroClass::Warrior
+            && let Some(contact) = shared::aram::timed_attack_release_secs(
+                class.0,
+                slot,
+                self.game.is_aram(),
+                loadout
+                    .0
+                    .as_ref()
+                    .is_some_and(|state| state.recipe.is_some()),
+            )
+        {
+            return Some(contact);
+        }
         let profile = self
             .registry
             .action_profile(class.0, loadout.0.as_ref(), slot)?;
@@ -2797,6 +2852,7 @@ fn hold_aim(
     let key = crate::input_bindings::SKILL_CAST_KEYS[usize::from(hold.slot)];
     if let Ok(mut window) = windows.single_mut() {
         run.cursor_before = Some(window.physical_cursor_position());
+        window.focused = true;
         window.set_cursor_position(Some(hold.cursor));
     }
     keyboard.press(key);
@@ -2897,6 +2953,10 @@ fn drive_phases(
     };
     let now = sandbox.simulation_secs;
     let slot = SkillSlot::ALL[usize::from(run.slot)];
+    let rally = !run.basic && equipped.ability(slot).id == "battle_rally";
+    let wound_warrior = rally && run.pass == Pass::Capture;
+    let warrior_contact = class.0 == HeroClass::Warrior
+        && (run.basic || shared::aram::is_warrior_contact_skill(equipped.ability(slot)));
     let skill = if run.basic {
         "basic"
     } else {
@@ -2930,6 +2990,21 @@ fn drive_phases(
     ) || step == Step::Aim(Phase::RecastAim)
     {
         run.watch.observe(&world.game, action, now);
+        if warrior_contact
+            && world.projectiles.iter().any(|(_, _, projectile, _)| {
+                projectile.owner_id == world.game.your_id
+                    && projectile.source_kind == shared::combat::CombatEntityKind::Player
+                    && projectile.action_slot == Some(run.action_slot())
+            })
+        {
+            stop(
+                qa,
+                run,
+                &mut exit,
+                format!("{skill}: a Warrior contact spawned a projectile"),
+            );
+            return;
+        }
         // What is alive while the cast is captured, also between its stills.
         if run.pass == Pass::Capture
             && let Some((_, sequence)) = run.watch.edge
@@ -2983,6 +3058,21 @@ fn drive_phases(
             };
             let mut config = run.config.take().unwrap_or_else(|| stage_config(qa));
             config.enemy.actor.position = (STAGE_HOME + STAGE_LANE * staging.distance).to_array();
+            config.player.god_mode = !wound_warrior;
+            config.enemy.actor.hero = if wound_warrior {
+                HeroClass::Warrior
+            } else {
+                HeroClass::Mage
+            };
+            config.enemy.actor.avatar = Some(
+                if wound_warrior {
+                    "set01-warrior"
+                } else {
+                    "agnes"
+                }
+                .into(),
+            );
+            run.full_hp = None;
             // A cast that needs an ally gets a wave: it marches in from its base.
             let marches = staging.aim == Aim::Ally;
             config.environment.minions = marches;
@@ -3125,6 +3215,35 @@ fn drive_phases(
                 run.orb_out = true;
                 park_orb(qa, run, &world, order, Parked::Cast, &mut outgoing);
             } else {
+                if wound_warrior {
+                    let Some(actor) = world.actor(SandboxActor::Player) else {
+                        return;
+                    };
+                    if let Some(full_hp) = run.full_hp {
+                        if actor.hp >= full_hp {
+                            return;
+                        }
+                    } else {
+                        run.full_hp = Some(actor.hp);
+                        qa.requests.push(serde_json::json!({
+                            "command":"sandbox_force_cast", "actor":"enemy", "slot":0,
+                            "hero": "warrior", "avatar": "set01-warrior",
+                            "target":world.game.your_id, "during":"battle_rally_preparation",
+                            "hp_before": actor.hp,
+                        }));
+                        run.wire.send(
+                            &world.game,
+                            sandbox,
+                            SandboxCommand::ForceCast {
+                                actor: SandboxActor::Enemy,
+                                slot: 0,
+                                target_id: Some(world.game.your_id),
+                            },
+                            &mut outgoing,
+                        );
+                        return;
+                    }
+                }
                 request_speed(qa, run, &world, sandbox, SLOW_MOTION, false, &mut outgoing);
                 run.enter(Step::Slow);
             }
@@ -3300,13 +3419,16 @@ fn drive_phases(
                     target: shared::wire::TargetId::player(enemy.id),
                 });
                 qa.requests.push(serde_json::json!({"command":"basic_attack","target":enemy.id,"rockets":run.rockets,"snapshot_tick":world.game.meta.snapshot_tick}));
-                // A melee core resolves its attack at once: its hit is the only still.
-                run.enter(if throws(&equipped) {
+                // A contact attack has a hit still and no projectile still.
+                run.enter(if throws(class.0, &equipped) {
                     Step::Flight
                 } else {
                     Step::Gates
                 });
                 return;
+            }
+            if rally {
+                run.hp_at_cast = world.actor(SandboxActor::Player).map(|actor| actor.hp);
             }
             if let Err(reason) =
                 send_cast(qa, &world, &equipped, run.slot, staging.aim, &mut outgoing)
@@ -3424,6 +3546,15 @@ fn drive_phases(
                 .edge
                 .is_some_and(|(edge, _)| now - edge >= PROBE_SECS) =>
         {
+            if rally && run.watch.healing.is_some() {
+                stop(
+                    qa,
+                    run,
+                    &mut exit,
+                    "Full-HP Battle Rally reported healing".into(),
+                );
+                return;
+            }
             run.probe = Some(std::mem::take(&mut run.watch));
             run.begin_pass(Pass::Capture);
         }
@@ -3658,6 +3789,7 @@ fn drive_phases(
                 let staging = run.staging;
                 let round = serde_json::json!({
                     "slot": shared::BASIC_ATTACK_ACTION_SLOT,
+                    "throws_projectile": throws(class.0, &equipped),
                     // The replicated mode of the hero when the round was captured.
                     "weapon_mode": loadout.0.as_ref().map(|flags| format!("{:?}", flags.weapon_mode)),
                     "staging": staging.map(|staging| serde_json::json!({
@@ -3728,6 +3860,20 @@ fn drive_phases(
                     run.enter(Step::Reach);
                 }
             } else {
+                if wound_warrior
+                    && run
+                        .watch
+                        .healing
+                        .is_none_or(|(_, who, _)| who != world.game.your_id)
+                {
+                    stop(
+                        qa,
+                        run,
+                        &mut exit,
+                        "Wounded Battle Rally lacks a self-heal receipt".into(),
+                    );
+                    return;
+                }
                 finish_skill(qa, run, &world, &equipped, slot, skill);
                 finished = advance_slot(qa, run);
             }
@@ -3806,6 +3952,11 @@ fn finish_skill(
         "modular": equipped.skill(slot).is_some(),
         "targeting": format!("{:?}", equipped.ability(slot).targeting),
         "cast_range": equipped.ability(slot).cast_range,
+        "heal_setup": run.full_hp.map(|full| serde_json::json!({
+            "full_hp": full,
+            "hp_at_cast": run.hp_at_cast,
+            "hp_after": world.actor(SandboxActor::Player).map(|actor| actor.hp),
+        })),
         "staging": staging.map(|staging| serde_json::json!({
             "category": staging.category,
             "target_distance": staging.distance,
@@ -3854,12 +4005,13 @@ fn advance_slot(qa: &mut Qa, run: &mut Phases) -> bool {
     true
 }
 
-/// Whether the basic attack of the kit throws a projectile. A melee core resolves its
-/// attack at once and throws nothing.
-fn throws(equipped: &shared::loadout::EquippedSkills) -> bool {
+/// Whether the basic attack of the kit throws a projectile.
+fn throws(class: HeroClass, equipped: &shared::loadout::EquippedSkills) -> bool {
     equipped
         .resolved()
-        .is_none_or(|kit| kit.attack_profile() != shared::loadout::AttackProfileId::Melee)
+        .map_or(class != HeroClass::Warrior, |kit| {
+            kit.attack_profile() != shared::loadout::AttackProfileId::Melee
+        })
 }
 
 /// The slot of the skill that switches the weapon of a repeater.

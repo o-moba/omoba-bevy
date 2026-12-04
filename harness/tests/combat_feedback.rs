@@ -27,13 +27,14 @@ fn strike(bot: &Bot, packet: &ServerPacket, target: u64, request_id: u64) {
 }
 
 #[test]
-fn every_class_sends_styled_flight_then_one_confirmed_receipt_and_no_immune_hit() {
+fn basic_attacks_send_expected_delivery_and_one_confirmed_receipt_without_immune_hit() {
     for (class, style, damage) in [
         (HeroClass::Warrior, ProjectileStyle::Crescent, 12.0),
         (HeroClass::Mage, ProjectileStyle::Arcane, 8.0),
         (HeroClass::Ranger, ProjectileStyle::Arrow, 10.0),
         (HeroClass::Cleric, ProjectileStyle::Holy, 8.0),
     ] {
+        let expects_flight = class != HeroClass::Warrior;
         let server = ServerProcess::spawn_with_env(&[
             ("OMOBA_MATCH_MODE", "dev"),
             ("OMOBA_TARGETING_QA", "1"),
@@ -51,7 +52,17 @@ fn every_class_sends_styled_flight_then_one_confirmed_receipt_and_no_immune_hit(
         let full_hp = baseline.player(b).unwrap().max_hp;
         assert_eq!(baseline.player(b).unwrap().hp, full_hp);
         assert!(baseline.combat_events().is_empty());
-        assert!((baseline.player(a).unwrap().x - baseline.player(b).unwrap().x).abs() <= 4.01);
+        // The targeting fixture spawns the heroes apart but within melee reach.
+        // Check the actual horizontal distance so a displaced fixture cannot
+        // turn this into an out-of-range attack.
+        let attacker_state = baseline.player(a).unwrap();
+        let victim_state = baseline.player(b).unwrap();
+        let gap = (attacker_state.x - victim_state.x).hypot(attacker_state.z - victim_state.z);
+        let melee_reach = shared::basic_attack_for_class(HeroClass::Warrior).range;
+        assert!(
+            gap > 0.0 && gap <= melee_reach,
+            "{class:?}: targeting fixture gap {gap} exceeds contact reach {melee_reach}"
+        );
         strike(&attacker, &baseline, b, 1);
         let started = Instant::now();
         let mut saw_flight = false;
@@ -86,6 +97,7 @@ fn every_class_sends_styled_flight_then_one_confirmed_receipt_and_no_immune_hit(
                     (CombatEntityKind::Player, b)
                 );
                 assert_eq!(event.style, style);
+                assert_eq!(event.action_slot, Some(shared::BASIC_ATTACK_ACTION_SLOT));
                 assert_eq!(event.amount, damage);
                 assert!(!event.killed);
                 repeated_receipt |= !observed.insert(event.id);
@@ -95,7 +107,7 @@ fn every_class_sends_styled_flight_then_one_confirmed_receipt_and_no_immune_hit(
             // Same-round retries must not fabricate a second strike or receipt.
             strike(&attacker, &baseline, b, 1);
         }
-        assert!(saw_flight, "{class:?}: no visible authoritative flight");
+        assert_eq!(saw_flight, expects_flight, "{class:?}: projectile delivery");
         assert_eq!(
             observed.len(),
             1,
@@ -116,19 +128,26 @@ fn every_class_sends_styled_flight_then_one_confirmed_receipt_and_no_immune_hit(
             packet.combat_events().is_empty(),
             "healing is not damage; old receipt expired"
         );
+        let previous_action = packet.player(a).unwrap().action_sequence;
         strike(&attacker, &packet, b, 2);
+        let mut saw_immune_attack = false;
         let until = Instant::now() + Duration::from_millis(500);
         while Instant::now() < until {
             victim.ping();
             let packet = snapshot(&mut attacker);
+            saw_immune_attack |= packet.player(a).unwrap().action_sequence > previous_action;
             assert!(
                 packet.combat_events().is_empty(),
                 "god mode cannot emit a hit"
             );
             assert_eq!(packet.player(b).unwrap().hp, full_hp);
         }
+        assert!(
+            saw_immune_attack,
+            "{class:?}: immune-target attack was not accepted"
+        );
         eprintln!(
-            "{class:?}: styled flight, one {damage} HP receipt, loss repetition/replay guard and immunity verified"
+            "{class:?}: expected delivery, one {damage} HP receipt, loss repetition/replay guard and immunity verified"
         );
     }
 }

@@ -19,8 +19,8 @@ use shared::{SkillSlot, TargetingMode, ability_for_class_slot};
 use std::time::Instant;
 
 use crate::protocol::{
-    HeroClass, MinionState, PlayerState, ServerPacket, SnapshotView, StructureState, TargetId,
-    TargetKind, Team,
+    HeroClass, MinionState, PlayerState, ServerPacket, SnapshotView, StructureKind, StructureState,
+    TargetId, TargetKind, Team,
 };
 
 // --- Map geometry mirror (server/src/balance.rs + world.rs) ---------------
@@ -129,6 +129,19 @@ pub struct EnemyRef {
     pub id: u64,
     pub x: f32,
     pub z: f32,
+    target_radius: f32,
+}
+
+impl EnemyRef {
+    /// Contact skills measure reach to the target surface. Keep the existing
+    /// conservative center-distance policy for other abilities.
+    fn contact_radius(&self, uses_contact_reach: bool) -> f32 {
+        if uses_contact_reach {
+            self.target_radius
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Enemies extracted from a snapshot, split into units (players + minions)
@@ -185,6 +198,7 @@ impl WorldView {
                     id: *id,
                     x: *x,
                     z: *z,
+                    target_radius: shared::PLAYER_TARGET_RADIUS,
                 });
             }
             if *id != my_id && is_enemy_team(team) && *hp > 0.0 {
@@ -193,6 +207,7 @@ impl WorldView {
                     id: *id,
                     x: *x,
                     z: *z,
+                    target_radius: shared::PLAYER_TARGET_RADIUS,
                 });
             }
         }
@@ -206,6 +221,7 @@ impl WorldView {
                     id: *id,
                     x: *x,
                     z: *z,
+                    target_radius: shared::MINION_TARGET_RADIUS,
                 });
             }
             if is_enemy_team(team) && *hp > 0.0 {
@@ -214,6 +230,7 @@ impl WorldView {
                     id: *id,
                     x: *x,
                     z: *z,
+                    target_radius: shared::MINION_TARGET_RADIUS,
                 });
             }
         }
@@ -225,6 +242,7 @@ impl WorldView {
                 z,
                 hp,
                 protected,
+                kind,
                 ..
             } = structure;
             if is_enemy_team(team) && *hp > 0.0 {
@@ -236,6 +254,10 @@ impl WorldView {
                     id: *id,
                     x: *x,
                     z: *z,
+                    target_radius: match kind {
+                        StructureKind::Tower => shared::TOWER_TARGET_RADIUS,
+                        StructureKind::BaseTower => shared::BASE_TOWER_TARGET_RADIUS,
+                    },
                 });
             }
         }
@@ -257,6 +279,7 @@ pub struct BotBrain {
     waypoints: Vec<(f32, f32)>,
     next_waypoint: usize,
     q_range: f32,
+    q_uses_contact_reach: bool,
 }
 
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -265,11 +288,21 @@ fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
     (dx * dx + dz * dz).sqrt()
 }
 
-fn nearest(from: (f32, f32), enemies: &[EnemyRef]) -> Option<(&EnemyRef, f32)> {
+fn nearest(
+    from: (f32, f32),
+    enemies: &[EnemyRef],
+    uses_contact_reach: bool,
+) -> Option<(&EnemyRef, f32)> {
     enemies
         .iter()
         .map(|enemy| (enemy, distance(from, (enemy.x, enemy.z))))
         .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(enemy, center_distance)| {
+            (
+                enemy,
+                center_distance - enemy.contact_radius(uses_contact_reach),
+            )
+        })
 }
 
 fn tower_supported(me: (f32, f32), tower: &EnemyRef, view: &WorldView) -> bool {
@@ -414,7 +447,8 @@ pub fn class_for_bot(index: usize) -> HeroClass {
         HeroClass::Mage,
         HeroClass::Ranger,
         HeroClass::Cleric,
-    ][(index / 2) % 4]
+        HeroClass::Warden,
+    ][(index / 2) % 5]
 }
 
 /// Midgame teams rally through an open lane, or the weakest remaining tower.
@@ -472,9 +506,11 @@ pub fn choose_offensive_skill(
     let equipped = equipped_skills(me)?;
     [3, 2, 0, 1].into_iter().find(|&slot| {
         let def = equipped.ability(SkillSlot::from_index(slot).unwrap());
+        let reach = shared::scaled_cast_range(def, me.ranks[slot as usize]) * 0.98
+            + enemy.contact_radius(shared::aram::is_warrior_contact_skill(def));
         def.targeting == TargetingMode::UnitTarget
             && def.projectile_damage.is_some_and(|damage| damage > 0.0)
-            && range <= shared::scaled_cast_range(def, me.ranks[slot as usize]) * 0.98
+            && range <= reach
             && can_cast_slot(me, slot, last_casts, now)
     })
 }
@@ -485,6 +521,19 @@ impl BotBrain {
             waypoints: lane_waypoints(lane, team),
             next_waypoint: 0,
             q_range: q_cast_range(class),
+            q_uses_contact_reach: shared::aram::is_warrior_contact_skill(ability_for_class_slot(
+                class,
+                SkillSlot::Q,
+            )),
+        }
+    }
+
+    /// Keep the rehearsal's preferred standoff while allowing a contact skill to reach.
+    pub fn objective_standoff(&self, objective: &EnemyRef, desired_distance: f32) -> f32 {
+        if self.q_uses_contact_reach {
+            desired_distance.min(self.q_range * CAST_RANGE_SAFETY + objective.target_radius)
+        } else {
+            desired_distance
         }
     }
 
@@ -557,7 +606,7 @@ impl BotBrain {
         let pull_range = engage_range + AGGRO_RANGE;
 
         // 1. Enemy units (players/minions) pull us off the path.
-        if let Some((unit, dist)) = nearest(me, &view.units)
+        if let Some((unit, dist)) = nearest(me, &view.units, self.q_uses_contact_reach)
             && dist <= pull_range
         {
             if dist <= engage_range {
@@ -582,7 +631,7 @@ impl BotBrain {
             .filter(|tower| !view.protected_structures.contains(&tower.id))
             .copied()
             .collect::<Vec<_>>();
-        if let Some((structure, dist)) = nearest(me, &attackable)
+        if let Some((structure, dist)) = nearest(me, &attackable, self.q_uses_contact_reach)
             && dist <= pull_range
         {
             if dist <= engage_range {
@@ -645,6 +694,7 @@ mod tests {
             id,
             x,
             z,
+            target_radius: shared::MINION_TARGET_RADIUS,
         }
     }
 
@@ -654,6 +704,14 @@ mod tests {
             id,
             x,
             z,
+            target_radius: shared::TOWER_TARGET_RADIUS,
+        }
+    }
+
+    fn base_tower(id: u64, x: f32, z: f32) -> EnemyRef {
+        EnemyRef {
+            target_radius: shared::BASE_TOWER_TARGET_RADIUS,
+            ..tower(id, x, z)
         }
     }
 
@@ -710,22 +768,21 @@ mod tests {
         let mut brain = BotBrain::new(Lane::Mid, Team::Green, HeroClass::Warrior);
         let range = q_cast_range(HeroClass::Warrior);
 
-        // Inside the pull radius but outside cast range: approach the unit.
-        // (Warrior Q range 12 -> engage at 10.8, pull at 19.8; 15 approaches.)
-        let engage = range * 0.9;
-        assert!(engage < 15.0 && 15.0 < engage + AGGRO_RANGE);
+        // Inside pull range and outside contact reach: approach the unit.
+        let engage = range * CAST_RANGE_SAFETY + shared::MINION_TARGET_RADIUS;
+        assert!(engage < 12.0 && 12.0 < engage + AGGRO_RANGE);
         let near_edge = WorldView {
-            units: vec![unit(7, 15.0, 0.0)],
+            units: vec![unit(7, 12.0, 0.0)],
             structures: vec![],
             ..Default::default()
         };
         let decision = brain.decide(0.0, 0.0, &near_edge);
-        assert_eq!(decision.move_target, Some((15.0, 0.0)));
+        assert_eq!(decision.move_target, Some((12.0, 0.0)));
         assert_eq!(decision.cast, None);
 
-        // Inside cast range: hold and cast Q at it.
+        // The minion's surface is within contact reach: hold and cast Q.
         let close = WorldView {
-            units: vec![unit(7, 3.0, 0.0)],
+            units: vec![unit(7, 4.0, 0.0)],
             structures: vec![],
             ..Default::default()
         };
@@ -764,10 +821,13 @@ mod tests {
         let mut brain = BotBrain::new(Lane::Mid, Team::Green, HeroClass::Warrior);
         let view = WorldView {
             units: vec![],
-            structures: vec![tower(42, 5.0, 0.0)],
-            friendly_minions: vec![unit(50, 4.0, 0.0), unit(51, 5.0, 0.0)],
+            structures: vec![tower(42, 4.8, 0.0)],
+            friendly_minions: vec![unit(50, 4.0, 0.0), unit(51, 4.8, 0.0)],
             ..Default::default()
         };
+        let approach = brain.decide(-2.0, 0.0, &view);
+        assert_eq!(approach.move_target, Some((4.8, 0.0)));
+        assert_eq!(approach.cast, None);
         let decision = brain.decide(0.0, 0.0, &view);
         assert_eq!(decision.move_target, None);
         assert_eq!(
@@ -776,6 +836,15 @@ mod tests {
                 kind: TargetKind::Structure,
                 id: 42
             })
+        );
+        let standoff = brain.objective_standoff(&view.structures[0], 6.0);
+        let mut me = hero("warrior", 1);
+        let now = Instant::now();
+        me.x = view.structures[0].x - standoff;
+        assert_eq!(
+            choose_offensive_skill(&me, decision.cast.unwrap(), &view, &[None; 4], now),
+            Some(0),
+            "rehearsal standoff stays within contact reach"
         );
     }
 
@@ -941,6 +1010,15 @@ mod tests {
         }
         assert_eq!(class_for_bot(2), HeroClass::Mage);
         assert_eq!(class_for_bot(6), HeroClass::Cleric);
+        let mut classes = Vec::new();
+        for seat in 0..5 {
+            let class = class_for_bot(seat * 2);
+            assert!(
+                !classes.contains(&class),
+                "five-player teams need five unique classes"
+            );
+            classes.push(class);
+        }
     }
 
     #[test]
@@ -970,7 +1048,7 @@ mod tests {
             id: 7,
         };
         let mut view = WorldView {
-            units: vec![unit(7, 8.0, 0.0)],
+            units: vec![unit(7, 4.3, 0.0)],
             ..Default::default()
         };
         let mut me = hero("warrior", 1);
@@ -996,18 +1074,20 @@ mod tests {
             choose_offensive_skill(&me, target, &view, &[Some(now); 4], now),
             None
         );
-        view.units[0].x = 11.0;
-        me.level = 4;
+        view.units[0].x = q_cast_range(HeroClass::Warrior) + shared::MINION_TARGET_RADIUS + 0.01;
         assert_eq!(
             choose_offensive_skill(&me, target, &view, &[None; 4], now),
-            Some(0)
+            None,
+            "Warrior cannot hit past the minion's surface reach"
         );
-        view.units[0].x = 20.0;
+        view.units[0].x = 28.0;
+        let mage = hero("mage", 4);
         assert_eq!(
-            choose_offensive_skill(&me, target, &view, &[None; 4], now),
-            None
+            choose_offensive_skill(&mage, target, &view, &[None; 4], now),
+            Some(0),
+            "Mage falls back to Q when E has insufficient range"
         );
-        view.units[0].x = 8.0;
+        view.units[0].x = 4.3;
         me.mana = 0.0;
         assert_eq!(
             choose_offensive_skill(&me, target, &view, &[None; 4], now),
@@ -1203,17 +1283,19 @@ mod tests {
     fn healthy_group_crosses_base_caution_and_casts_but_falls_back_after_losses() {
         let base = map_points().away;
         let outside = (base.0 + 27.0, base.1);
-        let inside = (base.0 + 9.0, base.1);
+        // A legal contact position outside the base's solid movement footprint.
+        let inside = (base.0 + 6.0, base.1);
         let hero = |id, x| EnemyRef {
             kind: TargetKind::Player,
             id,
             x,
             z: base.1,
+            target_radius: shared::PLAYER_TARGET_RADIUS,
         };
         let mut brain = BotBrain::new(Lane::Bot, Team::Green, HeroClass::Warrior);
         brain.resync(outside.0, outside.1);
         let mut view = WorldView {
-            structures: vec![tower(8, base.0, base.1)],
+            structures: vec![base_tower(8, base.0, base.1)],
             friendly_siegers: vec![
                 hero(1, outside.0),
                 hero(2, outside.0 - 1.0),
@@ -1266,24 +1348,27 @@ mod tests {
     #[test]
     fn pursuing_units_cannot_cross_an_unsupported_tower_circle() {
         let mut brain = BotBrain::new(Lane::Mid, Team::Green, HeroClass::Warrior);
+        let tower_x = 34.0;
+        let hold_x = tower_x - TOWER_HOLD_RADIUS;
         let view = WorldView {
-            units: vec![unit(2, 15.0, 0.0)],
-            structures: vec![tower(42, 40.0, 0.0)],
+            units: vec![unit(2, 12.0, 0.0)],
+            structures: vec![tower(42, tower_x, 0.0)],
             ..Default::default()
         };
         let decision = brain.decide(0.0, 0.0, &view);
         let target = decision.move_target.unwrap();
-        assert!(target.0 <= 12.001 && target.0 >= 11.999);
+        assert!(distance(target, (hold_x, 0.0)) < 0.001);
         assert_eq!(decision.cast, None);
-        let held = brain.decide(12.0, 0.0, &view);
+        let held = brain.decide(hold_x, 0.0, &view);
         assert_eq!(held.move_target, None);
+        assert_eq!(held.cast, None);
     }
 
     #[test]
     fn protected_base_is_not_selected_even_with_minion_support() {
         let mut brain = BotBrain::new(Lane::Mid, Team::Green, HeroClass::Warrior);
         let view = WorldView {
-            structures: vec![tower(42, 5.0, 0.0)],
+            structures: vec![base_tower(42, 5.0, 0.0)],
             friendly_minions: vec![unit(50, 4.0, 0.0), unit(51, 5.0, 0.0)],
             protected_structures: vec![42],
             ..Default::default()

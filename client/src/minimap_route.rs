@@ -9,7 +9,9 @@ use bevy::{
 use crate::{
     combat::CombatStats,
     maps::MapLayout,
-    minimap::{MINIMAP_INNER_SIZE, MinimapContainer, line_node, map_point},
+    minimap::{
+        MINIMAP_INNER_SIZE, MinimapContainer, MinimapProjection, MinimapProjectionSet, line_node,
+    },
     net::{ClientSession, GameState, GameStateSnapshot},
     player::{MovementRoute, MovementTarget, Player},
 };
@@ -22,7 +24,12 @@ impl Plugin for MinimapRoutePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RouteUi>()
             .add_systems(Update, setup_collision_overlay)
-            .add_systems(PostUpdate, update_route.before(bevy::ui::UiSystems::Layout));
+            .add_systems(
+                PostUpdate,
+                update_route
+                    .after(MinimapProjectionSet)
+                    .before(bevy::ui::UiSystems::Layout),
+            );
     }
 }
 
@@ -44,10 +51,16 @@ struct CollisionOverlay;
 fn setup_collision_overlay(
     mut commands: Commands,
     containers: Query<Entity, With<MinimapContainer>>,
-    existing: Query<(), With<CollisionOverlay>>,
+    existing: Query<Entity, With<CollisionOverlay>>,
     layout: Res<MapLayout>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    if layout.is_aram() {
+        for entity in &existing {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
     if !existing.is_empty() {
         return;
     }
@@ -59,7 +72,7 @@ fn setup_collision_overlay(
     // footprint used by collision, including trunk clearance, rather than canopy.
     let size = MINIMAP_INNER_SIZE as u32;
     let mut pixels = vec![0; (size * size * 4) as usize];
-    let navigation = shared::navigation::world_navigation();
+    let navigation = layout.navigation();
     for y in 0..size {
         for x in 0..size {
             let point = layout.min
@@ -108,6 +121,7 @@ fn update_route(
         (With<Player>, With<MovementTarget>),
     >,
     layout: Res<MapLayout>,
+    projection: Option<Res<MinimapProjection>>,
     session: Option<Res<ClientSession>>,
     game: Option<Res<GameStateSnapshot>>,
 ) {
@@ -122,11 +136,12 @@ fn update_route(
         .single()
         .ok()
         .filter(|(_, stats, _)| running && stats.is_alive());
+    let projection = projection.as_deref().copied().unwrap_or_default();
     let points: Vec<_> = route
         .map(|(transform, _, route)| {
             std::iter::once(transform.translation)
                 .chain(route.waypoints.iter().copied())
-                .map(|p| map_point(*layout, p))
+                .map(|p| projection.point(*layout, p))
                 .collect()
         })
         .unwrap_or_default();
@@ -175,7 +190,7 @@ fn update_route(
             .id()
     });
     let node = if let Some((_, _, route)) = route.filter(|_| required > 0) {
-        let point = map_point(*layout, route.destination);
+        let point = projection.point(*layout, route.destination);
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(point.x - 4.0),
@@ -227,8 +242,10 @@ mod tests {
         app.update();
         let pool = app.world().resource::<RouteUi>().segments.clone();
         assert_eq!(pool.len(), 2);
-        let expected = map_point(MapLayout::default(), start)
-            .distance(map_point(MapLayout::default(), middle));
+        let projection = MinimapProjection::default();
+        let expected = projection
+            .point(MapLayout::default(), start)
+            .distance(projection.point(MapLayout::default(), middle));
         assert_eq!(
             app.world().get::<Node>(pool[0]).unwrap().width,
             Val::Px(expected)
@@ -266,5 +283,66 @@ mod tests {
             pool.iter()
                 .all(|e| app.world().get::<Node>(*e).unwrap().display == Display::None)
         );
+    }
+
+    #[test]
+    fn causeway_route_reprojects_in_place_when_camera_changes() {
+        let mut app = App::new();
+        let layout = MapLayout::aram();
+        app.init_resource::<RouteUi>()
+            .init_resource::<MinimapProjection>()
+            .insert_resource(layout)
+            .add_systems(Update, update_route);
+        app.world_mut().spawn(MinimapContainer);
+        let start = Vec3::new(-12.0, 0.5, 0.0);
+        let end = Vec3::new(16.0, 0.5, 0.0);
+        app.world_mut().spawn((
+            Player,
+            Transform::from_translation(start),
+            CombatStats::default(),
+            MovementTarget { target: end },
+            MovementRoute {
+                requested_target: end,
+                structure_revision: 0,
+                destination: end,
+                waypoints: vec![end],
+            },
+        ));
+        app.update();
+        let ui = app.world().resource::<RouteUi>();
+        let segment = ui.segments[0];
+        let destination = ui.destination.unwrap();
+        assert_eq!(
+            app.world()
+                .get::<UiTransform>(segment)
+                .unwrap()
+                .rotation
+                .as_radians(),
+            0.0
+        );
+
+        let camera = GlobalTransform::from(
+            Transform::from_xyz(-31.0, 33.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        );
+        let projection = MinimapProjection::from_camera(&camera);
+        app.insert_resource(projection);
+        app.update();
+        let ui = app.world().resource::<RouteUi>();
+        assert_eq!(ui.segments, [segment]);
+        assert_eq!(ui.destination, Some(destination));
+
+        let a = projection.point(layout, start);
+        let b = projection.point(layout, end);
+        assert!(a.x < b.x && a.y > b.y);
+        let (expected_node, expected_transform) = line_node(a, b, ROUTE_WIDTH);
+        let actual_node = app.world().get::<Node>(segment).unwrap();
+        let actual_transform = app.world().get::<UiTransform>(segment).unwrap();
+        assert_eq!(actual_node.top, expected_node.top);
+        assert_eq!(actual_node.left, expected_node.left);
+        assert_eq!(actual_node.width, expected_node.width);
+        assert_eq!(actual_transform.rotation, expected_transform.rotation);
+        let marker = app.world().get::<Node>(destination).unwrap();
+        assert_eq!(marker.left, Val::Px(b.x - 4.0));
+        assert_eq!(marker.top, Val::Px(b.y - 4.0));
     }
 }

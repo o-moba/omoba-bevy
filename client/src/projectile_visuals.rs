@@ -142,6 +142,7 @@ struct TrailPoint {
 struct ProjectileVisual {
     profile: CombatVisualProfile,
     previous: Vec3,
+    launch_offset: Vec3,
     /// Distance flown since the projectile was first seen.
     travelled: f32,
     age: f32,
@@ -372,7 +373,12 @@ fn attach_visuals(
     mut materials: ResMut<Assets<StandardMaterial>>,
     roots: Query<(Entity, &Transform, &NetworkProjectile), Without<ProjectileVisual>>,
     existing: Query<(), With<ProjectileVisual>>,
+    bows: Query<(
+        &crate::held_weapons::HeldWeapon,
+        &crate::held_weapons::AramBow,
+    )>,
     owners: Query<(
+        Entity,
         &NetworkPlayerId,
         Option<&NetworkHeroClass>,
         Option<&NetworkAvatar>,
@@ -395,14 +401,14 @@ fn attach_visuals(
         .then(|| {
             owners
                 .iter()
-                .find(|(id, _, _, _)| id.0 == projectile.owner_id)
+                .find(|(_, id, _, _, _)| id.0 == projectile.owner_id)
         })
         .flatten();
-        let class = identity.and_then(|(_, class, _, _)| class.map(|class| class.0));
+        let class = identity.and_then(|(_, _, class, _, _)| class.map(|class| class.0));
         let avatar =
-            identity.and_then(|(_, _, avatar, _)| avatar.and_then(|avatar| avatar.0.as_deref()));
+            identity.and_then(|(_, _, _, avatar, _)| avatar.and_then(|avatar| avatar.0.as_deref()));
         let sprite =
-            identity.and_then(|(_, _, _, sprite)| sprite.and_then(|sprite| sprite.0.as_deref()));
+            identity.and_then(|(_, _, _, _, sprite)| sprite.and_then(|sprite| sprite.0.as_deref()));
         let profile = registry
             .resolve(
                 class,
@@ -413,10 +419,26 @@ fn attach_visuals(
             )
             .clone();
         let key = (registry.revision(), profile.id.clone());
-        let body = profile.flight_body(
-            library.is_some(),
-            known_basic(class, projectile.action_slot),
-        );
+        let bow = identity
+            .and_then(|(actor, ..)| {
+                bows.iter()
+                    .find_map(|(weapon, bow)| (weapon.owner == actor).then_some(bow))
+            })
+            .filter(|_| projectile.style == shared::combat::ProjectileStyle::Arrow);
+        let launch_offset = bow
+            .and_then(|bow| bow.launch)
+            .filter(|(slot, _)| Some(*slot) == projectile.action_slot)
+            .map_or(Vec3::ZERO, |(_, tip)| {
+                (tip - transform.translation).clamp_length_max(3.0)
+            });
+        let body = if bow.is_some() {
+            FlightBody::Shape
+        } else {
+            profile.flight_body(
+                library.is_some(),
+                known_basic(class, projectile.action_slot),
+            )
+        };
         let facing = commands
             .spawn((
                 Transform::default().with_scale(Vec3::splat(profile.scale)),
@@ -490,6 +512,7 @@ fn attach_visuals(
                 ProjectileVisual {
                     profile,
                     previous: transform.translation,
+                    launch_offset,
                     travelled: 0.0,
                     age: 0.0,
                     trail: VecDeque::new(),
@@ -564,6 +587,7 @@ fn attach_visuals(
         commands.entity(owner).insert(ProjectileVisual {
             profile,
             previous: transform.translation,
+            launch_offset,
             travelled: 0.0,
             age: 0.0,
             trail: VecDeque::new(),
@@ -640,6 +664,7 @@ fn update_visuals(
             facing_rotation(projectile.direction * level, (at - visual.previous) * level);
         if let Ok(mut facing) = transforms.get_mut(visual.facing) {
             facing.rotation = rotation;
+            facing.translation = visual.launch_offset * (1.0 - visual.age / 0.09).max(0.0);
             if hugs_ground {
                 let ground = map
                     .as_ref()
@@ -783,6 +808,7 @@ mod tests {
         let mut visual = ProjectileVisual {
             profile,
             previous: Vec3::ZERO,
+            launch_offset: Vec3::ZERO,
             travelled: 0.0,
             age: 0.0,
             trail: VecDeque::new(),
