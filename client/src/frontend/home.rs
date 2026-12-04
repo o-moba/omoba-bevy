@@ -10,6 +10,7 @@ use super::card::{ProfileCard, spawn_card};
 use super::widgets;
 use super::{AppScreen, automation_bypass};
 use crate::career::CareerClient;
+use crate::face_picture::FacePicture;
 use crate::i18n::{Locale, data, tr, trf};
 use crate::net::{ClientConnectionState, ClientSession, NetworkCommand};
 use crate::team::AvatarThumbnails;
@@ -395,6 +396,7 @@ struct HomeSignature {
     compatibility_issue: Option<shared::compatibility::CompatibilityIssue>,
     directory_notice: Option<crate::net::directory::DirectoryNotice>,
     card: ProfileCard,
+    portrait: Option<AssetId<Image>>,
     last_result: Option<String>,
     public_matchmaking: bool,
     /// (party id, inviter) of the newest pending party invite.
@@ -459,6 +461,7 @@ fn signature(
         compatibility_issue: session.compatibility_issue,
         directory_notice: session.directory_notice,
         card: card.clone(),
+        portrait: None,
         public_matchmaking: career.view.match_service.is_some(),
         last_result: career
             .view
@@ -543,7 +546,7 @@ fn spawn_home(
     career: Res<CareerClient>,
     session: Res<ClientSession>,
     card: Res<ProfileCard>,
-    thumbnails: Res<AvatarThumbnails>,
+    (thumbnails, face): (Res<AvatarThumbnails>, Res<FacePicture>),
     mut preview: ResMut<super::preview::AvatarPreview>,
     platform: Res<crate::ui::UiPlatform>,
     ui_scale: Option<Res<UiScale>>,
@@ -769,7 +772,7 @@ fn spawn_home(
                 &card,
                 profile.as_ref(),
                 &career.nickname,
-                &thumbnails,
+                card.display_portrait(&thumbnails, face.profile_photo()),
                 if phone
                     && (party_line.invite.is_some() || update_banner.is_some() || protect_banner
                         || required.is_some() || session.compatibility_issue.is_some() || session.directory_notice.is_some())
@@ -1199,7 +1202,7 @@ fn spawn_home_identity(
     card: &ProfileCard,
     profile: Option<&shared::career::ProfileSummary>,
     fallback_nickname: &str,
-    thumbnails: &AvatarThumbnails,
+    portrait: Option<Handle<Image>>,
     last_match: Option<&str>,
     unit: f32,
     mobile: bool,
@@ -1221,7 +1224,7 @@ fn spawn_home_identity(
         ))
         .with_children(|column| {
             column.spawn(widgets::label(tr("home.profile"), 12.0, theme::GOLD));
-            spawn_card(column, card, profile, fallback_nickname, thumbnails);
+            spawn_card(column, card, profile, fallback_nickname, portrait);
             column
                 .spawn(Node {
                     width: Val::Px(278.0 + space::S8 + account_side),
@@ -1310,37 +1313,31 @@ fn spawn_home_identity(
     let wins = profile.map_or(0, |profile| profile.wins);
     let name = profile.map_or(fallback_nickname, |profile| profile.nickname.as_str());
     let level = profile.map_or(1, shared::career::ProfileSummary::level);
+    let photo_width = home_control_size(56.0 * unit, true, fit);
+    let gap = space::S4 * unit;
     root.spawn((
         kit::plate_button(
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(63.0 * unit),
                 top: Val::Px(10.0 * unit),
-                width: Val::Px(300.0 * unit),
+                width: Val::Px(photo_width),
                 height: Val::Px(64.0 * unit),
-                padding: UiRect::axes(Val::Px(space::S8 * unit), Val::Px(space::S4 * unit)),
-                column_gap: Val::Px(space::S8 * unit),
+                justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(border::HAIRLINE)),
-                border_radius: BorderRadius::all(Val::Px(radius::PILL)),
                 ..default()
             },
-            HomeAction::Leaderboard,
-            "HomeLeaderboard",
+            HomeAction::Card,
+            "HomeCustomizeCard",
             default(),
         ),
-        Name::new("HomeIdentity"),
+        AccessibleLabel(tr("home.button.customize_card").into()),
     ))
-    .with_children(|chip| {
-        let portrait = card
-            .showcase_avatar
-            .as_ref()
-            .and_then(|slug| thumbnails.0.get(slug).cloned());
-        let mut avatar = chip.spawn((
+    .with_children(|button| {
+        let mut avatar = button.spawn((
             Node {
                 width: Val::Px(40.0 * unit),
                 height: Val::Px(40.0 * unit),
-                flex_shrink: 0.0,
                 border: UiRect::all(Val::Px(2.0)),
                 border_radius: BorderRadius::all(Val::Px(radius::PILL)),
                 ..default()
@@ -1352,6 +1349,47 @@ fn spawn_home_identity(
         if let Some(image) = portrait {
             avatar.insert(ImageNode::new(image));
         }
+        button
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: Val::Px(3.0 * unit),
+                    right: Val::Px(2.0 * unit),
+                    padding: UiRect::all(Val::Px(2.0 * unit)),
+                    border_radius: BorderRadius::all(Val::Px(radius::PILL)),
+                    ..default()
+                },
+                BackgroundColor(theme::TILE),
+            ))
+            .with_children(|badge| {
+                badge.spawn(kit::icon_node(
+                    Icon::SettingsCamera,
+                    13.0 * unit,
+                    theme::IVORY,
+                ));
+            });
+    });
+    root.spawn((
+        kit::plate_button(
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(63.0 * unit + photo_width + gap),
+                top: Val::Px(10.0 * unit),
+                width: Val::Px(300.0 * unit - photo_width - gap),
+                height: Val::Px(64.0 * unit),
+                padding: UiRect::axes(Val::Px(space::S8 * unit), Val::Px(space::S4 * unit)),
+                column_gap: Val::Px(space::S8 * unit),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            HomeAction::Leaderboard,
+            "HomeLeaderboard",
+            default(),
+        ),
+        AccessibleLabel(tr("home.button.leaderboard").into()),
+        Name::new("HomeIdentity"),
+    ))
+    .with_children(|chip| {
         chip.spawn((
             Node {
                 flex_direction: FlexDirection::Column,
@@ -1620,7 +1658,7 @@ fn refresh_home(
     career: Res<CareerClient>,
     session: Res<ClientSession>,
     card: Res<ProfileCard>,
-    thumbnails: Res<AvatarThumbnails>,
+    (thumbnails, face): (Res<AvatarThumbnails>, Res<FacePicture>),
     preview: ResMut<super::preview::AvatarPreview>,
     platform: Res<crate::ui::UiPlatform>,
     ui_scale: Option<Res<UiScale>>,
@@ -1651,6 +1689,9 @@ fn refresh_home(
     current.resume_available = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
     current.update = update.as_ref().and_then(|update| update.offer(&session));
     current.protect = crate::career::protection::home_card(&career, prompt.as_deref());
+    current.portrait = card
+        .display_portrait(&thumbnails, face.profile_photo())
+        .map(|image| image.id());
     if last.as_ref() == Some(&current) {
         return;
     }
@@ -1663,8 +1704,21 @@ fn refresh_home(
         .despawn_related::<Children>()
         .despawn();
     spawn_home(
-        commands, career, session, card, thumbnails, preview, platform, ui_scale, party, locale,
-        windows, resume, connection, update, prompt,
+        commands,
+        career,
+        session,
+        card,
+        (thumbnails, face),
+        preview,
+        platform,
+        ui_scale,
+        party,
+        locale,
+        windows,
+        resume,
+        connection,
+        update,
+        prompt,
     );
 }
 
@@ -1936,6 +1990,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_home_photo_and_rating_are_separate_touch_targets() {
+        use crate::ui::test_id::harness;
+        let mut app = harness::kit_app();
+        app.add_ui_action::<HomeAction>();
+        harness::spawn_ui(app.world_mut(), |root| {
+            spawn_home_identity(
+                root,
+                true,
+                &ProfileCard::default(),
+                None,
+                "Player",
+                None,
+                None,
+                1.0,
+                true,
+                1.0,
+            );
+        });
+        app.update();
+        let mut right = 0.0;
+        for (id, action) in [
+            ("HomeCustomizeCard", HomeAction::Card),
+            ("HomeLeaderboard", HomeAction::Leaderboard),
+        ] {
+            let entity = harness::press(app.world_mut(), id);
+            let node = app.world().get::<Node>(entity).unwrap();
+            let (Val::Px(left), Val::Px(width), Val::Px(height)) =
+                (node.left, node.width, node.height)
+            else {
+                panic!("expected compact Home coordinates")
+            };
+            assert!(left >= right && width >= 44.0 && height >= 44.0);
+            right = left + width;
+            app.update();
+            assert_eq!(
+                harness::drain_actions::<HomeAction>(app.world_mut()),
+                [action]
+            );
+        }
+    }
+
+    #[test]
     fn tablet_home_controls_retain_touch_size_and_invites_stay_between_header_and_profile() {
         use crate::ui::test_id::harness;
         for viewport in [
@@ -1953,7 +2049,7 @@ mod tests {
                     &ProfileCard::default(),
                     None,
                     "Player",
-                    &AvatarThumbnails::default(),
+                    None,
                     None,
                     1.0,
                     true,
@@ -2153,6 +2249,7 @@ mod tests {
             .init_resource::<ProfileCard>()
             .init_resource::<crate::team::TeamSelection>()
             .init_resource::<AvatarThumbnails>()
+            .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
             .add_systems(Startup, spawn_home);
@@ -2192,6 +2289,7 @@ mod tests {
                 .init_resource::<ProfileCard>()
                 .init_resource::<crate::team::TeamSelection>()
                 .init_resource::<AvatarThumbnails>()
+                .init_resource::<FacePicture>()
                 .init_resource::<crate::party::PartyClient>()
                 .insert_resource(ActiveConnection::for_contour(contour, None))
                 .insert_resource(crate::ui::UiPlatform(profile))
@@ -2263,6 +2361,7 @@ mod tests {
             .init_resource::<ProfileCard>()
             .init_resource::<crate::team::TeamSelection>()
             .init_resource::<AvatarThumbnails>()
+            .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .init_resource::<crate::match_service::MatchServiceClient>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
@@ -2344,6 +2443,7 @@ mod tests {
                 .init_resource::<ProfileCard>()
                 .init_resource::<crate::team::TeamSelection>()
                 .init_resource::<AvatarThumbnails>()
+                .init_resource::<FacePicture>()
                 .init_resource::<crate::party::PartyClient>()
                 .init_resource::<crate::match_service::MatchServiceClient>()
                 .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
@@ -2504,6 +2604,7 @@ mod tests {
             .init_resource::<ProfileCard>()
             .init_resource::<crate::team::TeamSelection>()
             .init_resource::<AvatarThumbnails>()
+            .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
             .add_systems(Startup, (spawn_home_backdrop, spawn_home))
@@ -2577,6 +2678,7 @@ mod tests {
             .init_resource::<ProfileCard>()
             .init_resource::<crate::team::TeamSelection>()
             .init_resource::<AvatarThumbnails>()
+            .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .init_resource::<crate::match_service::MatchServiceClient>()
             .insert_resource(update)

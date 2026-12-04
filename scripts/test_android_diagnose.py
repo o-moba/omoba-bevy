@@ -70,6 +70,24 @@ class AndroidDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private-serial", str(report))
         self.assertFalse(any("start" in cmd or "-c" in cmd or "install" in cmd for cmd in commands))
 
+    def test_launch_uses_the_installed_launcher_component(self):
+        commands = []
+        component = diagnose.PACKAGE + "/space.ekza.omoba.OmobaActivity"
+
+        def run(command, **kwargs):
+            from subprocess import CompletedProcess
+            commands.append(command)
+            out = ""
+            if command[-1] == "devices":
+                out = "List of devices attached\nserial\tdevice\n"
+            if "resolve-activity" in command:
+                out = "priority=0 isDefault=false\n" + component
+            return CompletedProcess(command, 0, out, "")
+
+        with patch.object(diagnose.subprocess, "run", side_effect=run), patch.object(diagnose.time, "sleep"):
+            diagnose.collect("adb", launch=True)
+        self.assertIn(["adb", "-s", "serial", "shell", "am", "start", "-W", "-n", component], commands)
+
 
 if __name__ == "__main__":
     unittest.main()

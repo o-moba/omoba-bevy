@@ -1,0 +1,208 @@
+{
+  "models": 18,
+  "angle_degrees": [
+    0,
+    -35,
+    35
+  ],
+  "client_version": "0.47.0",
+  "viewport": [
+    852,
+    393
+  ],
+  "language": "en",
+  "ui_states": [
+    "profile picture",
+    "black mask",
+    "saved custom image",
+    "restore profile",
+    "clear profile photo and restore showcase portrait"
+  ],
+  "renderer": "macOS Bevy offscreen",
+  "visible_surface_fraction": "Projected face pixels visible through the costume divided by face pixels rendered alone, at each camera angle. Measured on the artist GLB in its rest pose.",
+  "gltf_validator": "2.0.0-dev.3.10",
+  "shipped_glb_errors": 0,
+  "shipped_glb_warnings": 0,
+  "avatars": [
+    {
+      "slug": "set01-adventurer",
+      "glb_sha256": "60f5c03e2664970c6d0b00fce9c8c7bee6ac43715ed4946870ee33e0047f98ae",
+      "visible_surface_fraction": [
+        1.0,
+        0.98,
+        0.965
+      ],
+      "collection_capture_sha256": "3345e85b084f3a5a2cd92318050c15715bfa0c2b3e491dbf01a79258adfddfaf"
+    },
+    {
+      "slug": "set01-chainkeeper",
+      "glb_sha256": "1a956ef9b88bf9e3a9d66043f715b3184853a1bcf43a0b556e62bb4319f2468b",
+      "visible_surface_fraction": [
+        1.0,
+        0.972,
+        0.959
+      ],
+      "collection_capture_sha256": "f5ac556f0f8a2c1bb26965d834eb472941dc28c31a9f8b386a64ae00fdaf9f64"
+    },
+    {
+      "slug": "set01-cherry",
+      "glb_sha256": "3184c7df2d2ebb75678c861956b89db8095700a1d399fa6cc34779ab97e0ff3c",
+      "visible_surface_fraction": [
+        1.0,
+        0.995,
+        0.976
+      ],
+      "collection_capture_sha256": "3b3d97cb898bf29f57835d7d373dd3ba329c8f2eeba8de2ebdac260718bc9a68"
+    },
+    {
+      "slug": "set01-cinderforge",
+      "glb_sha256": "0a05c458142d3ef380c421f4c15e98c24c22b07e0370d5df95cf256a863fe115",
+      "visible_surface_fraction": [
+        1.0,
+        0.981,
+        0.973
+      ],
+      "collection_capture_sha256": "b9734d5083903f10718bb1c36c2b75605d70ecd6c624ac0f45a632d9850a67af"
+    },
+    {
+      "slug": "set01-dawnweaver",
+      "glb_sha256": "70b761d45c226862f9b1ab2758c424e68f33c1b0df51ed18aa5953bbfb57e225",
+      "visible_surface_fraction": [
+        0.907,
+        0.872,
+        0.776
+      ],
+      "collection_capture_sha256": "c840c04453566e9d9ffda444712e6890d26afd0d5ba804d0c87aa98ed09795e9"
+    },
+    {
+      "slug": "set01-edgeweaver",
+      "glb_sha256": "886af97713bd9279368ca3bcb4af6d3ab21e6a514c160f89191853355e1bd924",
+      "visible_surface_fraction": [
+        0.993,
+        0.96,
+        0.94
+      ],
+      "collection_capture_sha256": "463a41e195038a3c74bdaaeea47265adc7eab57ccc1859c0b3ca40b99239ac8c"
+    },
+    {
+      "slug": "set01-emberveil",
+      "glb_sha256": "e249e825eb710ce06aee891a61575fc9226654c951f18a7f21cd8401ea1a9391",
+      "visible_surface_fraction": [
+        1.0,
+        0.976,
+        0.959
+      ],
+      "collection_capture_sha256": "3244d0698d88278304b62cec056c46e12112d9edfbcaa000374a416f7e3b90b0"
+    },
+    {
+      "slug": "set01-frostguard",
+      "glb_sha256": "fac80fca4b92b632abd7e928410d00d165921099b4adc3d3cf6c8f16a1af3e57",
+      "visible_surface_fraction": [
+        1.0,
+        0.999,
+        0.999
+      ],
+      "collection_capture_sha256": "f23b874a5f17562301586e8c014937be9db8ed5dc422811b56490da35dafc632"
+    },
+    {
+      "slug": "set01-healer",
+      "glb_sha256": "b2ff4d581655c4738e2d0b4d269630b2327fcaac49358a84201c48cdb3035fd1",
+      "visible_surface_fraction": [
+        1.0,
+        0.97,
+        0.957
+      ],
+      "collection_capture_sha256": "2f9a8e61808affad7a301c3bbc2674338b3a752a78cc8408f31ab7929f5e9416"
+    },
+    {
+      "slug": "set01-mage",
+      "glb_sha256": "06ca5ecd4bce537a7f5fa5cae9083ce72daeec3103b14ffe48d657b5797d0843",
+      "visible_surface_fraction": [
+        0.964,
+        0.963,
+        0.963
+      ],
+      "collection_capture_sha256": "6e25b113ff1e47e9938b74a7814f60f3af6e4b8a564d2f3405c494a11d7e4894"
+    },
+    {
+      "slug": "set01-orbitwright",
+      "glb_sha256": "52173fe6d1b301b12aac4e05764dcec75f657001654bd4bddbaab4820479f5de",
+      "visible_surface_fraction": [
+        1.0,
+        0.977,
+        0.968
+      ],
+      "collection_capture_sha256": "7dedd675e1ca3cd6c2c1a5f970ec44c418e1b577a7bcf8387de8d10820b09a3b"
+    },
+    {
+      "slug": "set01-ranger",
+      "glb_sha256": "82572b6e1be438c40d4a8193911975587ecc591f03dd3719df945baabf1048f3",
+      "visible_surface_fraction": [
+        1.0,
+        0.976,
+        0.96
+      ],
+      "collection_capture_sha256": "207e7d356876f405e9d42e211f951fb179d2e6ae6b380f1e783f6442de51de51"
+    },
+    {
+      "slug": "set01-riftshot",
+      "glb_sha256": "fcffae7d7917713169d49b59989e6edcfa9b3acb7c3d7a15c51ce093c5516475",
+      "visible_surface_fraction": [
+        1.0,
+        0.969,
+        0.958
+      ],
+      "collection_capture_sha256": "26b136359705ce30e19122c2c20cd9636070aa552fbe54d85c4a0aa375f33e1f"
+    },
+    {
+      "slug": "set01-stormfist",
+      "glb_sha256": "45be1f65f08745143b6465dfe09bbb73561b9384079042c624ae47daf9ef87a7",
+      "visible_surface_fraction": [
+        1.0,
+        0.985,
+        0.977
+      ],
+      "collection_capture_sha256": "40f8f85f7791d8c2b4bffa0511c8d3263da339b0ad450102ba3b2c7ef17770e4"
+    },
+    {
+      "slug": "set01-veilstalker",
+      "glb_sha256": "5cf624040fd65164d87b8674e5c1228300832a7d3598995ae84d334dfd5ecfb2",
+      "visible_surface_fraction": [
+        1.0,
+        0.972,
+        0.957
+      ],
+      "collection_capture_sha256": "c1bb2b717d042aac189d665592ba5cb70805bd212e881ed02444c3c066c37937"
+    },
+    {
+      "slug": "set01-warden",
+      "glb_sha256": "a5c6a2456062a42835bfda0fe4e44ece69c0ae7367475f0ff85f16aba05768e2",
+      "visible_surface_fraction": [
+        0.943,
+        0.919,
+        0.925
+      ],
+      "collection_capture_sha256": "1c8f7d527bfc0abc8c5b49f33b590c94bef611843856a02a35a48748b2f2a204"
+    },
+    {
+      "slug": "set01-warrior",
+      "glb_sha256": "6001cf29aee2cccb4fd2a45304ee58e78ea89d6c333085540278d17a52ae9a2c",
+      "visible_surface_fraction": [
+        1.0,
+        0.976,
+        0.968
+      ],
+      "collection_capture_sha256": "926124621a70d3d256540c6968816c198ee7f3a8d877e34c17bb2063316ca169"
+    },
+    {
+      "slug": "set01-wildspark",
+      "glb_sha256": "fa1d80f397f656e131a13e9c6932ca7f41eca0144378eea896cfbcfdd876cb9b",
+      "visible_surface_fraction": [
+        1.0,
+        0.988,
+        0.985
+      ],
+      "collection_capture_sha256": "d5a96a83dde83245bc38d9fb523617db543bcb082471208fcba9494e6e3156db"
+    }
+  ]
+}

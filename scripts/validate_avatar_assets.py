@@ -32,6 +32,8 @@ import struct
 import sys
 from pathlib import Path
 
+from validate_avatar_face import validate_portrait_surface
+
 AVATARS_DIR = Path("client/assets/avatars")
 MANDATORY_CLIPS = ("idle", "walk")
 STRETCH_CLIPS = ("attack", "cast", "death")
@@ -116,7 +118,7 @@ class Report:
         self.warnings.append(msg)
 
 
-def set01_runtime_errors(gltf, author):
+def set01_runtime_errors(gltf, author, slug):
     """Validate the original VRM terms and the runtime skeleton used by Set 01."""
     vrm = gltf.get("extensions", {}).get("VRMC_vrm", {})
     meta = vrm.get("meta", {})
@@ -124,9 +126,14 @@ def set01_runtime_errors(gltf, author):
     expected = {
         "authors": [author],
         "licenseUrl": SET01_LICENSE_URL,
-        "avatarPermission": "onlyAuthor",
         "modification": "allowModification",
     }
+    # Cherry's source export omits this optional field (VRM 1.0 default:
+    # onlyAuthor). Class exports explicitly declare it. Preserve both forms.
+    if slug != "set01-cherry":
+        expected["avatarPermission"] = "onlyAuthor"
+    elif "avatarPermission" in meta:
+        errors.append("Cherry's original avatarPermission field must stay absent")
     for key, value in expected.items():
         if meta.get(key) != value:
             errors.append(f"embedded Set 01 {key} must be {value!r}, got {meta.get(key)!r}")
@@ -135,11 +142,12 @@ def set01_runtime_errors(gltf, author):
     bones = vrm.get("humanoid", {}).get("humanBones", {})
     mapped = {bone.get("node") for bone in bones.values()}
     skins = gltf.get("skins", [])
-    if (len(skins) != 1 or len(bones) != 52 or len(mapped) != 52
+    count = 19 if slug == "set01-cherry" else 52
+    if (len(skins) != 1 or len(bones) != count or len(mapped) != count
             or mapped != set(skins[0].get("joints", []))
             or any(type(node) is not int or not 0 <= node < len(gltf.get("nodes", []))
                    for node in mapped)):
-        errors.append("Set 01 needs 52 distinct humanoid nodes in one skin")
+        errors.append(f"{slug} needs {count} distinct humanoid nodes in one skin")
     if gltf.get("animations"):
         errors.append("Set 01 models use shared runtime motion and carry no embedded clips")
     return errors
@@ -177,8 +185,12 @@ def validate_avatar(entry, avatars_dir: Path) -> Report:
         return report
 
     if is_set01:
-        for error in set01_runtime_errors(js, entry.get("author")):
+        for error in set01_runtime_errors(js, entry.get("author"), slug):
             report.error(error)
+        try:
+            validate_portrait_surface(js, binary)
+        except (ValueError, KeyError, IndexError, TypeError, struct.error) as err:
+            report.error(f"portrait surface: {err}")
         return report
 
     node_count = len(js.get("nodes", []))

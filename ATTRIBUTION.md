@@ -91,17 +91,24 @@ optional historical import and is not part of the candidate inventory.
 Both faction minions and the affected guardian now use original project-authored
 geometry/materials and motion from `client/src/creatures3d.rs`.
 
-## OMOBA Set 01 class avatars
+## OMOBA Set 01 avatars
 
-All 17 class avatars and their portraits use Wotori's original OMOBA
-character designs and were made with Codex and Blender. Their `set01-*.glb`
-files under `client/assets/avatars/` are byte-for-byte copies of the game
-exports from the Set 01 Blender sources.
-The JPG portraits are resized single-view Blender renders. The model hashes
-and original author and license records are pinned by `asset_policy.json`.
+The 17 class avatars and their portraits use Wotori's original OMOBA
+character designs and were made with Codex and Blender. Cherry is a separate
+practice avatar built for OMOBA from the original `cherry-turnaround.png`.
+Its source export credits `OMOBA local asset build` and uses a 19-bone rig.
+The class avatars use 52-bone rigs. The `set01-*.glb`
+files under `client/assets/avatars/` come from the Set 01 v2 exports. They
+retain the original meshes, rigs, textures and personal-avatar face material.
+The game supplies its shared motion library, so the distributed files omit
+the studio animation clips. The JPG portraits come from the corresponding
+512 × 512 Blender renders. `asset_policy.json` pins the distributed model
+hashes and records the original author and license.
 
 The models retain the embedded [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)
-URL and their original `onlyAuthor` and `allowModification` settings. This
+URL and their original `allowModification` setting. The class avatars
+specify `onlyAuthor`. Cherry leaves the optional avatar permission field
+at its VRM 1.0 default of `onlyAuthor`. This
 notice records the source and embedded terms for Set 01. The legacy avatar
 and project code licenses apply to their respective assets.
 

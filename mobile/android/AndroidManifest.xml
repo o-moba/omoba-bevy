@@ -10,10 +10,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="true" />
     <!-- allowBackup="false" (ADR-026): the device key in the settings folder never goes to
          a cloud backup; a reinstall reaches the old profile through VK ID or recovery codes. -->
-    <application android:label="Omoba Beta" android:icon="@mipmap/ic_launcher" android:hasCode="false"
+    <application android:label="Omoba Beta" android:icon="@mipmap/ic_launcher" android:hasCode="true"
         android:allowBackup="false" android:extractNativeLibs="true"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+        <activity android:name="space.ekza.omoba.OmobaActivity" android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|keyboard|navigation|uiMode"
             android:windowSoftInputMode="adjustNothing">

@@ -49,5 +49,17 @@
   "collection.weapon_download_pending": "正在下载所选手持装备…",
   "collection.weapon_download_failed": "无法加载手持装备。请刷新后重试。",
   "collection.weapon_download_ready": "所选手持装备已就绪。",
-  "collection.weapon_not_available": "所选手持装备不可用。请刷新 Studio 或选择其他装备。"
+  "collection.weapon_not_available": "所选手持装备不可用。请刷新 Studio 或选择其他装备。",
+  "collection.face.tab": "面容",
+  "collection.face.title": "英雄面容",
+  "collection.face.profile": "个人资料头像",
+  "collection.face.pick": "选择图片…",
+  "collection.face.saved": "已保存的图片",
+  "collection.face.black": "全黑",
+  "collection.face.loading": "正在加载图片…",
+  "collection.face.unsupported": "此模型无法更换面容。你的选择会用于支持此功能的英雄。",
+  "collection.face.empty_profile": "请在个人资料卡中选择头像，即可在此显示。",
+  "collection.face.error_file": "无法打开图片。请选择不超过 16 MB 的 PNG 或 JPEG 文件。",
+  "collection.face.error_picker": "无法打开图片选择器。",
+  "collection.face.error_save": "无法保存图片设置。"
 }
