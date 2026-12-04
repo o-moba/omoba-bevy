@@ -49,5 +49,17 @@
   "collection.weapon_download_pending": "Загружаем выбранное оружие…",
   "collection.weapon_download_failed": "Не удалось загрузить оружие. Нажмите «Обновить», чтобы повторить.",
   "collection.weapon_download_ready": "Выбранное оружие готово.",
-  "collection.weapon_not_available": "Выбранное оружие недоступно. Обновите Studio или выберите другой предмет."
+  "collection.weapon_not_available": "Выбранное оружие недоступно. Обновите Studio или выберите другой предмет.",
+  "collection.face.tab": "Лицо",
+  "collection.face.title": "Лицо героя",
+  "collection.face.profile": "Из профиля",
+  "collection.face.pick": "Выбрать картинку…",
+  "collection.face.saved": "Моя картинка",
+  "collection.face.black": "Чёрная маска",
+  "collection.face.loading": "Загрузка картинки…",
+  "collection.face.unsupported": "У этой модели фиксированное лицо. Выбор применяется к героям со сменным лицом.",
+  "collection.face.empty_profile": "Выберите картинку в карточке профиля, чтобы она появилась здесь.",
+  "collection.face.error_file": "Не удалось открыть картинку. Выберите PNG или JPEG до 16 МБ.",
+  "collection.face.error_picker": "Не удалось открыть окно выбора картинки.",
+  "collection.face.error_save": "Не удалось сохранить настройки изображения."
 }

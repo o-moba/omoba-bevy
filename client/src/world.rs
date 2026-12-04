@@ -1,3 +1,7 @@
+mod face;
+
+pub(crate) use face::{FACE_MATERIAL_NAME, FaceMaterialSystems, LocalFaceModel, LocalFacePortrait};
+
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
@@ -231,6 +235,7 @@ impl Plugin for SetupPlugin {
             )
                 .run_if(in_models3d()),
         );
+        face::register(app);
         register_local_player_spawn(app);
     }
 }

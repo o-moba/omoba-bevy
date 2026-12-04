@@ -49,5 +49,17 @@
   "collection.weapon_download_pending": "Downloading selected weapon…",
   "collection.weapon_download_failed": "Weapon could not load. Refresh to retry.",
   "collection.weapon_download_ready": "Selected weapon is ready.",
-  "collection.weapon_not_available": "Selected weapon is unavailable. Refresh Studio or choose another item."
+  "collection.weapon_not_available": "Selected weapon is unavailable. Refresh Studio or choose another item.",
+  "collection.face.tab": "Face",
+  "collection.face.title": "Hero face",
+  "collection.face.profile": "Profile picture",
+  "collection.face.pick": "Choose image…",
+  "collection.face.saved": "Saved image",
+  "collection.face.black": "Black mask",
+  "collection.face.loading": "Loading picture…",
+  "collection.face.unsupported": "This model has a fixed face. Your choice applies to heroes with customizable faces.",
+  "collection.face.empty_profile": "Choose a picture on your profile card to show it here.",
+  "collection.face.error_file": "Could not open the image. Choose a PNG or JPEG under 16 MB.",
+  "collection.face.error_picker": "The image chooser could not open.",
+  "collection.face.error_save": "Could not save the picture settings."
 }
