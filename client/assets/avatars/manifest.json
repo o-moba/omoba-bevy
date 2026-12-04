@@ -287,6 +287,15 @@
       "slug": "set01-adventurer",
       "source_url": "https://github.com/o-moba/omoba-bevy",
       "thumbnail": "set01-adventurer.jpg"
+    },
+    {
+      "author": "OMOBA local asset build",
+      "collection": "OMOBA Set 01",
+      "display_name": "Cherry",
+      "license": "VRM Public License 1.0",
+      "slug": "set01-cherry",
+      "source_url": "https://github.com/o-moba/omoba-bevy",
+      "thumbnail": "set01-cherry.jpg"
     }
   ]
 }

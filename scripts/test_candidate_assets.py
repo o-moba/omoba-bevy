@@ -218,7 +218,7 @@ class CandidateAssetGateTests(unittest.TestCase):
             shutil.copyfile(original / "manifest.json", out / "manifest.json")
             rows = json.loads((out / "manifest.json").read_text())["avatars"]
             set01 = [row for row in rows if row["collection"] == "OMOBA Set 01"]
-            self.assertEqual(len(set01), 17)
+            self.assertEqual(len(set01), 18)
             files = {name: (original / name).read_bytes() for row in set01
                      for name in (row["slug"] + ".glb", row["thumbnail"])}
             for name, data in files.items():

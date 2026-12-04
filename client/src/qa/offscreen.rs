@@ -59,7 +59,9 @@ pub(crate) fn configure(app: &mut App, plugins: PluginGroupBuilder) -> PluginGro
     };
     let flag = std::env::var(ENV).ok();
     let mobile = cfg!(any(target_os = "ios", target_os = "android"));
-    let frontend_flow_enabled = std::env::var("OMOBA_FRONTEND_QA_FLOW").as_deref() == Ok("1");
+    let frontend_flow_enabled = ["OMOBA_FRONTEND_QA_FLOW", "OMOBA_FACE_PICTURE_QA"]
+        .iter()
+        .any(|key| std::env::var(key).as_deref() == Ok("1"));
     let enabled = requested(flag.as_deref(), mobile, frontend_flow_enabled, set)
         .expect("invalid offscreen QA configuration");
     if !enabled {

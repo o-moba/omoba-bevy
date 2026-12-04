@@ -19,12 +19,13 @@ use std::path::PathBuf;
 
 use super::AppScreen;
 use super::widgets;
+use crate::face_picture::FacePicture;
 use crate::i18n::{Locale, data, tr, trf};
 use crate::team::AvatarThumbnails;
 use crate::ui::living_background::{self, LivingBands, LivingScene};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{ButtonStyle, screen_button, screen_tile};
-use crate::ui::{Activated, TestId, UiAction, UiActionAppExt, UiSet};
+use crate::ui::{Activated, Pressable, TestId, UiAction, UiActionAppExt, UiSet};
 
 const CARD_FILE: &str = "profile_card.json";
 
@@ -71,6 +72,21 @@ impl Default for ProfileCard {
 }
 
 impl ProfileCard {
+    pub(crate) fn portrait(&self, thumbnails: &AvatarThumbnails) -> Option<Handle<Image>> {
+        self.showcase_avatar
+            .as_ref()
+            .and_then(|slug| thumbnails.0.get(slug))
+            .cloned()
+    }
+
+    pub(crate) fn display_portrait(
+        &self,
+        thumbnails: &AvatarThumbnails,
+        profile_photo: Option<&Handle<Image>>,
+    ) -> Option<Handle<Image>> {
+        profile_photo.cloned().or_else(|| self.portrait(thumbnails))
+    }
+
     pub fn accent_color(&self) -> Color {
         theme::accent_color(self.accent)
     }
@@ -143,6 +159,26 @@ fn load_card(mut commands: Commands) {
     commands.insert_resource(card);
 }
 
+/// A saved showcase may belong to a registry that arrives after the bundled thumbnails.
+fn load_missing_showcase(
+    card: Res<ProfileCard>,
+    assets: Res<AssetServer>,
+    mut thumbnails: ResMut<AvatarThumbnails>,
+) {
+    let Some(slug) = &card.showcase_avatar else {
+        return;
+    };
+    if thumbnails.0.contains_key(slug) {
+        return;
+    }
+    let Some(path) = omoba_passport::avatars::avatar_definition(slug)
+        .and_then(crate::passport::thumbnail_asset_path)
+    else {
+        return;
+    };
+    thumbnails.0.insert(slug.clone(), assets.load(path));
+}
+
 fn save_card(card: Res<ProfileCard>, mut ready: Local<bool>) {
     // The load system inserts the resource, which counts as a change; the
     // first frame must not write that back out.
@@ -169,6 +205,12 @@ impl Plugin for ProfileCardPlugin {
             .add_ui_action::<CardAction>()
             .add_systems(Startup, load_card)
             .add_systems(Update, save_card)
+            .add_systems(
+                Update,
+                load_missing_showcase.run_if(bevy::time::common_conditions::on_real_timer(
+                    std::time::Duration::from_secs(1),
+                )),
+            )
             .add_systems(OnEnter(AppScreen::Card), spawn_card_screen)
             .add_systems(
                 Update,
@@ -193,7 +235,7 @@ pub fn spawn_card(
     card: &ProfileCard,
     profile: Option<&ProfileSummary>,
     nickname: &str,
-    thumbnails: &AvatarThumbnails,
+    portrait: Option<Handle<Image>>,
 ) {
     let accent = card.accent_color();
     let wins = profile.map_or(0, |profile| profile.wins);
@@ -220,10 +262,6 @@ pub fn spawn_card(
                     ..default()
                 })
                 .with_children(|row| {
-                    let portrait = card
-                        .showcase_avatar
-                        .as_ref()
-                        .and_then(|slug| thumbnails.0.get(slug).cloned());
                     let mut avatar_node = row.spawn((
                         Node {
                             width: Val::Px(84.0),
@@ -295,6 +333,8 @@ enum CardAction {
     Accent(usize),
     Title(usize),
     Showcase,
+    ChoosePhoto,
+    UseAvatarPortrait,
 }
 
 #[derive(Component)]
@@ -304,11 +344,57 @@ struct CardPreviewSlot;
 #[derive(Component)]
 struct CardScreenRoot;
 
+fn spawn_editable_card(
+    slot: &mut ChildSpawnerCommands,
+    card: &ProfileCard,
+    career: &crate::career::CareerClient,
+    thumbnails: &AvatarThumbnails,
+    face: &FacePicture,
+) {
+    spawn_card(
+        slot,
+        card,
+        career.view.profile.as_ref(),
+        &career.nickname,
+        card.display_portrait(thumbnails, face.profile_photo()),
+    );
+    let choose = screen_button(
+        slot,
+        if face.busy() {
+            tr("collection.face.loading")
+        } else {
+            tr("card.photo.choose")
+        },
+        ButtonKind::Secondary,
+        CardAction::ChoosePhoto,
+        "CardChoosePhoto",
+    );
+    if face.busy() {
+        slot.commands().entity(choose).insert(Pressable {
+            disabled: true,
+            ..default()
+        });
+    }
+    if face.profile_photo().is_some() {
+        screen_button(
+            slot,
+            tr("card.photo.use_avatar"),
+            ButtonKind::Secondary,
+            CardAction::UseAvatarPortrait,
+            "CardUseAvatarPortrait",
+        );
+    }
+    if let Some(error) = face.profile_error_key() {
+        slot.spawn(widgets::label(tr(error), 13.0, theme::DANGER));
+    }
+}
+
 fn spawn_card_screen(
     mut commands: Commands,
     card: Res<ProfileCard>,
     career: Res<crate::career::CareerClient>,
     thumbnails: Res<AvatarThumbnails>,
+    face: Res<FacePicture>,
     platform: Res<crate::ui::UiPlatform>,
 ) {
     let phone = platform.is_mobile();
@@ -377,13 +463,7 @@ fn spawn_card_screen(
                     Name::new("CardPreviewSlot"),
                 ))
                 .with_children(|slot| {
-                    spawn_card(
-                        slot,
-                        &card,
-                        career.view.profile.as_ref(),
-                        &career.nickname,
-                        &thumbnails,
-                    );
+                    spawn_editable_card(slot, &card, &career, &thumbnails, &face);
                 });
                 body.spawn((
                     Node {
@@ -481,6 +561,7 @@ fn spawn_card_screen(
 
 fn card_actions(
     mut card: ResMut<ProfileCard>,
+    mut face: ResMut<FacePicture>,
     career: Res<crate::career::CareerClient>,
     mut next: ResMut<NextState<AppScreen>>,
     mut activated: MessageReader<Activated<CardAction>>,
@@ -494,6 +575,8 @@ fn card_actions(
         match action {
             CardAction::Back => next.set(AppScreen::Home),
             CardAction::Showcase => next.set(AppScreen::Collection),
+            CardAction::ChoosePhoto => face.pick_profile_photo(),
+            CardAction::UseAvatarPortrait => face.clear_profile_photo(),
             CardAction::Class(class) => card.main_class = *class,
             CardAction::Accent(index) => card.accent = *index,
             CardAction::Title(index) => {
@@ -512,11 +595,12 @@ fn refresh_card_screen(
     card: Res<ProfileCard>,
     career: Res<crate::career::CareerClient>,
     thumbnails: Res<AvatarThumbnails>,
+    face: Res<FacePicture>,
     slot: Query<Entity, With<CardPreviewSlot>>,
     mut tiles: Query<(&UiAction<CardAction>, &mut ButtonStyle)>,
     mut swatches: Query<(&UiAction<CardAction>, &mut Node, &mut BorderColor), Without<ButtonStyle>>,
 ) {
-    if !card.is_changed() {
+    if !card.is_changed() && !thumbnails.is_changed() && !face.is_changed() {
         return;
     }
     for (action, mut node, mut border) in &mut swatches {
@@ -551,13 +635,7 @@ fn refresh_card_screen(
     };
     commands.entity(slot).despawn_related::<Children>();
     commands.entity(slot).with_children(|slot| {
-        spawn_card(
-            slot,
-            &card,
-            career.view.profile.as_ref(),
-            &career.nickname,
-            &thumbnails,
-        );
+        spawn_editable_card(slot, &card, &career, &thumbnails, &face);
     });
 }
 
@@ -567,6 +645,7 @@ fn relocalize_card_screen(
     card: Res<ProfileCard>,
     career: Res<crate::career::CareerClient>,
     thumbnails: Res<AvatarThumbnails>,
+    face: Res<FacePicture>,
     platform: Res<crate::ui::UiPlatform>,
     locale: Option<Res<Locale>>,
     roots: Query<Entity, With<CardScreenRoot>>,
@@ -583,7 +662,7 @@ fn relocalize_card_screen(
     for root in &roots {
         commands.entity(root).despawn();
     }
-    spawn_card_screen(commands, card, career, thumbnails, platform);
+    spawn_card_screen(commands, card, career, thumbnails, face, platform);
 }
 
 #[cfg(test)]
@@ -654,6 +733,17 @@ mod tests {
         }
         .sanitized();
         assert_eq!(card.showcase_avatar.as_deref(), Some(slug));
+        let mut thumbnails = AvatarThumbnails::default();
+        assert_eq!(card.display_portrait(&thumbnails, None), None);
+        let mut images = Assets::<Image>::default();
+        let avatar = images.add(Image::default());
+        let personal_photo = images.add(Image::default());
+        thumbnails.0.insert(slug.into(), avatar.clone());
+        assert_eq!(card.display_portrait(&thumbnails, None), Some(avatar));
+        assert_eq!(
+            card.display_portrait(&thumbnails, Some(&personal_photo)),
+            Some(personal_photo)
+        );
     }
 
     #[test]
@@ -663,6 +753,7 @@ mod tests {
         app.add_plugins(bevy::state::app::StatesPlugin)
             .init_state::<AppScreen>()
             .init_resource::<ProfileCard>()
+            .init_resource::<FacePicture>()
             .init_resource::<crate::career::CareerClient>()
             .init_resource::<AvatarThumbnails>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
@@ -675,6 +766,8 @@ mod tests {
                     .after(UiSet::Dispatch),
             );
         app.update();
+        assert!(harness::find(app.world_mut(), "CardChoosePhoto").is_some());
+        assert!(harness::find(app.world_mut(), "CardUseAvatarPortrait").is_none());
         let mage = format!("CardClass-{}", HeroClass::Mage.id());
         harness::press(app.world_mut(), &mage);
         app.update();

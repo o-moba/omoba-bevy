@@ -22,6 +22,7 @@ use bevy::{
 use crate::frontend::{AppScreen, ScreenDriverPaused, preview::AvatarPreview};
 
 mod avatar;
+mod face;
 mod party;
 
 /// Frames each screen is given to lay out. The collection also waits for a
@@ -74,6 +75,10 @@ impl Plugin for FrontendQaPlugin {
         }
         if std::env::var("OMOBA_AVATAR_QA").is_ok_and(|value| value == "1") {
             app.add_plugins(avatar::AvatarQaPlugin { directory });
+            return;
+        }
+        if std::env::var("OMOBA_FACE_PICTURE_QA").as_deref() == Ok("1") {
+            face::register(app, directory);
             return;
         }
         if std::env::var("OMOBA_FRONTEND_QA_FLOW").is_ok_and(|value| value == "1") {

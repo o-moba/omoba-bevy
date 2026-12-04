@@ -41,9 +41,9 @@ def glb_json(path):
     return json.loads(data[20:20 + length])
 
 
-def embedded_conflicts(gltf, approved=None):
+def embedded_conflicts(gltf, approved=None, slug=None):
     if approved and approved["license"] == SET01_LICENSE:
-        errors = set01_runtime_errors(gltf, approved["author"])
+        errors = set01_runtime_errors(gltf, approved["author"], slug)
         if approved["embedded_license"] != SET01_LICENSE_URL:
             errors.append("reviewed Set 01 license URL differs from the original")
     else:
@@ -96,7 +96,7 @@ def validate(asset_root, policy_path=POLICY):
         actors = policy["approved_actor_models"]
         referenced = set()
         for directory, expected_count, procedural_ids in (
-                ("avatars", 32, set()), ("bosses", 1, {"wendigo-boss"}),
+                ("avatars", 33, set()), ("bosses", 1, {"wendigo-boss"}),
                 ("minions", 0, {"minion-green", "minion-blue"})):
             manifest = json.loads((root / directory / "manifest.json").read_text())
             entries = manifest["avatars"]
@@ -139,7 +139,7 @@ def validate(asset_root, policy_path=POLICY):
                 continue
             if sha(path) != approved["sha256"]:
                 errors.append(f"unreviewed model hash: {relative}")
-            errors.extend(f"{relative}: {issue}" for issue in embedded_conflicts(glb_json(path), approved))
+            errors.extend(f"{relative}: {issue}" for issue in embedded_conflicts(glb_json(path), approved, path.stem))
         environment_path = safe_path(root, policy["environment_manifest"])
         if sha(environment_path) != policy["environment_manifest_sha256"]:
             errors.append("unreviewed environment manifest hash")

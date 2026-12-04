@@ -113,6 +113,19 @@ def run(command, *, env=None):
     subprocess.run([str(item) for item in command], check=True, cwd=ROOT, env=env)
 
 
+def build_activity(out: Path, javac: str, d8: Path, android_jar: Path) -> Path:
+    """Compile the native activity's document-picker bridge with the existing Android tools."""
+    source = Path(__file__).parent / "src/space/ekza/omoba/OmobaActivity.java"
+    classes = out / "activity-classes"
+    dex = out / "activity-dex"
+    classes.mkdir(exist_ok=True)
+    dex.mkdir(exist_ok=True)
+    run([javac, "--release", "8", "-classpath", android_jar, "-d", classes, source])
+    run([d8, "--min-api", str(API), "--lib", android_jar, "--output", dex,
+         classes / "space/ekza/omoba/OmobaActivity.class"])
+    return dex / "classes.dex"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="read-only prerequisite report")
@@ -144,7 +157,7 @@ def main():
     problems = []
     if not host:
         problems.append("This packaging script supports macOS and Linux hosts.")
-    tools = {name: shutil.which(name) for name in ["cargo", "rustc", "java", "keytool"]}
+    tools = {name: shutil.which(name) for name in ["cargo", "rustc", "java", "javac", "keytool"]}
     for name, found in tools.items():
         if not found and (name != "keytool" or not args.unsigned):
             problems.append(f"Missing executable: {name}")
@@ -162,6 +175,7 @@ def main():
         "android.jar": android_jar,
         "aapt2": build_tools / "aapt2",
         "zipalign": build_tools / "zipalign",
+        "d8": build_tools / "d8",
         "llvm-ar": ndk_bin / "llvm-ar",
         "llvm-strip": ndk_bin / "llvm-strip",
     }
@@ -254,7 +268,9 @@ def main():
     run([paths["aapt2"], "compile", "--dir", resource_dir(args.contour), "-o", compiled_resources])
     run([paths["aapt2"], "link", "-I", android_jar, "--manifest", manifest,
          "-A", ROOT / "client/assets", compiled_resources, "-o", unaligned])
+    activity_dex = build_activity(out, tools["javac"], paths["d8"], android_jar)
     with zipfile.ZipFile(unaligned, "a") as apk:
+        apk.write(activity_dex, "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
         for abi, packaged_lib in packaged_libs.items():
             apk.write(packaged_lib, f"lib/{abi}/libclient.so", compress_type=zipfile.ZIP_STORED)
         add_legal_notices_to_zip(legal_notices, apk)
