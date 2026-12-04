@@ -367,9 +367,12 @@ mod tests {
     }
 
     #[test]
-    fn approved_release_roster_contains_legacy_avatars_and_class_defaults() {
+    fn approved_release_roster_contains_legacy_avatars_class_defaults_and_cherry() {
         let shipped: AvatarManifest = serde_json::from_str(AVATAR_MANIFEST_JSON).unwrap();
-        assert_eq!(shipped.avatars.len(), 15 + HeroClass::ALL.len());
+        assert_eq!(shipped.avatars.len(), 15 + HeroClass::ALL.len() + 1);
+        let cherry = avatar_definition("set01-cherry").unwrap();
+        assert_eq!(cherry.display_name, "Cherry");
+        assert!(cherry.passport.is_none());
         for class in HeroClass::ALL {
             let slug = class.default_avatar_slug();
             let model_id = if class == HeroClass::Cleric {
@@ -538,13 +541,13 @@ mod tests {
             read,
         );
         assert_eq!(embedded.origin, RosterOrigin::Embedded);
-        assert_eq!(embedded.avatars.len(), 15 + HeroClass::ALL.len());
+        assert_eq!(embedded.avatars.len(), 15 + HeroClass::ALL.len() + 1);
         assert!(embedded.warnings.is_empty());
         assert_eq!(
             embedded.summary(),
             format!(
                 "Avatar roster: {} avatars from embedded manifest",
-                15 + HeroClass::ALL.len()
+                15 + HeroClass::ALL.len() + 1
             )
         );
     }

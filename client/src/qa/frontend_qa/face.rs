@@ -15,6 +15,7 @@ pub(super) fn register(app: &mut App, directory: PathBuf) {
         started: Instant::now(),
         original: None,
         ready_frames: 0,
+        slug: std::env::var("OMOBA_AVATAR_QA_SLUG").ok(),
         step: Step::Home,
     })
     .add_systems(Update, drive);
@@ -41,6 +42,7 @@ struct FaceQa {
     started: Instant,
     original: Option<Handle<Image>>,
     ready_frames: u8,
+    slug: Option<String>,
     step: Step,
 }
 
@@ -94,7 +96,21 @@ fn drive(
     };
     qa.step = match qa.step {
         Step::Home if controls.press("HomeCollection") => Step::Collection,
-        Step::Collection if controls.press("CollectionFace") => Step::CheckDefault,
+        Step::Collection => {
+            if let Some(slug) = qa.slug.as_deref() {
+                if preview.slug.as_deref() != Some(slug) {
+                    controls.press(&format!("CollectionTile-{slug}"));
+                    return;
+                }
+                if preview.supports_face_picture(&gltfs) != Some(true) {
+                    return;
+                }
+            }
+            if !controls.press("CollectionFace") {
+                return;
+            }
+            Step::CheckDefault
+        }
         Step::CheckDefault if applied(FaceChoice::Profile) && controls.press("FaceBlack") => {
             qa.original.clone_from(&local.0);
             Step::CheckBlack
@@ -195,6 +211,7 @@ fn drive(
                 && qa.screenshot.with_file_name("profile-photo.png").is_file() =>
         {
             info!(
+                avatar = ?qa.slug,
                 "Face QA passed. The model showed the profile, black mask, custom image, and restored profile. Clearing the card photo restored the showcase portrait."
             );
             exit.write(AppExit::Success);

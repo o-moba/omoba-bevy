@@ -125,8 +125,8 @@ class SharedHumanoidMotionTests(unittest.TestCase):
 
     def test_every_shipped_rig_has_finite_run_leg_and_hips_motion(self):
         report = motion.audit_roster(self.library)
-        self.assertEqual(report["rig_count"], 32)
-        self.assertEqual(sum(rig["slug"].startswith("set01-") for rig in report["rigs"]), 17)
+        self.assertEqual(report["rig_count"], 33)
+        self.assertEqual(sum(rig["slug"].startswith("set01-") for rig in report["rigs"]), 18)
         self.assertEqual(report["status"], "PASS")
         for rig in report["rigs"]:
             self.assertTrue(rig["source_bytes_unchanged"])
