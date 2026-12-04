@@ -453,6 +453,9 @@ fn sync_stage(
                 Name::new(format!("PartyStageModel{index}")),
             ))
             .id();
+        if index == 0 {
+            commands.entity(model).insert(crate::world::LocalFaceModel);
+        }
         if let Some(gltf) = gltf.clone() {
             commands.entity(model).insert(ModelScaleSource {
                 gltf,

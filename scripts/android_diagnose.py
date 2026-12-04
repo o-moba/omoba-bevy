@@ -115,8 +115,14 @@ def collect(adb, serial=None, launch=False, apk=None):
                                 if re.search(r"versionName=|versionCode=|primaryCpuAbi=|secondaryCpuAbi=", line))
     launch_result = None
     if launch:
-        launch_result = shell("am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity")
-        time.sleep(3)
+        launcher = shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
+                         "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+        component = next((line for line in launcher.splitlines() if line.startswith(PACKAGE + "/")), None)
+        if component:
+            launch_result = shell("am", "start", "-W", "-n", component)
+            time.sleep(3)
+        else:
+            launch_result = "No launcher activity found for " + PACKAGE
     exits = "\n".join(line.strip() for line in shell("dumpsys", "activity", "exit-info", PACKAGE).splitlines()
                       if re.search(r"timestamp=|reason=|description=|status=|pss=|rss=", line))[-8000:]
     crash = crash_excerpt(shell("logcat", "-d", "-b", "crash", "-v", "threadtime", "-t", "2000"))

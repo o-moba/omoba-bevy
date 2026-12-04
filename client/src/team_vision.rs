@@ -41,7 +41,10 @@ impl Plugin for TeamVisionPlugin {
                     animate_brush,
                 ),
             )
-            .add_systems(PostUpdate, sync_concealed_materials)
+            .add_systems(
+                PostUpdate,
+                sync_concealed_materials.after(crate::world::FaceMaterialSystems),
+            )
             .add_systems(
                 PostUpdate,
                 update_hidden_icon
@@ -162,9 +165,22 @@ struct GrassTuft {
 /// Per-mesh overrides keep shared avatar/weapon assets untouched. Dropping the
 /// override on reveal lets Bevy reclaim the temporary material with the handle.
 #[derive(Component)]
-struct ConcealedMaterial {
+pub(crate) struct ConcealedMaterial {
     original: Handle<StandardMaterial>,
     faded: Handle<StandardMaterial>,
+}
+
+impl ConcealedMaterial {
+    pub(crate) fn unfaded<'a>(
+        &'a self,
+        visible: &'a Handle<StandardMaterial>,
+    ) -> &'a Handle<StandardMaterial> {
+        if *visible == self.faded {
+            &self.original
+        } else {
+            visible
+        }
+    }
 }
 
 fn sync_concealed_materials(

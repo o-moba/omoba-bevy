@@ -188,7 +188,7 @@ class PackageLicenseTests(unittest.TestCase):
         stdlib.mkdir(exist_ok=True)
         (stdlib / "libstd-fixture.rlib").touch()
         for relative in ("platforms/android-35/android.jar", "build-tools/35.0.0/aapt2",
-                         "build-tools/35.0.0/zipalign", "build-tools/35.0.0/apksigner"):
+                         "build-tools/35.0.0/d8", "build-tools/35.0.0/zipalign", "build-tools/35.0.0/apksigner"):
             path = sdk / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
@@ -220,6 +220,13 @@ class PackageLicenseTests(unittest.TestCase):
                     for path in (self.root / "client/assets").rglob("*"):
                         if path.is_file():
                             archive.write(path, "assets/" + path.relative_to(self.root / "client/assets").as_posix())
+            elif tool == "javac":
+                class_file = Path(command[command.index("-d") + 1]) / "space/ekza/omoba/OmobaActivity.class"
+                class_file.parent.mkdir(parents=True, exist_ok=True)
+                class_file.write_bytes(b"Fixture activity")
+            elif tool == "d8":
+                self.assertEqual(Path(command[-1]).read_bytes(), b"Fixture activity")
+                (Path(command[command.index("--output") + 1]) / "classes.dex").write_bytes(b"Fixture dex")
             elif tool == "zipalign":
                 if "-c" not in command:
                     shutil.copyfile(command[-2], command[-1])
@@ -228,6 +235,7 @@ class PackageLicenseTests(unittest.TestCase):
             elif tool == "apksigner":
                 if command[1] == "sign":
                     with zipfile.ZipFile(command[-1]) as archive:
+                        self.assertEqual(archive.read("classes.dex"), b"Fixture dex")
                         self.assert_notices(lambda name: archive.read("assets/legal/" + name))
                         for relative, expected in self.local_notices.items():
                             self.assertEqual(archive.read("assets/" + relative), expected)

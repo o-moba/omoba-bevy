@@ -212,6 +212,7 @@ fn ui_plugins(features: Features, providers: &[PaymentProvider]) -> PluginGroupB
         .add(FrontendPlugin)
         .add(crate::frontend::boot::BootSplashPlugin)
         .add(TeamSelectPlugin)
+        .add(crate::face_picture::FacePicturePlugin)
         .add(GameStateUiPlugin)
         .add(crate::hud_layout::HudLayoutPlugin)
         .add(crate::contour_badge::ContourBadgePlugin)

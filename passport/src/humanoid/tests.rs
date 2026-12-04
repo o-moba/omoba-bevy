@@ -119,8 +119,7 @@ fn all_shipped_vrm_rigs_are_supported_without_modifying_or_using_clips() {
         let slug = avatar["slug"].as_str().unwrap();
         let data = std::fs::read(root.join(format!("{slug}.glb"))).unwrap();
         let rig = HumanoidRig::from_glb(&data).unwrap_or_else(|error| panic!("{slug}: {error}"));
-        let is_class_default = crate::avatars::is_class_default_slug(slug);
-        let expected = if is_class_default {
+        let expected = if avatar["collection"] == "OMOBA Set 01" {
             VrmVersion::Vrm1
         } else {
             VrmVersion::Vrm0

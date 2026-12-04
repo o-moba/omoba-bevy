@@ -26,6 +26,8 @@ use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{ButtonStyle, compact_screen_tile, screen_button, screen_tile};
 use crate::ui::{Activated, TestId, UiAction, UiActionAppExt, UiSet};
 
+mod face;
+
 pub use crate::passport::AvatarCatalogueSource as AvatarSource;
 
 pub struct CollectionScreenPlugin;
@@ -35,6 +37,7 @@ impl Plugin for CollectionScreenPlugin {
         app.init_resource::<CollectionDrag>()
             .init_resource::<CollectionFilter>()
             .add_ui_action::<CollectionAction>()
+            .add_ui_action::<face::Action>()
             .add_systems(OnEnter(AppScreen::Collection), spawn_collection)
             .add_systems(OnExit(AppScreen::Collection), clear_collection_drag)
             .add_systems(
@@ -50,6 +53,8 @@ impl Plugin for CollectionScreenPlugin {
                     refresh_connection_labels,
                     drag_to_rotate,
                     collection_actions,
+                    face::handle,
+                    face::refresh,
                     refresh_collection_details,
                 )
                     .chain()
@@ -81,6 +86,7 @@ enum CollectionFilter {
     Included,
     Studio,
     Weapons,
+    Face,
 }
 
 impl CollectionFilter {
@@ -89,6 +95,7 @@ impl CollectionFilter {
         let mut tabs = vec![
             (Self::All, "collection.all", "CollectionAll"),
             (Self::Weapons, "collection.weapons", "CollectionWeapons"),
+            (Self::Face, "collection.face.tab", "CollectionFace"),
             (Self::Included, "collection.included", "CollectionIncluded"),
         ];
         if ekza {
@@ -243,6 +250,10 @@ fn spawn_catalogue_grid(
         Name::new("CollectionCatalogueScroll"),
     ))
     .with_children(|grid| {
+        if filter == CollectionFilter::Face {
+            face::spawn(grid, phone);
+            return;
+        }
         if filter == CollectionFilter::Weapons {
             spawn_weapon_choices(grid, selection, phone, ekza);
             return;
@@ -593,10 +604,14 @@ fn spawn_collection(
     let entries = collection_entries();
     // Open on something: the current loadout avatar, else the showcase, else
     // the first entry.
-    let initial = selection
-        .avatar
-        .clone()
-        .filter(|slug| entries.iter().any(|(avatar, _)| avatar.slug == *slug))
+    let initial = (*filter == CollectionFilter::Face)
+        .then(|| selection.hero_class.default_avatar_slug().to_owned())
+        .or_else(|| {
+            selection
+                .avatar
+                .clone()
+                .filter(|slug| entries.iter().any(|(avatar, _)| avatar.slug == *slug))
+        })
         .or_else(|| {
             card.showcase_avatar
                 .clone()
@@ -844,6 +859,7 @@ fn collection_actions(
     mut activated: MessageReader<Activated<CollectionAction>>,
     mut tiles: Query<(&UiAction<CollectionAction>, &mut ButtonStyle)>,
     filter: Option<ResMut<CollectionFilter>>,
+    gltfs: Option<Res<Assets<Gltf>>>,
 ) {
     let mut filter = filter;
     if drag.block_actions {
@@ -856,6 +872,14 @@ fn collection_actions(
     for Activated { action, .. } in activated.read() {
         match action {
             CollectionAction::Filter(value) => {
+                if *value == CollectionFilter::Face
+                    && gltfs
+                        .as_ref()
+                        .and_then(|assets| preview.supports_face_picture(assets))
+                        != Some(true)
+                {
+                    preview.show_portrait(selection.hero_class.default_avatar_slug());
+                }
                 if let Some(filter) = filter.as_mut() {
                     **filter = *value;
                 }
@@ -2092,6 +2116,7 @@ mod tests {
                 [
                     CollectionFilter::All,
                     CollectionFilter::Weapons,
+                    CollectionFilter::Face,
                     CollectionFilter::Included
                 ]
             );
