@@ -145,7 +145,7 @@
   "environment_manifest_sha256": "8c24af0b7a3e695429980ce2324bab931be257c12466f4891e651d3b0a3f5988",
   "environment_provenance": "Original project-authored geometry; see art/verdant-confluence/PROVENANCE.md",
   "prop_manifest": "map-props/provenance.json",
-  "prop_manifest_sha256": "f7992da07e1439f282b11e702471cca478585ac60b7795e32feaa06560b66f22",
+  "prop_manifest_sha256": "edc8f9755b96bd9f40c3112f5e99477eaf838f3057ef1b879062380ccf324bb5",
   "approved_prop_models": {
     "map-props/lantern.glb": {
       "sha256": "5e7c47fe5dfef8e79b7f5d5e1a60646584c3cac1e6f64000db2ffed028144d32",
@@ -170,6 +170,11 @@
     "map-props/tree_sage_elder.glb": {
       "sha256": "a00aeb112a0780d2532e8167422945c1fcfb0db6760f1ec0a05166d7d24791d8",
       "source": "art/verdant-confluence/library/tree_sage_elder.glb",
+      "license": "CC-BY-4.0"
+    },
+    "map-props/calyx-lantern.glb": {
+      "sha256": "a04b991ce088175d75b1469effe25b7ef52a15491cb52c34be0dfdd795e9122d",
+      "source": "scripts/create_calyx_lantern.py",
       "license": "CC-BY-4.0"
     }
   },
