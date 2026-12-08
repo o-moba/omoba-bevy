@@ -311,8 +311,9 @@ class FakeSystem:
         state = self.unit(unit)
         if unit in self.fail_start:
             return 1, "", "start failed"
-        if unit == "omoba-lobby-ru":
-            binary = self.p("/opt/omoba-ru/current/omoba-server")
+        if unit in SERVER_SERVICES:
+            name = "omoba-server" if unit == "omoba-lobby-ru" else "omoba-account-api"
+            binary = self.p(f"/opt/omoba-ru/current/{name}")
             if not os.path.isfile(binary):
                 return 1, "", "exec failed"
             pid = self.next_pid
@@ -320,11 +321,10 @@ class FakeSystem:
             os.makedirs(self.p(f"/proc/{pid}"), exist_ok=True)
             os.symlink(os.path.realpath(binary), self.p(f"/proc/{pid}/exe"))
             state["MainPID"] = str(pid)
-            self.udp.add(("0.0.0.0", 4000))
-        elif unit == "omoba-account-api-ru":
-            if not os.path.isfile(self.p("/opt/omoba-ru/current/omoba-account-api")):
-                return 1, "", "exec failed"
-            self.tcp.add(("127.0.0.1", 40550))
+            if unit == "omoba-lobby-ru":
+                self.udp.add(("0.0.0.0", 4000))
+            else:
+                self.tcp.add(("127.0.0.1", 40550))
         elif unit == "omoba-portal-ru":
             if not os.path.isfile(self.p("/opt/omoba-ru/portal/current/server.js")):
                 return 1, "", "exec failed"
@@ -970,6 +970,21 @@ To                         Action      From
         problems = ru_host.env_problems("account-api", good + "OMOBA_YOOKASSA_NEW_CHARGES=1\n", example, RU_IP)[0]
         self.assertTrue(any("all three or none" in problem for problem in problems), problems)
 
+    def test_regional_sign_in_env_supports_a_staged_ru_upgrade(self):
+        example = KIT["examples"]["account-api"]
+        good = ru_host.fill_env(example, ru_host.placeholder_fill(ru_host.parse_env(example)[0], RU_IP, VK_ID))
+        self.assertEqual(ru_host.env_problems("account-api", good, example, RU_IP), ([], []))
+        regional = good + ("OMOBA_AUTH_GEOIP_DB=/opt/omoba-ru/GeoIP2-Country.mmdb\n"
+                           "OMOBA_SMTP_HOST=smtp.example.test\nOMOBA_SMTP_USER=mailer\n"
+                           "OMOBA_SMTP_PASSWORD=private-fixture\nOMOBA_SMTP_FROM=sender@example.test\n"
+                           "OMOBA_SMTP_PORT=587\n")
+        self.assertEqual(ru_host.env_problems("account-api", regional, example, RU_IP), ([], []))
+        broken = regional.replace("OMOBA_SMTP_PASSWORD=private-fixture\n", "").replace("PORT=587", "PORT=70000")
+        problems, warnings = ru_host.env_problems("account-api", broken, example, RU_IP)
+        self.assertEqual(warnings, [])
+        self.assertEqual(problems, ["Email sign-in needs OMOBA_SMTP_PASSWORD too (all four or none)",
+                                    "OMOBA_SMTP_PORT must be a TCP port from 1 to 65535"])
+
     def test_postgres_must_be_16_with_icu_on_loopback(self):
         good = {"version": 160004, "icu": True, "listen": "localhost", "port": 5432, "database_owner": None}
         self.assertEqual(ru_host.postgres_problems(good), [])
@@ -1447,14 +1462,28 @@ class ShipTest(HostCase):
         HostCase.setUp(self)
         self.fresh().bootstrap(self.payload(kind="bootstrap", vkid=None))
 
-    def test_a_failed_start_rolls_back(self):
+    def test_a_failed_start_reports_when_the_previous_services_do_not_recover(self):
         self.ship()
         self.fake.fail_start.add("omoba-lobby-ru")
         newer = self.server_payload(version="0.45.1", revision="def5678", server=elf(b"omoba-server ru 2"))
         with self.assertRaises(SystemExit) as failed:
             self.ship(newer, server=elf(b"omoba-server ru 2"))
-        self.assertIn("ROLLED_BACK to 0.45.0-ru-abc1234", str(failed.exception))
+        self.assertIn("restored the release pointer to 0.45.0-ru-abc1234", str(failed.exception))
+        self.assertIn("previous services did not become ready", str(failed.exception))
+        self.assertIn(self.fake.dumps[-1], str(failed.exception))
+        self.assertNotIn("ROLLED_BACK", str(failed.exception))
         self.assertEqual(os.readlink(self.fake.p(ru_host.CURRENT)), "releases/0.45.0-ru-abc1234")
+
+    def test_readiness_checks_the_running_account_api_binary(self):
+        self.ship()
+        release = f"{ru_host.RELEASES}/0.45.0-ru-abc1234"
+        self.assertTrue(self.fresh().server_answers(release))
+        pid = self.fake.unit("omoba-account-api-ru")["MainPID"]
+        executable = Path(self.fake.p(f"/proc/{pid}/exe"))
+        executable.unlink()
+        executable.symlink_to(self.fake.p(f"{ru_host.RELEASES}/old/omoba-account-api"))
+        self.assertEqual(self.fake.fetch("http://127.0.0.1:40550/health/ready"), 200)
+        self.assertFalse(self.fresh().server_answers(release))
 
     def test_a_failed_first_install_is_left_stopped_and_disabled(self):
         self.fake.fail_start.add("omoba-account-api-ru")

@@ -9,6 +9,27 @@ pub struct WebAccountApi {
     pub origin: String,
     client: Client,
 }
+
+/// Anonymous first-launch lookup, before a regional account or device key exists.
+pub fn discover_region() -> Option<shared::region::RegionId> {
+    #[derive(Deserialize)]
+    struct Suggestion {
+        region: Option<shared::region::RegionId>,
+    }
+    let contour = option_env!("OMOBA_DEFAULT_CONFIG_DIR_SUFFIX");
+    let endpoints = shared::region::RegionId::Ru.profile().endpoints(contour);
+    let base = trusted_url(&endpoints.account_api, false).ok()?;
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let response = client.get(base.join("v1/auth/region").ok()?).send().ok()?;
+    let response = bounded_get(response, 256).ok()?;
+    serde_json::from_slice::<Suggestion>(&response).ok()?.region
+}
+
 impl WebAccountApi {
     pub fn new(base: &str, origin: &str, insecure_local: bool) -> Result<Self, String> {
         if insecure_local && loopback_origin(base) != loopback_origin(origin) {
@@ -130,28 +151,20 @@ impl WebAccountApi {
     }
     /// A public read of at most `limit` bytes (no redirects, the same timeouts).
     pub(crate) fn get_bytes(&self, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+        self.get_from(&self.base, path, limit)
+    }
+    /// Reads a public route on the portal bound to this account region.
+    pub(crate) fn portal_bytes(&self, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+        let portal = self.origin.parse().map_err(|_| "Invalid player portal.")?;
+        self.get_from(&portal, path, limit)
+    }
+    fn get_from(&self, origin: &Url, path: &str, limit: usize) -> Result<Vec<u8>, String> {
         let response = self
             .client
-            .get(
-                self.base
-                    .join(path)
-                    .map_err(|_| "Invalid website endpoint.")?,
-            )
+            .get(origin.join(path).map_err(|_| "Invalid website endpoint.")?)
             .send()
             .map_err(|_| "Website service is unavailable. Try again.")?;
-        let status = response.status();
-        let mut bytes = Vec::new();
-        response
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Website response was interrupted.")?;
-        if bytes.len() > limit {
-            return Err("Website response is too large.".into());
-        }
-        if !status.is_success() {
-            return Err("Website service is unavailable. Try again.".into());
-        }
-        Ok(bytes)
+        bounded_get(response, limit)
     }
     pub fn lookup(&self, code: &str, public_key: &str) -> Result<WebPairChallenge, String> {
         #[derive(Deserialize)]
@@ -193,8 +206,32 @@ impl WebAccountApi {
         Ok(())
     }
 }
+
+/// Explicit opt-in for a desktop rehearsal with both regional services on loopback.
+pub fn local_account_rehearsal() -> bool {
+    !cfg!(any(target_os = "ios", target_os = "android"))
+        && std::env::var("OMOBA_ALLOW_INSECURE_LOCAL").as_deref() == Ok("1")
+        && ["OMOBA_ACCOUNT_API_URL", "OMOBA_PORTAL_ORIGIN"]
+            .into_iter()
+            .all(|name| std::env::var(name).is_ok_and(|value| loopback_origin(&value)))
+}
 // Packaged DEV account traffic has one trusted service/origin pair. Runtime
 // environment overrides must not send account proofs or device secrets to prod.
+fn bounded_get(response: reqwest::blocking::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if !response.status().is_success() {
+        return Err("Website service is unavailable. Try again.".into());
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Website response was interrupted.")?;
+    if bytes.len() > limit {
+        return Err("Website response is too large.".into());
+    }
+    Ok(bytes)
+}
+
 fn validate_contour_endpoints(
     contour: Option<&str>,
     base: &str,

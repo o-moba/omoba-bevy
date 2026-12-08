@@ -258,6 +258,51 @@ fn session_of(app: &App, token: &str) -> impl std::future::Future<Output = Sessi
 
 #[tokio::test]
 #[ignore = "requires isolated owner OMOBA_PORTAL_TEST_DATABASE_URL"]
+async fn player_can_create_from_the_game_and_then_complete_the_signed_device_binding() {
+    let app = app().await;
+    let user = vk_user();
+    let (key, pending, code) = game_request(&app).await;
+    let checked = social::vk_sign_in(&app, &callback(&format!("user-{user}")))
+        .await
+        .unwrap();
+    assert_eq!(checked["state"], "unlinked");
+    let body_for = |code: &str| body(json!({"code":code,"social_ticket":checked["social_ticket"]}));
+    assert!(
+        social::register_enrollment(&app, &body_for("U2U2U2U2"))
+            .await
+            .is_err()
+    );
+    let browser = social::register_enrollment(&app, &body_for(&code))
+        .await
+        .unwrap();
+    let profile = browser["profile"]["profile_id"].as_str().unwrap();
+    let session = session_of(&app, browser["session_token"].as_str().unwrap()).await;
+    assert!(
+        !app.career
+            .key_is_active(&public(&key), profile)
+            .await
+            .unwrap()
+    );
+    let proof = signed(&key, &pending, DeviceAction::Complete, Some(profile));
+    assert!(devices::complete(&app, &proof).await.is_err());
+    devices::approve(&app, &session, &body(json!({"enrollment_id":pending.enrollment_id,"public_key":pending.public_key,"profile_id":profile}))).await.unwrap();
+    let bound = devices::complete(&app, &proof).await.unwrap();
+    assert_eq!(bound["profile_id"], profile);
+    assert_eq!(bound["account_region"], shared::market::MARKET.key());
+    assert!(
+        app.career
+            .key_is_active(&public(&key), profile)
+            .await
+            .unwrap()
+    );
+    let repeat = social::vk_sign_in(&app, &callback(&format!("user-{user}")))
+        .await
+        .unwrap();
+    assert_eq!(repeat["profile"]["profile_id"], profile);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated owner OMOBA_PORTAL_TEST_DATABASE_URL"]
 async fn website_registration_links_to_the_game_profile_only_after_game_confirmation() {
     let app = app().await;
     let user = vk_user();

@@ -45,6 +45,37 @@ release-ru`) go to the RU host first: `make release-ru-publish` uploads them to
 `releases.json` with the status «Открытая бета»; `make release-ru-verify-downloads`
 checks what the RU portal lists ([RU downloads](../ops/vps/ru/README.md#downloads), LR-23).
 
+### One player client for Russia and the international market
+
+Build the production player packages once with `--market global`. Each package
+lets the player choose the account region on first launch. Both portals can
+distribute that same package. Build and deploy the lobby and Account API
+separately for each market using their own PostgreSQL databases.
+
+```sh
+python3 scripts/release.py build linux --market global
+python3 scripts/release.py build server --market ru
+python3 scripts/release.py build server --market global
+python3 scripts/release.py publish --market global
+python3 scripts/release.py publish --market ru --reuse-unified-client --rsync-target vds-ru:/opt/omoba-ru/downloads
+python3 scripts/release.py catalog --market global
+python3 scripts/release.py catalog --market ru
+python3 scripts/release.py verify-downloads --market ru --unified-with https://app.omoba.io/api/releases
+```
+
+The Linux command is an example. Build the platforms announced for the release
+before publishing. The RU upload reads the local global packages, verifies them
+against the international IPFS receipts, reads the RU download back over HTTPS,
+and records the same bytes and checksum in both catalogs. The RU public source
+tag must identify the same source revision as the unified client. Install each
+catalog on its own Account API before running `verify-downloads`. With
+`--unified-with` it checks the workspace release version in both catalogs and
+requires the platforms configured for each market. Use `--version` to check a
+different release explicitly. Steam and app stores use their own
+delivery channels. An existing Android RU APK with a different application ID
+is a separate installation. The existing RU account can be restored by signing
+in to its own region from the universal Android build.
+
 One-time setup on the Mac:
 
 ```sh

@@ -768,18 +768,35 @@ def env_problems(kind: str, text: str, example: str, expected_ip: str | None = N
     if any(token in (text or "").lower() for token in FORBIDDEN_TOKENS):
         problems.append("mentions hosted Supabase or the production project")
     if kind == "account-api":
-        problems += yookassa_problems(values)
+        problems += yookassa_problems(values) + regional_sign_in_problems(values)
     warnings += [f"{key} is not in {ENV_EXAMPLES[kind]}" for key in values
                  if key not in wanted and not optional_setting(kind, key)]
     return problems, warnings
 
 
 def optional_setting(kind: str, key: str) -> bool:
-    """A documented setting an env file may add (README.md, "Admission limits", LR-16;
-    "YooKassa", LR-67)."""
+    """A documented setting an env file may add to the bootstrap defaults."""
     if kind == "account-api":
-        return key in YOOKASSA_KEYS
+        return key in YOOKASSA_KEYS or key in REGIONAL_SIGN_IN_KEYS
     return kind == "lobby" and (key.startswith("OMOBA_LIMIT_") or key == "OMOBA_PROFILE_RETENTION_DAYS")
+
+
+SMTP_KEYS = ("OMOBA_SMTP_HOST", "OMOBA_SMTP_USER", "OMOBA_SMTP_PASSWORD", "OMOBA_SMTP_FROM")
+REGIONAL_SIGN_IN_KEYS = (*SMTP_KEYS, "OMOBA_SMTP_PORT", "OMOBA_AUTH_GEOIP_DB")
+
+
+def regional_sign_in_problems(values: dict) -> list[str]:
+    """Catch incomplete email settings before a restart. Report setting names only."""
+    problems = [f"{key} is still a placeholder" for key in REGIONAL_SIGN_IN_KEYS
+                if PLACEHOLDER in values.get(key, "")]
+    if any(values.get(key) for key in SMTP_KEYS):
+        missing = [key for key in SMTP_KEYS if not values.get(key)]
+        if missing:
+            problems.append("Email sign-in needs " + ", ".join(missing) + " too (all four or none)")
+        port = values.get("OMOBA_SMTP_PORT", "587")
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            problems.append("OMOBA_SMTP_PORT must be a TCP port from 1 to 65535")
+    return problems
 
 
 # The optional YooKassa shop of the Account API (LR-67, README.md "YooKassa"): the first
@@ -2505,11 +2522,12 @@ class Host:
             raise SystemExit(f"systemd-analyze verify {UNIT_FILES[kind]}: {(result.stderr or result.stdout).strip()}")
 
     def server_answers(self, directory: str) -> bool:
-        lobby = unit_name("lobby")
-        pid = self.main_pid(lobby)
-        return self.active(lobby) and self.active(unit_name("account-api")) and pid > 0 and \
-            self.exe(pid) == os.path.realpath(self.p(directory + "/omoba-server")) and \
-            ("0.0.0.0", LOBBY_PORT) in self.listeners("udp") and \
+        for kind, binary in (("lobby", "omoba-server"), ("account-api", "omoba-account-api")):
+            unit = unit_name(kind)
+            pid = self.main_pid(unit)
+            if not self.active(unit) or pid <= 0 or self.exe(pid) != os.path.realpath(self.p(f"{directory}/{binary}")):
+                return False
+        return ("0.0.0.0", LOBBY_PORT) in self.listeners("udp") and \
             self.fetch("http://%s:%d/health/ready" % ACCOUNT_API_ADDR) == 200
 
     def portal_answers(self) -> bool:
@@ -2574,7 +2592,10 @@ class Host:
                                  "(/health/ready) did not come up")
         except BaseException as error:
             rolled = self._rollback_server(previous, old_units, changed, was_active)
-            raise SystemExit(f"{mode} of {release} failed ({error}); {rolled}") from error
+            backup = (database or {}).get("backup") or {}
+            dump = backup.get("rollback_dump")
+            recovery = f"; pre-migration rollback dump: {dump}" if dump else ""
+            raise SystemExit(f"{mode} of {release} failed ({error}); {rolled}{recovery}") from error
         record = {"mode": mode, "kind": "server", "release": release, "previous": previous,
                   "sha256": files["omoba-server"], "account_api_sha256": files["omoba-account-api"],
                   "units_changed": changed, "database": database}
@@ -2599,7 +2620,9 @@ class Host:
         for kind in SERVER_KINDS:
             if was_active[kind]:
                 self.run(["systemctl", "start", unit_name(kind)], check=False)
-        return f"ROLLED_BACK to {previous}"
+        if all(was_active.values()) and self._wait(lambda: self.server_answers(f"{RELEASES}/{previous}"), 20):
+            return f"ROLLED_BACK to {previous}"
+        return f"restored the release pointer to {previous}, but the previous services did not become ready"
 
     def _install_portal_release(self, payload: dict, release: str) -> None:
         directory = f"{PORTAL_RELEASES}/{release}"

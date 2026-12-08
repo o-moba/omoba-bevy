@@ -29,7 +29,8 @@ mod seasons;
 
 const MIGRATION: &str = include_str!("../migrations/postgres/001_career.sql");
 /// Every core career schema version, in order; a runtime requires all of them.
-pub const SCHEMA_VERSIONS: [i32; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+pub const SCHEMA_VERSIONS: [i32; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+pub const DATABASE_REGION_MISMATCH: &str = "Career database belongs to another account region.";
 const RULESET: &str = "verdant-default-v1";
 pub(crate) const PUBLIC_CASUAL_RULESET: &str = "public-casual-v1";
 const MAX_JSON: usize = 1024 * 1024;
@@ -221,11 +222,25 @@ impl CareerStore {
         if versions != SCHEMA_VERSIONS {
             return Err("Unsupported career database schema version.".into());
         }
+        Self::verify_database_region(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
         let owner: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&pool)
             .await
             .map_err(|e| StoreError::from(e).to_string())?;
         Ok(Self { pool, owner })
+    }
+
+    async fn verify_database_region<'e>(db: impl sqlx::PgExecutor<'e>) -> StoreResult<()> {
+        let region: Option<String> =
+            sqlx::query_scalar("SELECT region FROM career_account_region WHERE singleton")
+                .fetch_optional(db)
+                .await?;
+        if region.as_deref() != Some(shared::market::MARKET.key()) {
+            return Err(DATABASE_REGION_MISMATCH.into());
+        }
+        Ok(())
     }
 
     async fn open_pool(database_url: &str) -> Result<PgPool, String> {
@@ -354,6 +369,18 @@ impl CareerStore {
             .execute(&mut *tx)
             .await?;
         }
+        if !versions.contains(&14) {
+            sqlx::raw_sql(include_str!(
+                "../migrations/postgres/014_account_region.sql"
+            ))
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("INSERT INTO career_account_region (region) VALUES ($1)")
+                .bind(shared::market::MARKET.key())
+                .execute(&mut *tx)
+                .await?;
+        }
+        Self::verify_database_region(&mut *tx).await?;
         tx.commit().await?;
         let owner: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&pool)

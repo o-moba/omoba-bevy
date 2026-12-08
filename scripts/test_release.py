@@ -842,7 +842,7 @@ class Markets(unittest.TestCase):
         self.assertFalse(markets.MARKETS["global"].server_bundle)
         self.assertEqual(release.linux_binaries(ru), ("client", "server"))
         self.assertEqual(release.build_targets("server", ru, {}), ["server"])
-        for flavor in (release.PROD, release.resolve_flavor("dev"), release.resolve_flavor("dev", market="ru")):
+        for flavor in (release.resolve_flavor("dev"), release.resolve_flavor("dev", market="ru")):
             with self.subTest(contour=flavor.contour, market=flavor.market), self.assertRaises(SystemExit):
                 release.build_targets("server", flavor, {})
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(release, "stage_common"):
@@ -871,9 +871,6 @@ class Markets(unittest.TestCase):
                                                       "client": root / "client"}):
                 with self.assertRaises(SystemExit):
                     release.stage_server_bundle(root / "bad", "0.45.0", ru, bad)
-            with self.assertRaises(SystemExit):
-                release.stage_server_bundle(root / "global", "0.45.0", release.PROD,
-                                            {"server": root / "server", "omoba-account-api": root / "account"})
             # build_server_bundle packs it beside, not among, the player packages.
             out = root / "dist/v0.45.0-ru"
             out.mkdir(parents=True)
@@ -888,6 +885,27 @@ class Markets(unittest.TestCase):
             self.assertIn("omoba-0.45.0-ru-server/omoba-account-api", names)
             self.assertIn(archive.name, (out / "server/SHA256SUMS.txt").read_text())
             self.assertEqual([p.name for p in out.iterdir()], ["server"])
+
+    def test_international_server_bundle_is_an_explicit_production_target(self):
+        self.assertEqual(release.build_targets("server", release.PROD, {}), ["server"])
+        self.assertEqual(release.server_bundle_name("0.45.0", "global"), "omoba-0.45.0-server-linux-x64.tar.gz")
+        readme = release.server_readme("0.45.0", release.PROD)
+        self.assertIn("OMOBA_MARKET=global", readme)
+        self.assertIn("ops/vps/README.md", readme)
+        self.assertNotIn("ru_host.py", readme)
+
+    def test_native_cargo_release_selects_only_the_shipped_executables(self):
+        from unittest import mock
+        names = ("server", "omoba-account-api")
+        artifacts = (*names, "migrate-career")
+        process = mock.Mock()
+        process.stdout = iter(json.dumps({"reason": "compiler-artifact", "target": {"name": name},
+                                         "executable": f"/out/{name}"}) for name in artifacts)
+        process.wait.return_value = 0
+        with mock.patch.object(release.subprocess, "Popen", return_value=process) as run:
+            self.assertEqual(release.cargo_release(names, {}), {name: Path(f"/out/{name}") for name in names})
+        self.assertEqual(run.call_args.args[0][-8:],
+                         ["-p", "server", "--bin", "server", "-p", "omoba-account-api", "--bin", "omoba-account-api"])
 
     def test_ru_build_all_plans_the_players_and_the_server_bundle(self):
         import contextlib
@@ -1307,6 +1325,92 @@ class Markets(unittest.TestCase):
                                                                    rsync_target=None, dry_run=True)), 0)
                 self.assertNotIn("download_host", json.loads(printed.getvalue()))
 
+    def test_ru_publish_reuses_the_unified_package_and_international_pin(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()) as printed:
+            base = Path(temporary)
+            source = release.dist_dir("0.45.0", base)
+            ru = release.dist_path("0.45.0", base, market="ru")
+            package = source / release.artifact_name("0.45.0", "linux")
+            package.write_bytes(b"the same client")
+            mirror = {"url": f"https://gateway.test/ipfs/cid/{package.name}", "file": package.name,
+                      "bytes": package.stat().st_size, "sha256": release.sha256(package)}
+            args = mock.Mock(out=base, contour="prod", market="ru", rsync_target="vds-ru:/downloads",
+                             dry_run=True, reuse_unified_client=True)
+            with mock.patch.object(release, "workspace_version", return_value="0.45.0"), \
+                    mock.patch.object(release, "ssh_hostname", return_value=None), \
+                    mock.patch.object(release, "pinata_pin", side_effect=AssertionError("repinned")), \
+                    mock.patch.object(release, "publish_to_host") as publish:
+                self.assertEqual(release.command_publish(args), 0)
+                plan = json.loads(printed.getvalue())
+                self.assertEqual(plan["would_pin"], [])
+                self.assertEqual(plan["reuse_unified_client"]["dist"], str(source))
+                self.assertEqual(plan["download_host"]["would_verify"],
+                                 [release.download_url("ru", "0.45.0", package.name)])
+                args.dry_run = False
+                with self.assertRaisesRegex(SystemExit, "publish the unified global packages first"):
+                    release.command_publish(args)
+                (source / "ipfs.json").write_text(json.dumps({"linux": {**mirror, "bytes": 1}}))
+                with self.assertRaisesRegex(SystemExit, "differs from the published global package"):
+                    release.command_publish(args)
+                publish.assert_not_called()
+                self.assertFalse(ru.exists())
+                (source / "ipfs.json").write_text(json.dumps({"linux": mirror}))
+                publish.return_value = {}
+                self.assertEqual(release.command_publish(args), 0)
+                publish.assert_called_once_with(ru, [package], "0.45.0", "ru", "vds-ru:/downloads",
+                                                package_market="global")
+                self.assertEqual(json.loads((ru / "ipfs.json").read_text()), {"linux": mirror})
+
+    def test_ru_download_catalog_detects_a_different_international_build(self):
+        from unittest import mock
+        entry = {"platform": "linux", "architecture": "x86_64", "version": "0.45.0", "channel": "direct",
+                 "region": "ru", "sha256": "a" * 64, "size_bytes": "15"}
+        ru = {"releases": [entry]}
+        global_entry = {**entry, "region": "global", "size_bytes": 15}
+        args = mock.Mock(market="ru", catalog="ru.json", unified_with="world.json", version="0.45.0")
+        for international, global_ready, differs in ((global_entry, True, False),
+                ({**global_entry, "sha256": "b" * 64}, True, True),
+                ({**global_entry, "version": "0.44.0"}, True, True), (global_entry, False, False)):
+            with mock.patch.object(release, "load_catalog", side_effect=[ru, {"releases": [international]}]), \
+                    mock.patch.object(release, "downloads_report", side_effect=[{"ready": True}, {"ready": global_ready}]), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(release.command_verify_downloads(args), int(differs or not global_ready))
+                self.assertEqual(bool(json.loads(printed.getvalue())["unified_with"]["differences"]), differs)
+
+    def test_matching_older_catalogs_do_not_pass_the_unified_release_check(self):
+        from unittest import mock
+        old = {"version": "0.46.0", "platform": "linux", "architecture": "x86_64", "channel": "direct",
+               "sha256": "a" * 64, "size_bytes": "15"}
+        ru = {"releases": [{**old, "region": "ru"}]}
+        international = {"releases": [{**old, "region": "global"}]}
+        args = mock.Mock(market="ru", catalog="ru.json", unified_with="world.json", version=None)
+        with mock.patch.object(release, "workspace_version", return_value="0.47.0"), \
+                mock.patch.object(release, "load_catalog", side_effect=[ru, international]), \
+                mock.patch.object(release, "https_digest") as digest, \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(release.command_verify_downloads(args), 1)
+        digest.assert_not_called()
+        report = json.loads(printed.getvalue())
+        self.assertEqual(report["version"], "0.47.0")
+        self.assertIn("linux", report["missing_platforms"])
+        self.assertIn("linux", report["unified_with"]["international"]["missing_platforms"])
+
+    def test_unavailable_international_catalog_still_reports_both_markets(self):
+        from unittest import mock
+        args = mock.Mock(market="ru", catalog="ru.json", unified_with="world.json", version="0.47.0")
+        with mock.patch.object(release, "load_catalog",
+                               side_effect=[{"releases": []}, OSError("HTTP Error 503")]), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(release.command_verify_downloads(args), 1)
+        report = json.loads(printed.getvalue())
+        self.assertEqual(report["catalog"], "ru.json")
+        self.assertNotIn("catalog_error", report)
+        international = report["unified_with"]["international"]
+        self.assertEqual(international["catalog"], "world.json")
+        self.assertEqual(international["catalog_error"], "HTTP Error 503")
+        self.assertFalse(international["ready"])
+
     def test_verify_downloads_checks_what_the_portal_lists_byte_for_byte(self):
         import markets
         ru = markets.MARKETS["ru"]
@@ -1400,6 +1504,19 @@ class Markets(unittest.TestCase):
         self.assertEqual(build.identity_for("dev", "ru"), ("space.ekza.omoba.dev", "OMOBA Dev"))
         self.assertEqual(build.identity_for(), ("space.ekza.omoba.beta", "Omoba Beta"))
         self.assertEqual(build.apk_name("0.45.0", "arm64", "prod", "ru"), "omoba-0.45.0-ru-android-arm64-debug.apk")
+        self.assertEqual(build.distribution_market("prod", None, None, "rustore"), "ru")
+        self.assertEqual(build.distribution_market("prod", None, None, "direct"), "global")
+        env = build.contour_env({"OMOBA_ACCOUNT_API_URL": "https://account.omoba.io",
+                                 "OMOBA_PORTAL_ORIGIN": "https://app.omoba.io"}, "prod", None, "ru", "rustore")
+        self.assertEqual(env["OMOBA_CHANNEL"], "rustore")
+        self.assertEqual(env["OMOBA_ACCOUNT_API_URL"], "https://account.omoba.ru")
+        self.assertEqual(env["OMOBA_PORTAL_ORIGIN"], "https://omoba.ru")
+        self.assertEqual(env["OMOBA_FEATURE_SUPPORTER"], "off")
+        self.assertIn("-ru-rustore-", build.apk_name("0.45.0", "arm64", "prod", "ru", "rustore"))
+        for contour, lobby, market in (("dev", None, "ru"), ("prod", "localhost:4000", "ru"),
+                                       ("prod", None, "global")):
+            with self.assertRaises(ValueError):
+                build.distribution_market(contour, lobby, market, "rustore")
         env = build.contour_env({"OMOBA_DEFAULT_CONFIG_DIR_SUFFIX": "x"}, "prod", None, "ru")
         self.assertEqual((env["OMOBA_MARKET"], env["OMOBA_DEFAULT_GAME_SERVER_ADDR"], env["OMOBA_PORTAL_ORIGIN"]),
                          ("ru", "lobby.omoba.ru:4000", "https://omoba.ru"))

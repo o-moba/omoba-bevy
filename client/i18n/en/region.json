@@ -1,5 +1,6 @@
 {
   "region.title": "Your account region",
+  "region.suggested": "Region suggested from your IP. Confirm it or choose another.",
   "region.ru": "Russia",
   "region.global": "International",
   "region.separate_accounts": "Each region has its own account, friends and progress. The server is selected automatically for your account.",

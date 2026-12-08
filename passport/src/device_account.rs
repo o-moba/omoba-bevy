@@ -4,6 +4,7 @@ use shared::device_account::{
     AccountProtection, DeviceAction, DeviceEnrollmentStatus, SignedDeviceEnrollment,
     SignedNativeRecoveryRequest, SignedSocialLink,
 };
+use shared::region::{SignInMethod, SignInOptions};
 
 pub struct DeviceAccountApi {
     inner: WebAccountApi,
@@ -16,6 +17,14 @@ impl DeviceAccountApi {
     }
     pub fn origin(&self) -> &str {
         &self.inner.origin
+    }
+    pub fn sign_in_methods(&self) -> Result<Vec<SignInMethod>, String> {
+        let region = shared::region::active()
+            .ok_or("No account region selected.")?
+            .id;
+        // The portal checks the Account API and its own provider configuration.
+        let body = self.inner.portal_bytes("api/auth/methods", 1024)?;
+        methods_in_region(&body, region)
     }
     pub fn send(&self, proof: &SignedDeviceEnrollment) -> Result<DeviceEnrollmentStatus, String> {
         let now = std::time::SystemTime::now()
@@ -81,14 +90,46 @@ impl DeviceAccountApi {
     }
     /// Start VK's browser flow and return to this specific device enrollment.
     pub fn vk_sign_in_url(&self, code: &str) -> Result<String, String> {
-        let return_to = connection_path(code)?;
-        reqwest::Url::parse_with_params(
-            &format!("{}/api/auth/vk/start", self.origin()),
+        provider_sign_in_url(self.origin(), code, SignInMethod::Vk)
+    }
+}
+
+fn methods_in_region(
+    body: &[u8],
+    region: shared::region::RegionId,
+) -> Result<Vec<SignInMethod>, String> {
+    let options: SignInOptions =
+        serde_json::from_slice(body).map_err(|_| "Invalid account sign-in options.")?;
+    if options.account_region != Some(region) {
+        return Ok(Vec::new());
+    }
+    Ok(options
+        .methods
+        .into_iter()
+        .filter(|method| method.allowed_in(region))
+        .collect())
+}
+
+pub fn provider_sign_in_url(
+    origin: &str,
+    code: &str,
+    method: SignInMethod,
+) -> Result<String, String> {
+    let return_to = connection_path(code)?;
+    let result = match method {
+        SignInMethod::Vk => reqwest::Url::parse_with_params(
+            &format!("{origin}/api/auth/vk/start"),
             [("method", "vkid"), ("returnTo", return_to.as_str())],
-        )
+        ),
+        SignInMethod::Google => reqwest::Url::parse_with_params(
+            &format!("{origin}/api/auth/google/start"),
+            [("returnTo", return_to.as_str())],
+        ),
+        SignInMethod::Email => reqwest::Url::parse(&format!("{origin}{return_to}&method=email")),
+    };
+    result
         .map(String::from)
         .map_err(|_| "Invalid portal origin.".into())
-    }
 }
 
 /// `{portal}/connect?code=CODE` for an eight-character enrollment code.
@@ -109,6 +150,36 @@ fn connection_path(code: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_native_picker_only_offers_methods_from_its_regional_portal() {
+        use super::{SignInMethod, methods_in_region};
+        use shared::region::RegionId;
+        let portal = br#"{"account_region":"ru","methods":["vk","email","google"]}"#;
+        assert_eq!(
+            methods_in_region(portal, RegionId::Ru).unwrap(),
+            [SignInMethod::Vk, SignInMethod::Email]
+        );
+        assert!(
+            methods_in_region(portal, RegionId::Global)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn new_providers_keep_the_enrollment_and_use_the_configured_portal() {
+        use super::{SignInMethod, provider_sign_in_url};
+        let origin = "https://app.omoba.io";
+        assert_eq!(
+            provider_sign_in_url(origin, "ABCD2345", SignInMethod::Google).unwrap(),
+            "https://app.omoba.io/api/auth/google/start?returnTo=%2Fconnect%3Fcode%3DABCD2345"
+        );
+        assert_eq!(
+            provider_sign_in_url(origin, "ABCD2345", SignInMethod::Email).unwrap(),
+            "https://app.omoba.io/connect?code=ABCD2345&method=email"
+        );
+        assert!(provider_sign_in_url(origin, "ABCD&123", SignInMethod::Email).is_err());
+    }
     #[test]
     fn vk_redirect_returns_to_the_same_enrollment() {
         let api = super::DeviceAccountApi {

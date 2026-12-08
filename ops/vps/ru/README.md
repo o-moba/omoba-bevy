@@ -34,7 +34,7 @@ Everything below runs on this one host; only Caddy listens publicly for HTTP.
 
 | Caller | Reaches | How | Client address the Account API sees |
 | --- | --- | --- | --- |
-| Game (native signed routes) | `https://account.omoba.ru` → Caddy → `127.0.0.1:40550` | `@native` allowlist and health only; every other route answers 403 | `X-Real-IP`, overwritten by Caddy with the game's address |
+| Game (native signed routes and public discovery) | `https://account.omoba.ru` → Caddy → `127.0.0.1:40550` | Native allowlist, health, region suggestion, sign-in methods and release catalog | `X-Real-IP`, overwritten by Caddy with the game's address |
 | YooKassa (HTTP notifications) | `https://account.omoba.ru/v1/supporter/yookassa/notifications` → Caddy → `127.0.0.1:40550` | its own `@yookassa` handle: that one POST path ([YooKassa](#yookassa)) | `X-Real-IP`, overwritten by Caddy with YooKassa's address |
 | Browser | `https://omoba.ru` → Caddy → portal `127.0.0.1:3010` | the whole portal | — (Caddy overwrites `X-Real-IP` with the browser's address) |
 | Browser, game update button | `https://omoba.ru/downloads/<tag>/<package>` → Caddy `file_server` on `/opt/omoba-ru/downloads` | the packages only, no listing ([Downloads](#downloads)) | — (static files; Caddy logs the request, shortened) |
@@ -164,9 +164,10 @@ the kit files it names.
    `--local-backup-only` takes only the rollback dump); then it runs
    `omoba-account-api migrate` under a temporary, expiring
    owner login, applies `account-api/ops/grants.sql`, switches `current`, installs
-   changed units, enables and restarts both services and checks UDP 4000, the
-   lobby's executable and `/health/ready`. Any failure rolls back to the previous
-   release. Shipping the running release again is a no-op.
+   changed units, enables and restarts both services, and checks their executables,
+   UDP 4000 and `/health/ready`. If startup fails, the tool restores the previous
+   release pointer and checks recovery. The error includes the rollback dump when a
+   schema migration took place. Shipping the running release again is a no-op.
 3. **Portal** (see [Portal bundle](#portal-bundle)):
    ```sh
    python3 ops/vps/ru/ru_host.py portal-bundle --web ../omoba-web
@@ -177,6 +178,15 @@ the kit files it names.
    when nothing is missing) and once per new host `reboot-check --apply`.
 
 Each change is appended to `/opt/omoba-ru/deployments.jsonl`.
+
+For regional sign-in, provision the Country GeoIP file and fill the SMTP settings in
+`/opt/omoba-ru/account-api.env` using the existing RU mail setup. Retain the current
+`OMOBA_SOCIAL_SECRET`, `OMOBA_PORTAL_SECRET` and VK app ID across the upgrade so existing
+VK-linked accounts stay reachable. Update the Caddy kit with the Account API and portal
+deployments. With the new services up, check `/v1/auth/region`, `/v1/auth/methods` and
+the portal's `/api/auth/methods` from a Russian network. The public probes and a live
+existing-account sign-in cover different parts of the rollout. See the
+[Account API runbook](../../../account-api/README.md#regional-sign-in-portal-schema-12).
 
 ### Upgrades and live matches
 
@@ -381,7 +391,7 @@ overflow that budget; SQL/lease/probe/health work continues while output is full
 Actual completion payload, request sequence and flush generation/success survive
 the pause. Dropped recipients abandon delivery; durable SQL/outboxes remain the
 authority. Shutdown keeps polling before accepting a flush barrier. The preflight
-checks required schema13, a writable primary and actual runtime permissions before
+checks the required career schema, a writable primary and actual runtime permissions before
 player requests; a listening port is not sufficient. Its10s background probe has
 a2s deadline. Missing/stale reports also reveal failure to write operational state
 or a stalled worker. The report is atomic, disposable and does not add an fsync
@@ -893,6 +903,10 @@ personal data the privacy policy names (LR-04).
 still staged and restarts; it runs no migration, so an older server only works on a
 schema it understands. To undo a migration, restore the rollback dump taken by that
 ship, `/var/backups/omoba-ru/omoba_ru-before-<release>-<UTC>.dump` (the newest three
-are kept; older ones are in the off-host sets), with the lobby and the Account API
-stopped: `runuser -u postgres -- pg_restore --clean --if-exists -d omoba_ru < <dump>`.
-Never drop the database or delete match directories.
+are kept and older ones are in the off-host sets). Stop the lobby, Account API and
+portal, then restore into an empty database with the original owner, encoding and
+collation. Verify the previous release against the restored database before swapping
+it into the `omoba_ru` slot. Preserve the upgraded database under a separate name
+so writes since the backup remain available. An in-place `pg_restore --clean`
+only drops objects listed in the dump, so tables introduced by the upgrade can
+survive that operation. Keep the match directories.

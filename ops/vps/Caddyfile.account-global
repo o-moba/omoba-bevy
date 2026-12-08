@@ -1,0 +1,55 @@
+# Import on the international Account API host. The portal and Caddy receive the
+# same dedicated 64-hex OMOBA_ACCOUNT_INGRESS_KEY. Only this authenticated proxy
+# route carries the IP supplied by the portal's trusted edge to the loopback API.
+account.omoba.io {
+    header X-Robots-Tag "noindex, nofollow"
+    header X-Content-Type-Options nosniff
+    request_body {
+        max_size 64KB
+    }
+    @native {
+        method POST
+        path /v1/auth/pairings/lookup /v1/auth/pairings/approve /v1/auth/pairings/deny /v1/auth/devices/create /v1/auth/devices/status /v1/auth/devices/recover /v1/auth/devices/complete /v1/auth/devices/recovery-codes /v1/auth/social/link /v1/supporter/native
+    }
+    @portal {
+        path /v1/* /v1
+        expression `header({'X-Omoba-Portal-Key': '{$OMOBA_ACCOUNT_INGRESS_KEY:unset}'}) && header_regexp('X-Omoba-Portal-Key', '^[0-9a-f]{64}$') && header({'X-Real-IP': '*'})`
+    }
+    @discovery {
+        method GET
+        path /v1/auth/region /v1/auth/methods /v1/releases
+    }
+    @health {
+        method GET
+        path /health/live /health/ready
+    }
+    # Keep routing order explicit: the portal also reads /v1/auth/methods and
+    # that request must use the player's address for the region check.
+    route {
+        handle @portal {
+            reverse_proxy 127.0.0.1:40550 {
+                header_up -X-Omoba-Portal-Key
+            }
+        }
+        handle @native {
+            reverse_proxy 127.0.0.1:40550 {
+                header_up X-Real-IP {remote_host}
+                header_up -X-Omoba-Portal-Key
+            }
+        }
+        handle @discovery {
+            reverse_proxy 127.0.0.1:40550 {
+                header_up X-Real-IP {remote_host}
+                header_up -X-Omoba-Portal-Key
+            }
+        }
+        handle @health {
+            reverse_proxy 127.0.0.1:40550 {
+                header_up -X-Omoba-Portal-Key
+            }
+        }
+        handle {
+            respond "Forbidden" 403
+        }
+    }
+}
