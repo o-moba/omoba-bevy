@@ -14,7 +14,7 @@ pub(crate) fn switch_pending() -> bool {
     SWITCH_PENDING.load(Ordering::Acquire)
 }
 pub(crate) fn selectable() -> bool {
-    option_env!("OMOBA_MARKET") != Some("ru")
+    option_env!("OMOBA_MARKET") != Some("ru") && !shared::region::rustore_build()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +112,7 @@ pub(crate) fn choose(saved: Option<&Selection>, legacy: &[RegionId]) -> Option<R
 pub(crate) fn install() {
     let file = path();
     let saved = file.as_deref().and_then(read);
-    let locked = if option_env!("OMOBA_MARKET") == Some("ru") {
+    let locked = if !selectable() {
         Some(RegionId::Ru)
     } else {
         None

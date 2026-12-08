@@ -54,7 +54,7 @@ class ManifestTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
-    SHELL = {"PATH": "/bin", "OMOBA_DEFAULT_REGISTRY_URL": "https://registry.ekza.io",
+    SHELL = {"PATH": "/bin", "OMOBA_CHANNEL": "rustore", "OMOBA_DEFAULT_REGISTRY_URL": "https://registry.ekza.io",
              "OMOBA_DEFAULT_CONFIG_DIR_SUFFIX": "stale", "OMOBA_DEFAULT_SOMETHING": "x",
              "EKZA_DEV_HTTP_HOST": "192.168.1.71",
              "OMOBA_ACCOUNT_API_URL": "https://account.omoba.io",

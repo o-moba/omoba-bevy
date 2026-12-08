@@ -28,6 +28,7 @@ NATIVE = (
     '/v1/auth/pairings/deny', '/v1/auth/devices/create',
     '/v1/auth/devices/status', '/v1/auth/devices/recover',
     '/v1/auth/devices/complete', '/v1/auth/devices/recovery-codes',
+    '/v1/auth/devices/recovery-codes', '/v1/auth/social/link',
     '/v1/supporter/native',
 )
 
@@ -111,11 +112,31 @@ def fragment(key):
         path /v1/*
         header X-Omoba-Portal-Key {key}
     }}
+    @portal_forwarded {{
+        path /v1/*
+        header X-Omoba-Portal-Key {key}
+        header X-Real-IP *
+    }}
+    @discovery {{
+        method GET
+        path /v1/auth/region /v1/auth/methods /v1/releases
+    }}
     @health {{
         method GET
         path /health/live /health/ready
     }}
     handle @native {{
+        reverse_proxy 127.0.0.1:40550 {{
+            header_up X-Real-IP {{remote_host}}
+            header_up -X-Omoba-Portal-Key
+        }}
+    }}
+    handle @portal_forwarded {{
+        reverse_proxy 127.0.0.1:40550 {{
+            header_up -X-Omoba-Portal-Key
+        }}
+    }}
+    handle @discovery {{
         reverse_proxy 127.0.0.1:40550 {{
             header_up X-Real-IP {{remote_host}}
             header_up -X-Omoba-Portal-Key

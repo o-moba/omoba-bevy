@@ -106,9 +106,7 @@ class Market:
 
     @property
     def server_bundle(self) -> bool:
-        """Whether the market runs its own servers (lobby and Account API, ops/vps/ru): they ship
-        as a separate server bundle (`release.py build server`, LR-22), never inside a player
-        package."""
+        """Whether `build all` also produces a separately shipped server bundle."""
         return self.account_api is not None
 
     @property

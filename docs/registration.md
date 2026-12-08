@@ -5,6 +5,40 @@ create a profile before a game device exists; an existing game's progress is
 linked only after that game signs an explicit confirmation. There is no automatic
 profile merge and no discovery by submitting credentials to both regional backends.
 
+## RuStore Android build
+
+```sh
+python3 mobile/android/build.py --channel rustore --version-code 1 --unsigned
+```
+
+This channel uses the production Russian market, lobby and account portal.
+The Android application ID is the existing Russian ID `space.ekza.omoba.ru`.
+Sign the resulting `omoba-rustore-unsigned.apk` with the distribution key for
+that listing. Use a version code greater than the last uploaded build.
+The same command with `--check` reports the local toolchain.
+The build rejects a different market, a dev contour or a lobby override.
+
+After the first acceptance of the Russian documents, the game offers VK ID
+and email when the Russian Account API and portal advertise those options.
+Email authorization uses the system browser and the standard signed device
+approval. The ordinary Android build still offers both account regions.
+
+## Russian email accounts
+
+The email address is the login. For a new password, request the email code,
+then enter that eight-digit code and a password of at least 15 characters.
+An existing email-code account can set its first password after another email
+confirmation and keeps its profile. An existing password remains valid after
+a repeated registration. Players can also use an email code to sign in.
+
+Run Account API migration 013 and apply `account-api/ops/grants.sql` before
+deploying the portal. Apply the migration separately to each updated Account API
+database. The Russian Account API uses the existing
+`OMOBA_SMTP_HOST`, `OMOBA_SMTP_USER`, `OMOBA_SMTP_PASSWORD` and
+`OMOBA_SMTP_FROM` STARTTLS configuration. The codes expire in five minutes and
+are single-use. Delivery and verification share the existing IP and recipient
+rate limits. Password hashes are confined to the Russian database.
+
 ## Website first
 
 The RU portal also embeds VK ID OneTap for the owner's app `54863720`.

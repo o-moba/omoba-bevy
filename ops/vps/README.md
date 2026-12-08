@@ -2,7 +2,7 @@
 
 Target: `ssh vds-eternal`, 77.246.105.57, Linux x86_64. Native clients enter UDP4000; the lobby assigns UDP41000–41001. This is the OMOBA lobby, separate from Ekza Space TCP3001 and Studio HTTPS. Initial cap: two matches, ten slots per match; solo bot play also consumes a room. This cap is an operating limit, not a load SLA.
 
-Build **only** Linux `server` and `omoba-account-api` with pinned Rust 1.97.1 and `--release --locked`. The latter runs the existing career+portal schema migrations, not a public HTTP service. Server has no renderer and does not need avatar model files on disk: shipped manifests are embedded, approved hosted assets are checked through the Registry.
+Build the Linux `server` and `omoba-account-api` with pinned Rust 1.97.1 and `--release --locked`. Run the latter with `migrate` for schema upgrades. The lobby has no renderer and does not need avatar model files on disk: shipped manifests are embedded, approved hosted assets are checked through the Registry.
 
 Deployment layout:
 - `/opt/omoba/releases/<source>/`: immutable binaries and source identity.
@@ -18,6 +18,34 @@ Checks: `systemctl status omoba-lobby`, `journalctl -u omoba-lobby`, `systemctl 
 Rollback: stop `omoba-lobby`, point `current` at the previous compatible release, start again. Never delete live match directories or drop the database. First deployment has no prior OMOBA service: rollback means stopping/disabling this service and leaving durable state for inspection. Studio/API are unaffected. Back up the dedicated database and match/outbox state before schema changes; current deployment creates a fresh database only.
 
 Client: production builds connect to the compiled lobby (77.246.105.57:4000 unless a release passes `--server`) and have no server picker; a desktop `GAME_SERVER_ADDR` overrides it for developers. Dev-contour builds (the OMOBA Dev app) choose Dev, Local or Custom in their Connection panel ([docs/connection-profiles.md](../../docs/connection-profiles.md)). Market builds compile their own lobby ([docs/markets.md](../../docs/markets.md)). Temporary worker endpoints never replace the lobby.
+
+## International Account API
+
+Build the international lobby and Account API with `python3 scripts/release.py build server --market global`.
+The archive and checksum land under `dist/v<version>/server/`. The RU bundle is a separate
+`python3 scripts/release.py build server --market ru` build.
+
+1. Stage the two binaries from the international archive under `/opt/omoba/releases/<revision>/`.
+   Install `omoba-server` as `server`, the filename the existing lobby unit uses.
+2. Back up the international database. Run `omoba-account-api migrate` from the staged release
+   with the migration role. Apply the database grants in the
+   [Account API runbook](../../account-api/README.md#regional-sign-in-portal-schema-12).
+   The lobby and the Account API use their respective runtime roles on that same database.
+3. Use [account-api.env.example](account-api.env.example) for the Account API's root-only
+   `/opt/omoba/account-api.env`. Set the international database URL, independently generated
+   secrets, the Country GeoIP database path and the approved Google and SMTP credentials.
+   Create the unprivileged `omoba-account` service user and group and install
+   [omoba-account-api.service](omoba-account-api.service). The database and GeoIP files stay
+   on the server. Switch `/opt/omoba/current` to the staged release and start the services.
+4. Point `account.omoba.io` to the international host's TLS ingress and import
+   [Caddyfile.account-global](Caddyfile.account-global). Set `OMOBA_ACCOUNT_INGRESS_KEY` from a
+   root-only systemd environment file on the Caddy service and set the same value in the
+   international portal. Validate the Caddy configuration with that environment before
+   reloading. The key authenticates the portal's forwarded client address to the ingress.
+5. Check `/health/ready` returns `X-Omoba-Account-Region: global` before enabling accounts on
+   `app.omoba.io`. After both regional portals are deployed, run `scripts/check_regional_sign_in.py`
+   from Russian and international networks. Complete the live provider and device tests in the
+   Account API runbook before announcing the client.
 
 ## DEV contour (separate VPS)
 

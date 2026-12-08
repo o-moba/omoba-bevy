@@ -1,6 +1,6 @@
 # RU ingress (Caddy, automatic HTTPS). The portal runs on this host and calls the
 # Account API directly on 127.0.0.1:40550 (README.md, "Topology"), so account.omoba.ru
-# serves only the game's native routes, YooKassa's webhook and health; every other
+# serves the game's native routes, auth discovery, YooKassa's webhook and health; other
 # Account API route answers 403 here and needs no portal key. Both proxies OVERWRITE
 # X-Real-IP with the connecting client: the Account API and the portal trust it only
 # because of that (OMOBA_TRUST_LOOPBACK_PROXY=1 on both).
@@ -23,6 +23,15 @@ account.omoba.ru {
     @health {
         method GET
         path /health/live /health/ready
+    }
+    @auth_region {
+        method GET
+        path /v1/auth/region /v1/auth/methods /v1/releases
+    }
+    handle @auth_region {
+        reverse_proxy 127.0.0.1:40550 {
+            header_up X-Real-IP {remote_host}
+        }
     }
     handle @native {
         reverse_proxy 127.0.0.1:40550 {

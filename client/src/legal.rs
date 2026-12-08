@@ -71,11 +71,16 @@ pub(crate) struct Acceptance {
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LegalAccepted;
 
+#[derive(Message)]
+pub(crate) struct FirstAccountRegionConfirmed;
+
 /// The legal state of this run.
 #[derive(Resource)]
 pub(crate) struct LegalConsent {
     region: Region,
     choosing_region: bool,
+    region_chosen_by_player: bool,
+    region_suggested: bool,
     restart_required: bool,
     redraw: bool,
     region_error: bool,
@@ -120,6 +125,8 @@ impl LegalConsent {
         Self {
             region,
             choosing_region: false,
+            region_chosen_by_player: false,
+            region_suggested: false,
             restart_required: false,
             redraw: false,
             region_error: false,
@@ -213,7 +220,25 @@ impl LegalConsent {
 
     pub(crate) fn open_region_choice(&mut self) {
         self.choosing_region = true;
+        self.region_suggested = false;
         self.checked = false;
+        self.redraw = true;
+    }
+
+    fn preview_region(&mut self, id: crate::account_region::RegionId) {
+        let legal = id.market().legal();
+        self.region = Region {
+            id: id.key(),
+            legal,
+        };
+        self.file = (self.directory)(id).map(|base| base.join(ACCEPTANCE_FILE));
+        self.accepted = self
+            .file
+            .as_deref()
+            .and_then(read_record)
+            .filter(|r| r.region == id.key() && Some(r.doc_version.as_str()) == legal.version);
+        self.checked = false;
+        self.region_error = false;
         self.redraw = true;
     }
 
@@ -359,16 +384,66 @@ impl Plugin for LegalPlugin {
         }
         app.add_message::<AppExit>()
             .add_message::<LegalAccepted>()
+            .add_message::<FirstAccountRegionConfirmed>()
             .add_ui_action::<LegalAction>()
             .register_modal::<LegalConsent>(ModalId::Legal, LegalConsent::card_open)
-            .add_systems(Startup, spawn_card)
+            .add_systems(Startup, (spawn_card, request_region_suggestion))
             .add_systems(
                 Update,
-                (legal_actions, rebuild_region_card, sync_legal_ui)
+                (
+                    legal_actions,
+                    apply_region_suggestion,
+                    rebuild_region_card,
+                    sync_legal_ui,
+                )
                     .chain()
                     .after(UiSet::Dispatch)
                     .before(UiSet::Paint),
             );
+    }
+}
+
+#[derive(Resource)]
+struct RegionSuggestion(
+    std::sync::Mutex<std::sync::mpsc::Receiver<Option<crate::account_region::RegionId>>>,
+);
+
+fn request_region_suggestion(mut commands: Commands, consent: Res<LegalConsent>) {
+    if cfg!(test)
+        || !consent.choosing_region
+        || shared::region::active().is_some()
+        || std::env::var("OMOBA_OFFLINE_PRACTICE").as_deref() == Ok("1")
+        || crate::connection_profile::desktop_override("GAME_SERVER_ADDR").is_some()
+    {
+        return;
+    }
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(omoba_passport::web_account::discover_region());
+    });
+    commands.insert_resource(RegionSuggestion(std::sync::Mutex::new(receive)));
+}
+
+fn apply_region_suggestion(
+    mut commands: Commands,
+    suggestion: Option<Res<RegionSuggestion>>,
+    mut consent: ResMut<LegalConsent>,
+) {
+    let Some(suggestion) = suggestion else { return };
+    use std::sync::mpsc::TryRecvError;
+    let value = match suggestion.0.lock().unwrap().try_recv() {
+        Ok(value) => value,
+        Err(TryRecvError::Disconnected) => None,
+        Err(TryRecvError::Empty) => return,
+    };
+    commands.remove_resource::<RegionSuggestion>();
+    if consent.choosing_region
+        && !consent.region_chosen_by_player
+        && shared::region::active().is_none()
+        && let Some(region) = value
+    {
+        consent.preview_region(region);
+        consent.region_suggested = true;
     }
 }
 
@@ -599,6 +674,12 @@ fn spawn_card(
                                     );
                                 }
                             });
+                            if consent.region_suggested {
+                                body.spawn((
+                                    caption(Localized::new("region.suggested")),
+                                    Name::new("AccountRegionSuggestion"),
+                                ));
+                            }
                             body.spawn((
                                 caption(Localized::new("region.separate_accounts")),
                                 Name::new("AccountRegionNotice"),
@@ -796,6 +877,7 @@ fn legal_actions(
     mut consent: ResMut<LegalConsent>,
     mut locale: Option<ResMut<Locale>>,
     mut accepted: MessageWriter<LegalAccepted>,
+    mut first_region: MessageWriter<FirstAccountRegionConfirmed>,
     mut exit: MessageWriter<AppExit>,
 ) {
     for Activated { action, .. } in activated.read() {
@@ -823,18 +905,9 @@ fn legal_actions(
                 if !consent.choosing_region {
                     continue;
                 }
-                consent.region = Region {
-                    id: id.key(),
-                    legal: id.market().legal(),
-                };
-                consent.file = (consent.directory)(id).map(|base| base.join(ACCEPTANCE_FILE));
-                consent.accepted = consent.file.as_deref().and_then(read_record).filter(|r| {
-                    r.region == id.key()
-                        && Some(r.doc_version.as_str()) == id.market().legal().version
-                });
-                consent.checked = false;
-                consent.region_error = false;
-                consent.redraw = true;
+                consent.region_chosen_by_player = true;
+                consent.region_suggested = false;
+                consent.preview_region(id);
             }
             LegalAction::ToggleAccept => {
                 if consent.card_open() {
@@ -842,8 +915,13 @@ fn legal_actions(
                 }
             }
             LegalAction::Continue => {
+                let first = (consent.choosing_region && shared::region::active().is_none())
+                    || (shared::region::rustore_build() && !consent.accepted());
                 if consent.accept() {
                     accepted.write(LegalAccepted);
+                    if first {
+                        first_region.write(FirstAccountRegionConfirmed);
+                    }
                 }
             }
             LegalAction::CycleLanguage => {
@@ -1127,6 +1205,67 @@ mod tests {
         assert!(!continue_disabled(&mut app));
         assert!(harness::find(app.world_mut(), "LegalAccept").is_none());
         assert!(!app.world().resource::<LegalConsent>().accepted());
+    }
+
+    #[test]
+    fn geoip_suggestion_previews_ru_but_keeps_the_first_launch_gate_closed() {
+        let mut consent = LegalConsent::for_test(
+            Region {
+                id: "global",
+                legal: Market::Global.legal(),
+            },
+            None,
+        );
+        consent.choosing_region = true;
+        let mut app = card_app(consent);
+        let (send, receive) = std::sync::mpsc::channel();
+        app.insert_resource(RegionSuggestion(std::sync::Mutex::new(receive)));
+        send.send(Some(crate::account_region::RegionId::Ru))
+            .unwrap();
+
+        app.update();
+        app.update();
+        let consent = app.world().resource::<LegalConsent>();
+        assert_eq!(consent.region.id, "ru");
+        assert!(!consent.accepted());
+        assert!(text_of(&mut app, "AccountRegionSuggestion").is_some());
+        assert!(harness::find(app.world_mut(), "LegalAccept").is_some());
+        assert!(continue_disabled(&mut app));
+    }
+
+    #[test]
+    fn geoip_suggestion_never_overrides_an_explicit_region_choice() {
+        let mut consent = LegalConsent::for_test(
+            Region {
+                id: "global",
+                legal: Market::Global.legal(),
+            },
+            None,
+        );
+        consent.choosing_region = true;
+        let mut app = card_app(consent);
+        let (send, receive) = std::sync::mpsc::channel();
+        app.insert_resource(RegionSuggestion(std::sync::Mutex::new(receive)));
+        app.update();
+        app.update();
+
+        harness::press(app.world_mut(), "AccountRegion-global");
+        app.update();
+        assert!(
+            app.world()
+                .resource::<LegalConsent>()
+                .region_chosen_by_player
+        );
+        send.send(Some(crate::account_region::RegionId::Ru))
+            .unwrap();
+
+        app.update();
+        app.update();
+        let consent = app.world().resource::<LegalConsent>();
+        assert_eq!(consent.region.id, "global");
+        assert!(!consent.region_suggested);
+        assert!(text_of(&mut app, "AccountRegionSuggestion").is_none());
+        assert!(!continue_disabled(&mut app));
     }
 
     #[test]

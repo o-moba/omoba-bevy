@@ -10,6 +10,39 @@ pub enum RegionId {
     Global,
     Ru,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInMethod {
+    Vk,
+    Google,
+    Email,
+}
+
+impl SignInMethod {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Vk => "vk",
+            Self::Google => "google",
+            Self::Email => "email",
+        }
+    }
+
+    pub const fn allowed_in(self, region: RegionId) -> bool {
+        matches!(
+            (self, region),
+            (Self::Vk, RegionId::Ru) | (Self::Google, RegionId::Global) | (Self::Email, _)
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SignInOptions {
+    pub account_region: Option<RegionId>,
+    pub methods: Vec<SignInMethod>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub email_password: bool,
+}
 impl RegionId {
     pub const ALL: [Self; 2] = [Self::Global, Self::Ru];
     pub const fn key(self) -> &'static str {
@@ -112,6 +145,9 @@ pub fn active() -> Option<&'static RegionProfile> {
 /// Compatibility for regional server processes and callers outside the client.
 pub fn market() -> Market {
     active().map_or(crate::market::MARKET, |r| r.id.market())
+}
+pub fn rustore_build() -> bool {
+    cfg!(target_os = "android") && option_env!("OMOBA_CHANNEL") == Some("rustore")
 }
 pub fn features() -> Features {
     features_for(market())
