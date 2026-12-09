@@ -1,5 +1,12 @@
 # Asset Attribution
 
+## IP geolocation data
+
+[IP Geolocation by DB-IP](https://db-ip.com) is used when an Account API is
+configured with the [DB-IP Country Lite database](https://db-ip.com/db/lite.php).
+DB-IP distributes the database under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+
 Assets bundled in this repository and their licenses. See [LICENSING.md](LICENSING.md)
 for the source/content boundary; existing specific asset notices take precedence.
 

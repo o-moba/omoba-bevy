@@ -142,8 +142,11 @@ and the international portal the same dedicated 64-hex `OMOBA_ACCOUNT_INGRESS_KE
 The API itself binds to loopback. Keep that key separate from provider and
 database credentials. The RU portal and API keep their same-host topology.
 
-For IP-based suggestion, set `OMOBA_AUTH_GEOIP_DB` to a maintained GeoIP2 or
-GeoLite2 Country `.mmdb` on the Account API hosts. The process reads the file at
+For IP-based suggestion, set `OMOBA_AUTH_GEOIP_DB` to a maintained GeoIP2
+Country, GeoLite2 Country or [DB-IP Country Lite](https://db-ip.com/db/lite.php)
+`.mmdb` on the Account API hosts. For DB-IP Country Lite, retain the
+[DB-IP attribution](../ATTRIBUTION.md#ip-geolocation-data) and display its link
+on any web page that uses the results. The process reads the file at
 startup. The public TLS proxy must overwrite `X-Real-IP`, with
 `OMOBA_TRUST_LOOPBACK_PROXY=1` on the API. A portal on another host may forward
 a player address only through its authenticated ingress and from a trusted

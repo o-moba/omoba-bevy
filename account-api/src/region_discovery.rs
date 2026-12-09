@@ -25,10 +25,11 @@ impl RegionDiscovery {
             .map_err(|_| "Cannot open the OMOBA_AUTH_GEOIP_DB country database")?;
         if !matches!(
             db.metadata().database_type.as_str(),
-            "GeoIP2-Country" | "GeoLite2-Country"
+            "GeoIP2-Country" | "GeoLite2-Country" | "DBIP-Country-Lite"
         ) {
             return Err(
-                "OMOBA_AUTH_GEOIP_DB must contain a GeoIP2 or GeoLite2 Country database".into(),
+                "OMOBA_AUTH_GEOIP_DB must contain a GeoIP2 Country, GeoLite2 Country, or DB-IP Country Lite database"
+                    .into(),
             );
         }
         Ok(Self(Some(Arc::new(db))))
