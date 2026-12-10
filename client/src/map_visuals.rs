@@ -523,9 +523,9 @@ fn apply_reviewed(
     mut registry: ResMut<MapVisualRegistry>,
     map: Option<Res<crate::maps::MapLayout>>,
     consent: Option<Res<crate::legal::LegalConsent>>,
-    mode: Res<PlayerVisualMode>,
+    mode: Option<Res<PlayerVisualMode>>,
 ) {
-    let active = *mode == PlayerVisualMode::Models3d
+    let active = mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d)
         && map.is_some_and(|map| !map.is_aram())
         && crate::account_region::features().ekza
         && crate::legal::bound_and_accepted(consent);

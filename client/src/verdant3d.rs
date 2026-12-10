@@ -232,7 +232,8 @@ fn apply_environment_palette(
             };
             binding.0 = tuned;
         }
-        commands.entity(entity).insert(VerdantPaletteApplied);
+        // A map visual swap can retire this mesh before deferred commands run.
+        commands.entity(entity).try_insert(VerdantPaletteApplied);
     }
 }
 
