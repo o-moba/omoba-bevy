@@ -280,8 +280,8 @@ impl MapVisualRegistry {
                     .find(|group| group.matches(&prop.key, &prop.archetype))?;
                 let model = models.get(group.requirement_id)?;
                 fit = bounds.fit_group(
-                    Vec3::from_array(model.fit.min),
-                    Vec3::from_array(model.fit.max),
+                    Vec3::from_array(model.geometry.min),
+                    Vec3::from_array(model.geometry.max),
                 )?;
                 Some(model)
             })

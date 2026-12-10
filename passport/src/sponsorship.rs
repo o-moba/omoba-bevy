@@ -311,13 +311,17 @@ fn read_manifest(client: &Client, base: &Url, started: Instant) -> ReadResult {
 }
 #[cfg(test)]
 fn verified(bytes: &[u8], p: &Placement) -> Result<model::ModelFit, String> {
-    verify_asset(bytes, &p.rendition_sha256, p.rendition_bytes)
+    verify_asset(bytes, &p.rendition_sha256, p.rendition_bytes).map(|(fit, _)| fit)
 }
-fn verify_asset(bytes: &[u8], sha: &str, size: u64) -> Result<model::ModelFit, String> {
+fn verify_asset(
+    bytes: &[u8],
+    sha: &str,
+    size: u64,
+) -> Result<(model::ModelFit, model::ModelGeometry), String> {
     if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(bytes)) != sha {
         return Err("Map prop hash or size mismatch".into());
     }
-    model::validate(bytes)
+    model::inspect(bytes)
 }
 fn install(
     client: &Client,
@@ -333,6 +337,7 @@ fn install(
         &p.rendition_sha256,
         p.rendition_bytes,
     )
+    .map(|(path, fit, _)| (path, fit))
 }
 fn install_asset(
     client: &Client,
@@ -341,7 +346,7 @@ fn install_asset(
     namespace: &str,
     sha: &str,
     size: u64,
-) -> Result<(String, model::ModelFit), String> {
+) -> Result<(String, model::ModelFit, model::ModelGeometry), String> {
     let folder = root.join(namespace);
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let path = folder.join(format!("{sha}.glb"));
@@ -349,17 +354,17 @@ fn install_asset(
     if let Ok(meta) = fs::metadata(&path)
         && meta.len() == size
         && let Ok(bytes) = fs::read(&path)
-        && let Ok(fit) = verify_asset(&bytes, sha, size)
+        && let Ok((fit, geometry)) = verify_asset(&bytes, sha, size)
     {
-        return Ok((asset_path, fit));
+        return Ok((asset_path, fit, geometry));
     }
     let bytes = fetch(client, url, size)?;
-    let fit = verify_asset(&bytes, sha, size)?;
+    let (fit, geometry) = verify_asset(&bytes, sha, size)?;
     let temporary = folder.join(format!("{sha}.{}.part", std::process::id()));
     fs::write(&temporary, &bytes)
         .and_then(|_| fs::rename(&temporary, &path))
         .map_err(|e| e.to_string())?;
-    Ok((asset_path, fit))
+    Ok((asset_path, fit, geometry))
 }
 impl State {
     fn apply_read(&mut self, read: ReadResult, now: Instant) {

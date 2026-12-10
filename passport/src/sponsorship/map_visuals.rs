@@ -13,7 +13,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReviewedModel {
     pub path: String,
-    pub fit: model::ModelFit,
+    pub geometry: model::ModelGeometry,
 }
 
 pub type Models = BTreeMap<String, ReviewedModel>;
@@ -90,7 +90,7 @@ fn install(
         &rendition.sha,
         rendition.size,
     )
-    .map(|(path, fit)| ReviewedModel { path, fit })
+    .map(|(path, _, geometry)| ReviewedModel { path, geometry })
 }
 
 enum ResultMessage {
@@ -124,7 +124,7 @@ impl State {
             .filter_map(|(key, model)| {
                 let ready = self.installed.get(model)?;
                 if let Some(group) = map_creator::group(key)
-                    && !fits_group(group, ready.fit)
+                    && !fits_group(group, ready.geometry)
                 {
                     return None;
                 }
@@ -157,12 +157,12 @@ impl State {
     }
 }
 
-fn fits_group(group: map_creator::Group, fit: model::ModelFit) -> bool {
+fn fits_group(group: map_creator::Group, geometry: model::ModelGeometry) -> bool {
     let triangles = group.max_triangles();
-    fit.triangles <= triangles
-        && fit.vertices <= triangles * 3
-        && fit.primitives <= 12
-        && fit.nodes <= 24
+    geometry.triangles <= triangles
+        && geometry.vertices <= triangles * 3
+        && geometry.primitives <= 12
+        && geometry.nodes <= 24
 }
 
 struct Runtime {
@@ -231,9 +231,7 @@ mod tests {
     fn ready(path: &str) -> ReviewedModel {
         ReviewedModel {
             path: path.into(),
-            fit: model::ModelFit {
-                scale: 1.,
-                offset: [0.; 3],
+            geometry: model::ModelGeometry {
                 min: [0.; 3],
                 max: [1.; 3],
                 triangles: 10,
@@ -258,7 +256,7 @@ mod tests {
         state.apply(ResultMessage::Manifest(now, Ok(bindings)), now);
 
         let mut over_budget = ready("large");
-        over_budget.fit.triangles = map_creator::group(id).unwrap().max_triangles() + 1;
+        over_budget.geometry.triangles = map_creator::group(id).unwrap().max_triangles() + 1;
         state.apply(ResultMessage::Model(model.clone(), Ok(over_budget)), now);
         assert!(state.ready.is_empty());
         state.apply(ResultMessage::Model(model, Ok(ready("tree"))), now);
