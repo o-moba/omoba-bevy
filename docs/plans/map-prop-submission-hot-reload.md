@@ -26,6 +26,14 @@ The 3D client refreshes this manifest every 30 seconds. It gets immutable rendit
 
 For group models the loader checks the brief's triangle budget, with up to 12 primitives and 24 nodes per model. The renderer fits a compatible model to each instance's original local bounds, keeps artist materials and reuses the loaded scene across the group. Terrain and the traversable bridge remain authored map geometry.
 
+## Approved models and personal map drafts
+
+The portal opens a model library for the selected point or asset group. The shared map model appears first. Earlier approved models remain available for the same target while their exact release is public and the OMOBA approval is in force. Each card shows its name, credit and license and can open the same 3D preview used by the market.
+
+A creator can pick one model per target and keep those choices in a browser draft. The map highlights the selected targets. The JSON export uses `schemaVersion`, the game's `geometryId`, and a list of `requirementId` and `sha256` pairs. Each choice pins the exact model and a group choice covers all its authored placements.
+
+The next step for custom matches is to import that document into a private lobby. Validate the map revision, target compatibility and current approval of every pinned model before the server selects the match's presentation preset. Give all clients the same preset and fall back to authored visuals for unavailable models. Save and share presets once the private lobby can preview the exact revisions. Positions, collisions and combat parameters stay with the authored map.
+
 ## Updating the map
 
 Tower and Nexus positions and IDs come from `shared::map_creator::targets()`. The exporter finds asset groups declared in `shared::map_creator::GROUPS` in the shipped environment and foliage GLBs. It reads placement coordinates from the scene roots and marks solid props using the navigation data. After changing the map or its groups, run the exporter from this repository and commit the regenerated snapshot in the portal. Add matching Registry requirements when introducing target IDs.
