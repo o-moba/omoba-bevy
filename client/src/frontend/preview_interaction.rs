@@ -9,6 +9,10 @@ use bevy::{
 #[derive(Component)]
 pub(crate) struct InteractivePreview;
 
+/// Keep mouse rotation when a screen reserves touch for another gesture.
+#[derive(Component)]
+pub(crate) struct MousePreviewOnly;
+
 #[derive(Default)]
 pub(super) struct Gesture {
     held: Option<(Option<u64>, Vec2, Vec2, f64)>,
@@ -42,7 +46,10 @@ pub(super) fn interact(
     mut touches: MessageReader<TouchInput>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    surfaces: Query<(&ComputedNode, &UiGlobalTransform), With<InteractivePreview>>,
+    surfaces: Query<
+        (&ComputedNode, &UiGlobalTransform, Has<MousePreviewOnly>),
+        With<InteractivePreview>,
+    >,
     modals: Option<Res<crate::ui::ModalStack>>,
 ) {
     let Ok(window) = windows.single() else {
@@ -57,14 +64,15 @@ pub(super) fn interact(
         *gesture = Gesture::default();
         return;
     }
-    let inside = |position| {
-        surfaces.iter().any(|(node, transform)| {
-            Rect::from_center_size(
-                transform.translation / window.scale_factor(),
-                node.size() * transform.to_scale_angle_translation().0.abs()
-                    / window.scale_factor(),
-            )
-            .contains(position)
+    let inside = |position, touch| {
+        surfaces.iter().any(|(node, transform, mouse_only)| {
+            !(touch && mouse_only)
+                && Rect::from_center_size(
+                    transform.translation / window.scale_factor(),
+                    node.size() * transform.to_scale_angle_translation().0.abs()
+                        / window.scale_factor(),
+                )
+                .contains(position)
         })
     };
     let now = time.elapsed_secs_f64();
@@ -72,7 +80,7 @@ pub(super) fn interact(
     for event in touches.read() {
         touched = true;
         match event.phase {
-            TouchPhase::Started if gesture.held.is_none() && inside(event.position) => {
+            TouchPhase::Started if gesture.held.is_none() && inside(event.position, true) => {
                 gesture.held = Some((Some(event.id), event.position, event.position, now));
                 gesture.dragged = false;
             }
@@ -97,7 +105,7 @@ pub(super) fn interact(
     }
     if !touched {
         if let (Some(mouse), Some(position)) = (mouse, window.cursor_position()) {
-            if mouse.just_pressed(MouseButton::Left) && inside(position) {
+            if mouse.just_pressed(MouseButton::Left) && inside(position, false) {
                 gesture.held = Some((None, position, position, now));
                 gesture.dragged = false;
             } else if let Some((None, start, previous, began)) = gesture.held {

@@ -715,16 +715,22 @@ fn a_registry_without_the_row_and_basic_rows_resolve_as_data_says() {
     assert!(target.basic(HeroClass::Mage).unwrap().accent.is_none());
     assert!(!target.themed_cast(HeroClass::Mage, None, BASIC_ATTACK_ACTION_SLOT));
 
-    // A basic attack is drawn from the row of its class, in the class colours.
+    // Warrior's silent authored accent leaves the actual blade to draw the attack.
     let basic = observer.observe(ROUND, true, [acted(cast, 3, BASIC_ATTACK_ACTION_SLOT)]);
     assert_eq!(basic.casts[0].key, CastKey::Basic(HeroClass::Warrior));
+    assert!(accents::cast_burst(&target, &basic.casts[0], &[]).is_empty());
+
+    // A basic attack with an accent draws from its own class data and colours.
+    let (mut observer, warden) = first_cast_legacy(HeroClass::Warden, SkillSlot::Q);
+    let basic = observer.observe(ROUND, true, [acted(warden, 3, BASIC_ATTACK_ACTION_SLOT)]);
+    assert_eq!(basic.casts[0].key, CastKey::Basic(HeroClass::Warden));
     let burst = accents::cast_burst(&target, &basic.casts[0], &[]);
-    let row = target.basic(HeroClass::Warrior).unwrap();
+    let row = target.basic(HeroClass::Warden).unwrap();
     assert_eq!(
         burst,
         accents::accent_particles(
             row.accent.as_ref().unwrap(),
-            &Palette::of_class(target.theme(HeroClass::Warrior).unwrap()),
+            &Palette::of_class(target.theme(HeroClass::Warden).unwrap()),
             &CastContext {
                 origin: HOME,
                 direction: Vec2::NEG_Y,
@@ -735,7 +741,7 @@ fn a_registry_without_the_row_and_basic_rows_resolve_as_data_says() {
             },
         )
     );
-    assert_eq!(burst.len(), 2);
+    assert_eq!(burst.len(), 3);
     assert_eq!(accents::cast_burst(&empty, &basic.casts[0], &[]), []);
 }
 
@@ -1195,6 +1201,53 @@ fn link_needs_a_matching_receipt() {
     let (link, _) = book.link(&far).unwrap();
     for spec in &link {
         assert!(ground_span(spec)[0].distance(AWAY.xz()) < 0.2);
+    }
+}
+
+/// Luminous Field bursts where it stands, up to its cast range from its caster: neither the
+/// cast that places it nor the recast that bursts it opens a link from the hand to the
+/// receipts of the burst, and its row names none. A row that named one would draw none.
+#[test]
+fn a_field_that_bursts_is_not_linked_to_the_hand() {
+    let registry = target();
+    let class = HeroClass::Dawnweaver;
+    let slot = slot_of(class, SkillId::DawnField);
+    let row = registry.profile(SkillId::DawnField).unwrap();
+    assert_eq!(row.cast.as_ref().unwrap().link, None);
+    let mut named = registry.clone();
+    named
+        .skills
+        .get_mut(SkillId::DawnField.id())
+        .unwrap()
+        .cast
+        .as_mut()
+        .unwrap()
+        .link = Some(ParticleShape::Streak);
+    let placed = {
+        let (mut observer, cast) = first_cast(class, SkillId::DawnField);
+        observer.observe(ROUND, true, [cast]).casts.remove(0)
+    };
+    assert!(!placed.recast);
+    let burst = SkillCastObserved {
+        sequence: placed.sequence + 1,
+        recast: true,
+        ..placed.clone()
+    };
+    for registry in [&registry, &named] {
+        let mut book = LinkBook::default();
+        book.turn(ROUND, 10);
+        book.open(registry, &placed);
+        book.open(registry, &burst);
+        // Two victims of the burst, at the field far from the hand.
+        for receipt in [1, 2] {
+            let hit = ConfirmedHit {
+                receipt,
+                source: 7,
+                slot,
+                position: AWAY + Vec3::X * 10.0,
+            };
+            assert_eq!(book.link(&hit), None);
+        }
     }
 }
 

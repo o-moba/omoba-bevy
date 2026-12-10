@@ -32,6 +32,10 @@ Installed from the Omoba UI design handoff into `client/assets/ui/verdant/`
 
 ## Original Omoba 2D assets
 
+The portraits in `client/assets/ui/bot-profiles/` were generated for Open Moba
+using OpenAI ImageGen and Higgsfield. The release assets, exact prompts and
+permission scope are documented in the [bot portrait notice](client/assets/ui/bot-profiles/README.md).
+
 The terrain/prop atlases in `client/assets/world2d/` were generated specifically
 for Omoba on 2026-07-27 through the Higgsfield MCP with Recraft V4.1, then
 processed deterministically into checked-in atlases. No third-party game art
@@ -68,8 +72,8 @@ python3 scripts/convert_vrm_to_glb.py \
 
 ## Current native candidate assets — 0.18.0-rc.2
 
-The current roster is recorded in `client/assets/avatars/manifest.json` (15
-heroes) and `client/assets/bosses/manifest.json` (King Mutatio). These retain
+This candidate's original roster is recorded in `client/assets/avatars/manifest.json`
+(15 imported avatars) and `client/assets/bosses/manifest.json` (King Mutatio). These retain
 creator, collection, source URL and declared CC0 metadata. The reviewed model
 hashes and embedded-license expectations are in
 `client/assets/config/asset_policy.json`; `scripts/validate_candidate_assets.py`
@@ -87,6 +91,27 @@ optional historical import and is not part of the candidate inventory.
 Both faction minions and the affected guardian now use original project-authored
 geometry/materials and motion from `client/src/creatures3d.rs`.
 
+## OMOBA Set 01 avatars
+
+The 17 class avatars and their portraits use Wotori's original OMOBA
+character designs and were made with Codex and Blender. Cherry is a separate
+practice avatar built for OMOBA from the original `cherry-turnaround.png`.
+Its source export credits `OMOBA local asset build` and uses a 19-bone rig.
+The class avatars use 52-bone rigs. The `set01-*.glb`
+files under `client/assets/avatars/` come from the Set 01 v2 exports. They
+retain the original meshes, rigs, textures and personal-avatar face material.
+The game supplies its shared motion library, so the distributed files omit
+the studio animation clips. The JPG portraits come from the corresponding
+512 × 512 Blender renders. `asset_policy.json` pins the distributed model
+hashes and records the original author and license.
+
+The models retain the embedded [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)
+URL and their original `allowModification` setting. The class avatars
+specify `onlyAuthor`. Cherry leaves the optional avatar permission field
+at its VRM 1.0 default of `onlyAuthor`. This
+notice records the source and embedded terms for Set 01. The legacy avatar
+and project code licenses apply to their respective assets.
+
 ## Original Verdant Confluence environment
 
 `client/assets/verdant/` is derived from the project-authored Blender source in
@@ -98,6 +123,10 @@ contributors and preserve supplied individual credits. Its source scripts and
 configuration remain MPL-2.0. This does not relicense imported avatars or CC0 art.
 The runtime step preserves the source and is reproducible with
 `python3 scripts/stage_verdant.py`.
+
+[Calyx Lantern](client/assets/map-props/calyx-lantern.provenance.json) is
+credited to **EazyHood** and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The provenance record documents assistance from OpenAI Codex and identifies the Blender generator.
 
 ## Retargeted actor animations
 

@@ -9,6 +9,7 @@ use shared::{
     wire::{ClientPacket, ServerPacket},
 };
 pub(super) const ADDRESS: &str = "offline-practice";
+pub(super) const ARAM_ADDRESS: &str = "offline-aram";
 
 pub(super) fn shipped_avatar(slug: Option<&str>) -> bool {
     slug.is_none_or(|s| {
@@ -30,12 +31,29 @@ impl LocalPractice {
         commands: Receiver<ClientPacket>,
         snapshots: Sender<ServerPacket>,
         signals: Sender<NetThreadSignal>,
+        aram: bool,
     ) -> Self {
+        let now = std::time::Instant::now();
+        let mut simulation = if aram {
+            common::offline::PracticeSession::new_aram(now)
+        } else {
+            common::offline::PracticeSession::new(now)
+        };
+        // Until the practice picker lands, a desktop tester sets the level of
+        // both teams' bots with OMOBA_BOT_DIFFICULTY; unset keeps Elite.
+        match shared::bot_profile::BotDifficulty::from_env() {
+            Ok(Some(level)) => simulation.set_bot_difficulty(level),
+            Ok(None) => {}
+            Err(value) => warn!(
+                "Ignoring {}={value:?}: use recruit, regular, veteran or elite",
+                shared::bot_profile::BotDifficulty::ENV
+            ),
+        }
         Self {
             commands,
             snapshots,
             _signals: signals,
-            simulation: common::offline::PracticeSession::new(std::time::Instant::now()),
+            simulation,
         }
     }
 }
@@ -44,14 +62,21 @@ pub(super) fn step(practice: Option<ResMut<LocalPractice>>, time: Res<Time>) {
     let Some(mut practice) = practice else {
         return;
     };
-    while let Ok(packet) = practice.commands.try_recv() {
-        if let ClientPacket::Join { avatar, .. } = &packet
-            && !shipped_avatar(avatar.as_deref())
+    while let Ok(mut packet) = practice.commands.try_recv() {
+        practice.simulation.normalize_join(&mut packet);
+        if let ClientPacket::Join {
+            hero_class, avatar, ..
+        } = &mut packet
         {
-            practice
-                .simulation
-                .reject_join(JoinRejection::AvatarNotAuthorized);
-            continue;
+            let resolved =
+                omoba_passport::avatars::match_avatar_slug(*hero_class, avatar.as_deref());
+            if !shipped_avatar(Some(resolved)) {
+                practice
+                    .simulation
+                    .reject_join(JoinRejection::AvatarNotAuthorized);
+                continue;
+            }
+            *avatar = Some(resolved.to_owned());
         }
         practice.simulation.command(packet);
     }
@@ -86,6 +111,80 @@ pub(crate) fn qa_practice_positions(world: &World) -> (u64, Vec2, Vec<Vec2>) {
         Vec2::new(player.hero.x, player.hero.z),
         bots.iter().map(|p| Vec2::new(p.hero.x, p.hero.z)).collect(),
     )
+}
+
+/// Find a living allied wave member between the Ranger and the staged shot.
+#[cfg(feature = "qa")]
+pub(crate) fn qa_aram_opening_wave(world: &World) -> Option<(u64, f32)> {
+    use shared::map::Team;
+    let practice = world.get_resource::<LocalPractice>()?;
+    let world = &practice.simulation.world;
+    let hero = &world.players.get(&common::offline::LOCAL_ADDR)?.hero;
+    let team = hero.identity.team;
+    let forward = if team == Team::Green { 1.0 } else { -1.0 };
+    world
+        .minions
+        .values()
+        .filter_map(|minion| {
+            let state = &minion.state;
+            let ahead = (state.x - hero.x) * forward;
+            (state.team == team
+                && state.hp > 0.0
+                && (4.0..8.0).contains(&ahead)
+                && (state.z - hero.z).abs() < 4.0)
+                .then_some((state.id, ahead))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+}
+
+/// Arrange an eligible recipient within view in the real ARAM round. The QA
+/// action still goes through the client transport and the ordinary simulation.
+#[cfg(feature = "qa")]
+pub(crate) fn qa_aram_recipient(
+    world: &mut World,
+    class: shared::HeroClass,
+    recipient: Option<u64>,
+) -> Option<shared::wire::TargetId> {
+    let mut practice = world.resource_mut::<LocalPractice>();
+    let practice = &mut practice.simulation;
+    let world = &mut practice.world;
+    if !world.map_layout.is_aram() {
+        return None;
+    }
+    let local = &world.players.get(&common::offline::LOCAL_ADDR)?.hero;
+    let (x, z, team) = (local.x, local.z, local.identity.team);
+    let support = class == shared::HeroClass::Cleric;
+    let (&address, target) = world
+        .players
+        .iter_mut()
+        .filter(|(_, player)| {
+            player.hero.identity.is_bot
+                && player.hero.hp > 0.0
+                && recipient.is_none_or(|id| player.hero.identity.id == id)
+                && (player.hero.identity.team == team) == support
+        })
+        .min_by_key(|(_, player)| player.hero.identity.id)?;
+    let distance = match class {
+        shared::HeroClass::Ranger => 10.0,
+        _ => 3.0,
+    };
+    target.hero.x = x + if team == shared::map::Team::Green {
+        distance
+    } else {
+        -distance
+    };
+    target.hero.z = z;
+    if support && recipient.is_none() {
+        target.hero.hp = target.hero.hp.min(target.hero.max_hp * 0.35);
+    }
+    // Keep this actor in the staged shot while the windup and flight resolve.
+    // The other bots and the authoritative match continue ticking.
+    practice.bots.detach(address);
+
+    Some(shared::wire::TargetId {
+        kind: shared::wire::TargetKind::Player,
+        id: target.hero.identity.id,
+    })
 }
 
 #[derive(Component)]
@@ -157,7 +256,7 @@ pub(super) fn sync_banner(
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
     mobile: Option<Res<crate::mobile_controls::MobileControls>>,
     mut shown_for: Local<Option<f32>>,
-    mut banners: Query<&mut Node, With<PracticeBanner>>,
+    mut banners: Query<(&mut Node, &mut crate::i18n::Localized), With<PracticeBanner>>,
 ) {
     let practice = session.is_offline()
         && screen.is_some_and(|s| *s.get() == crate::frontend::AppScreen::InMatch);
@@ -174,7 +273,15 @@ pub(super) fn sync_banner(
     } else {
         practice
     };
-    for mut node in &mut banners {
+    let key = if session.is_aram() {
+        "net.practice.aram_banner"
+    } else {
+        "net.practice.banner"
+    };
+    for (mut node, mut label) in &mut banners {
+        if label.key != key {
+            label.key = key;
+        }
         let display = if visible {
             Display::Flex
         } else {
@@ -231,14 +338,21 @@ mod tests {
 
     #[test]
     fn all_classes_join_through_local_channels_and_unbundled_avatar_is_rejected() {
-        for class in shared::HeroClass::ALL {
-            for avatar in [None, Some("not-bundled".to_owned())] {
+        for (aram, class) in [false, true]
+            .into_iter()
+            .flat_map(|aram| shared::HeroClass::ALL.map(|class| (aram, class)))
+        {
+            for avatar in [
+                None,
+                Some("agnes".to_owned()),
+                Some(format!("ekza-{}", "a".repeat(64))),
+            ] {
                 let mut app = App::new();
                 app.add_plugins(MinimalPlugins);
                 let (commands, incoming) = crossbeam_channel::unbounded();
                 let (outgoing, snapshots) = crossbeam_channel::unbounded();
                 let (signals, _) = crossbeam_channel::unbounded();
-                app.insert_resource(LocalPractice::new(incoming, outgoing, signals));
+                app.insert_resource(LocalPractice::new(incoming, outgoing, signals, aram));
                 app.add_systems(Update, step);
                 commands
                     .send(ClientPacket::Join {
@@ -263,14 +377,16 @@ mod tests {
                 else {
                     panic!("local snapshot")
                 };
-                if avatar.is_some() {
+                if avatar
+                    .as_deref()
+                    .is_some_and(ekza_bevy_sdk::passport::is_protected_slug)
+                {
                     assert!(players.is_empty());
                     assert_eq!(join_error, Some(JoinRejection::AvatarNotAuthorized));
                 } else {
-                    assert_eq!(
-                        players.iter().find(|p| p.id == your_id).unwrap().hero_class,
-                        class
-                    );
+                    let own = players.iter().find(|p| p.id == your_id).unwrap();
+                    assert_eq!(own.hero_class, class);
+                    assert_eq!(own.avatar.as_deref(), Some(class.default_avatar_slug()));
                     assert_eq!(join_error, None);
                 }
             }
@@ -284,7 +400,7 @@ mod tests {
         let (commands, incoming) = crossbeam_channel::unbounded();
         let (outgoing, snapshots) = crossbeam_channel::unbounded();
         let (signals, _) = crossbeam_channel::unbounded();
-        app.insert_resource(LocalPractice::new(incoming, outgoing, signals));
+        app.insert_resource(LocalPractice::new(incoming, outgoing, signals, false));
         app.add_systems(Update, step);
         commands
             .send(ClientPacket::Join {

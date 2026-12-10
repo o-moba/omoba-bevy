@@ -16,7 +16,7 @@ use super::AppScreen;
 use crate::model_scale::{ModelScaleSource, NormalizeModelScale, model_scale_key};
 use crate::world::PlayerModelResolver;
 
-pub(crate) use super::preview_interaction::InteractivePreview;
+pub(crate) use super::preview_interaction::{InteractivePreview, MousePreviewOnly};
 
 /// Render layer reserved for the avatar preview (the supporter aura preview
 /// owns 29).
@@ -86,6 +86,20 @@ pub struct AvatarPreview {
 }
 
 impl AvatarPreview {
+    /// Whether the actual selected model contains the portrait material. A pending
+    /// model switch must not report the previously displayed avatar's capability.
+    pub(crate) fn supports_face_picture(&self, gltfs: &Assets<Gltf>) -> Option<bool> {
+        if self.slug.is_none() || self.slug != self.spawned_slug {
+            return None;
+        }
+        let model = gltfs.get(self.gltf.as_ref()?)?;
+        Some(
+            model
+                .named_materials
+                .contains_key(crate::world::FACE_MATERIAL_NAME),
+        )
+    }
+
     /// Shows `slug` standing still and facing the camera.
     pub fn show_portrait(&mut self, slug: &str) {
         self.show(slug);
@@ -354,6 +368,7 @@ fn sync_preview_model(
     let model = commands
         .spawn((
             WorldAssetRoot(scene),
+            crate::world::LocalFaceModel,
             Transform::default(),
             Visibility::Visible,
             RenderLayers::layer(PREVIEW_LAYER),

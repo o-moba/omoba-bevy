@@ -6,7 +6,8 @@
 //! tick's `now`. `normalize_hero_timers` is the one place that rewrites the
 //! instants from derived conditions (death, sandbox `no_cooldowns`).
 
-use std::time::{Duration, Instant};
+use shared::clock::Instant;
+use std::time::Duration;
 
 use shared::SkillSlot;
 
@@ -31,6 +32,7 @@ pub struct HeroTimers {
     pub last_cast_at: [Option<Instant>; 4],
     /// Independent of Q/W/E/R and never charged against mana.
     pub last_basic_attack_at: Option<Instant>,
+    pub(crate) attack_windup_until: Option<Instant>,
     pub dash_ready_at: Option<Instant>,
     pub haste_ready_at: Option<Instant>,
     pub haste_expires_at: Option<Instant>,
@@ -47,6 +49,7 @@ impl HeroTimers {
             movement_slack: MOVEMENT_POSITION_TOLERANCE,
             last_cast_at: [None; 4],
             last_basic_attack_at: None,
+            attack_windup_until: None,
             dash_ready_at: None,
             haste_ready_at: None,
             haste_expires_at: None,
@@ -60,6 +63,7 @@ impl HeroTimers {
     pub fn clear_cooldowns(&mut self) {
         self.last_cast_at = [None; 4];
         self.last_basic_attack_at = None;
+        self.attack_windup_until = None;
         self.dash_ready_at = None;
         self.haste_ready_at = None;
     }
@@ -134,6 +138,7 @@ pub fn skill_recovery_remaining(player: &ConnectedPlayer, now: Instant) -> f32 {
         hero_stats::skill_recovery(player),
         now,
     )
+    .max(remaining_until(player.timers.attack_windup_until, now))
 }
 
 pub fn dash_remaining(player: &ConnectedPlayer, now: Instant) -> f32 {

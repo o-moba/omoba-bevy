@@ -87,8 +87,37 @@ fn private_create(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-/// Publish a complete key with an exclusive hard link. Concurrent clients use
-/// the winning file; neither an existing nor a corrupt identity is overwritten.
+// Android app sandboxes may deny hard links. Serialize cooperating publishers
+// on a stable private lock file and atomically rename the synced temporary file.
+#[cfg(any(target_os = "android", all(test, unix)))]
+fn rename_new_key(directory: &Path, temporary: &Path, path: &Path) -> io::Result<()> {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(directory.join(".career-key.lock"))?;
+    // Rust 1.97 File::lock returns Unsupported on Android. Bionic provides
+    // flock(2) on every supported ABI. Closing guard releases the lock.
+    unsafe extern "C" {
+        fn flock(fd: std::ffi::c_int, operation: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const LOCK_EX: std::ffi::c_int = 2;
+    while unsafe { flock(guard.as_raw_fd(), LOCK_EX) } != 0 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(temporary, path),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn load_or_create_key(directory: &Path) -> Result<SigningKey, String> {
     let path = directory.join(KEY_FILE);
     match fs::symlink_metadata(&path) {
@@ -99,7 +128,11 @@ pub(super) fn load_or_create_key(directory: &Path) -> Result<SigningKey, String>
     fs::create_dir_all(directory).map_err(|_| tr("identity.storage.create_failed"))?;
     let mut seed = [0; 32];
     getrandom::fill(&mut seed).map_err(|_| tr("identity.random_unavailable"))?;
-    let key = SigningKey::from_bytes(&seed);
+    store_new_key(directory, &path, SigningKey::from_bytes(&seed))
+}
+
+/// Publish a complete key or read the existing winner without overwriting it.
+fn store_new_key(directory: &Path, path: &Path, key: SigningKey) -> Result<SigningKey, String> {
     let mut suffix = [0; 16];
     getrandom::fill(&mut suffix).map_err(|_| tr("identity.random_unavailable"))?;
     let temporary = directory.join(format!(".career-key-{}.tmp", hex(&suffix)));
@@ -109,14 +142,18 @@ pub(super) fn load_or_create_key(directory: &Path) -> Result<SigningKey, String>
         created = true;
         let saved = IdentityFile {
             version: 1,
-            seed: hex(&seed),
+            seed: hex(key.as_bytes()),
             public_key: hex(key.verifying_key().as_bytes()),
         };
         let encoded = serde_json::to_vec(&saved).map_err(|_| tr("identity.key.encode_failed"))?;
         file.write_all(&encoded)
             .and_then(|_| file.sync_all())
             .map_err(|_| tr("identity.key.save_failed"))?;
-        match fs::hard_link(&temporary, &path) {
+        #[cfg(target_os = "android")]
+        let published = rename_new_key(directory, &temporary, path);
+        #[cfg(not(target_os = "android"))]
+        let published = fs::hard_link(&temporary, path);
+        match published {
             Ok(()) => {
                 #[cfg(unix)]
                 fs::File::open(directory)
@@ -124,7 +161,7 @@ pub(super) fn load_or_create_key(directory: &Path) -> Result<SigningKey, String>
                     .map_err(|_| tr("identity.key.confirm_failed"))?;
                 Ok(key)
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => read_key(&path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => read_key(path),
             Err(_) => Err(tr("identity.key.publish_failed").into()),
         }
     })();
@@ -193,6 +230,12 @@ pub(crate) struct CareerIdentity {
     saved_nickname: String,
     failed_nickname: Option<String>,
     pending_rename: Option<(String, u64, String)>,
+    /// The server refused a new profile for this key (LR-16): stop re-sending
+    /// the sign-in on this connection; a reconnect tries again.
+    refused: bool,
+    /// A suspended account (LR-15) signs in again at this time, so lifting
+    /// the ban restores access without restarting the game.
+    refused_until: Option<Instant>,
 }
 
 /// An in-process signing capability scoped to one authenticated server session.
@@ -248,6 +291,8 @@ impl CareerIdentity {
                 "Sign in before using your profile." // i18n-allow
                     | "Account authorization could not be refreshed. Reconnect when the account service is available." // i18n-allow
                     | "This device was revoked. Authorize this device again from your account." // i18n-allow
+                    | "This device has been revoked." // i18n-allow
+                    | shared::moderation::ACCOUNT_BANNED_TEXT
             )
         ) {
             // Reusing the saved key is safe: the new Authenticate still needs
@@ -311,11 +356,57 @@ impl CareerIdentity {
         Ok(shared::supporter::SignedNativeSupporterRequest { request, signature })
     }
 
+    /// Only typed requests about this key's own account protection are signed
+    /// (LR-18: read it, or issue recovery codes).
+    pub(crate) fn sign_recovery_request(
+        &self,
+        action: shared::device_account::RecoveryAction,
+        trusted_origin: &str,
+        now_secs: u64,
+    ) -> Result<shared::device_account::SignedNativeRecoveryRequest, String> {
+        let key = self.key.as_ref().ok_or(tr("identity.not_ready"))?;
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(|_| tr("identity.random_unavailable"))?;
+        let request = shared::device_account::NativeRecoveryRequest {
+            origin: trusted_origin.into(),
+            public_key: self.public_key()?,
+            nonce: hex(&nonce),
+            expires_at: now_secs
+                .saturating_add(shared::device_account::RECOVERY_REQUEST_SECONDS - 5),
+            action,
+        };
+        request
+            .validate(trusted_origin, &request.public_key, now_secs)
+            .map_err(str::to_owned)?;
+        let signature = hex(&key.sign(&request.signing_bytes()).to_bytes());
+        Ok(shared::device_account::SignedNativeRecoveryRequest { request, signature })
+    }
+
+    /// Only the typed link of a pending enrollment's website sign-in is signed.
+    pub(crate) fn sign_social_link(
+        &self,
+        enrollment: &shared::device_account::DeviceEnrollment,
+        trusted_origin: &str,
+        now_secs: u64,
+    ) -> Result<shared::device_account::SignedSocialLink, String> {
+        let link =
+            shared::device_account::SocialLink::for_enrollment(enrollment, self.public_key()?);
+        link.validate(trusted_origin, now_secs)
+            .map_err(str::to_owned)?;
+        let key = self.key.as_ref().ok_or(tr("identity.not_ready"))?;
+        let signature = hex(&key.sign(&link.signing_bytes()).to_bytes());
+        Ok(shared::device_account::SignedSocialLink { link, signature })
+    }
+
     pub(crate) fn enrollment_directory(&self) -> Result<PathBuf, String> {
         self.directory
             .as_ref()
             .map(|d| d.join("device-enrollment"))
-            .ok_or_else(|| tr("identity.storage.unavailable").into())
+            .ok_or_else(|| {
+                self.error
+                    .clone()
+                    .unwrap_or_else(|| tr("identity.storage.unavailable").into())
+            })
     }
 
     /// Activate on the next launch only. Preserve the current key before replacing
@@ -334,6 +425,13 @@ impl CareerIdentity {
         let backup = directory.join("saved-devices");
         fs::create_dir_all(&backup).map_err(|_| tr("identity.switch.preserve_failed"))?;
         let backup_path = backup.join(format!("{old_public}.json"));
+        #[cfg(target_os = "android")]
+        if store_new_key(&backup, &backup_path, existing.clone())?.verifying_key()
+            != existing.verifying_key()
+        {
+            return Err(tr("identity.switch.backup_mismatch").into());
+        }
+        #[cfg(not(target_os = "android"))]
         match fs::hard_link(directory.join(KEY_FILE), &backup_path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -398,6 +496,8 @@ impl CareerIdentity {
     }
 
     fn invalidate(&mut self) {
+        self.refused = false;
+        self.refused_until = None;
         self.scope = None;
         self.signed_challenge = None;
         self.challenge_requested = false;
@@ -542,8 +642,11 @@ fn career_qa_capture() -> bool {
         && std::env::var_os("OMOBA_CAREER_QA_OUTPUT").is_some_and(|value| !value.is_empty())
 }
 
-fn load_identity(mut identity: ResMut<CareerIdentity>, mut career: ResMut<CareerClient>) {
-    if career_qa_capture() {
+pub(crate) fn load_identity(
+    mut identity: ResMut<CareerIdentity>,
+    mut career: ResMut<CareerClient>,
+) {
+    if career_qa_capture() || !crate::account_region::bound() {
         return;
     }
     let Some(directory) = identity_directory() else {
@@ -631,6 +734,13 @@ fn identity_driver(
         && career.view.auth_nonce.as_ref() == Some(&challenge.nonce)
         && career.view.profile.is_some()
     {
+        if identity.auth_nonce.is_none() {
+            if let (Ok(public_key), Some(profile)) =
+                (identity.public_key(), career.view.profile.as_ref())
+            {
+                crate::account_region::remember_account(&public_key, &profile.profile_id);
+            }
+        }
         identity.auth_nonce = Some(challenge.nonce.clone());
     }
     if identity.auth_nonce.is_some() {
@@ -660,7 +770,37 @@ fn identity_driver(
         }
         return;
     }
+    if identity.authenticate_sent
+        && career
+            .view
+            .error_code
+            .as_deref()
+            .is_some_and(crate::career::refuses_sign_in)
+    {
+        identity.refused = true;
+        identity.next_retry = None;
+        if identity.refused_until.is_none()
+            && career.view.error_code.as_deref() == Some(shared::career::error_code::ACCOUNT_BANNED)
+        {
+            identity.refused_until = Some(Instant::now() + crate::moderation::SUSPENDED_RETRY);
+        }
+    }
+    if identity.refused {
+        if identity
+            .refused_until
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            // The next frame signs in from the start; a lifted ban lets it in.
+            identity.invalidate();
+        }
+        return;
+    }
     let now = Instant::now();
+    if career.view.error_code.as_deref() == Some(shared::career::error_code::SERVER_FULL) {
+        // LR-09: a full server takes the sign-in once a place frees; keep
+        // asking at the usual pace instead of giving up.
+        identity.started = Some(now);
+    }
     if identity
         .started
         .is_some_and(|started| now.duration_since(started) >= AUTH_TIMEOUT)
@@ -700,6 +840,27 @@ mod tests {
         std::env::temp_dir().join(format!("omoba-identity-test-{}", hex(&suffix)))
     }
     #[test]
+    #[cfg(unix)]
+    fn android_key_publication_never_replaces_an_existing_identity() {
+        let directory = temporary_directory();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(KEY_FILE);
+        let first = directory.join("first.tmp");
+        let second = directory.join("second.tmp");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+        rename_new_key(&directory, &first, &path).unwrap();
+        assert_eq!(
+            rename_new_key(&directory, &second, &path)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(path).unwrap(), b"first");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn enrolled_key_activates_after_restart_and_preserves_old_account() {
         let directory = temporary_directory();
         let current = load_or_create_key(&directory).unwrap();
@@ -737,6 +898,97 @@ mod tests {
             current.verifying_key()
         );
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_social_link_is_signed_by_the_active_key_for_one_enrollment() {
+        use ed25519_dalek::{Signature, VerifyingKey};
+        let identity = CareerIdentity {
+            key: Some(SigningKey::from_bytes(&[3; 32])),
+            ..default()
+        };
+        let pending = SigningKey::from_bytes(&[4; 32]);
+        let origin = "https://omoba.ru";
+        let enrollment = shared::device_account::DeviceEnrollment {
+            enrollment_id: "a".repeat(64),
+            public_key: hex(pending.verifying_key().as_bytes()),
+            origin: origin.into(),
+            label: "Desktop".into(), // i18n-allow
+            expires_at: "1200".into(),
+        };
+        let proof = identity
+            .sign_social_link(&enrollment, origin, 1000)
+            .unwrap();
+        assert_eq!(proof.link.public_key, identity.public_key().unwrap());
+        assert_eq!(proof.link.enrollment_key, enrollment.public_key);
+        let key = VerifyingKey::from_bytes(&decode_key(&proof.link.public_key).unwrap()).unwrap();
+        let mut signature = [0; 64];
+        for (i, byte) in signature.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&proof.signature[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        key.verify_strict(
+            &proof.link.signing_bytes(),
+            &Signature::from_bytes(&signature),
+        )
+        .unwrap();
+        // Another portal, an expired request or a key without an identity is refused.
+        assert!(
+            identity
+                .sign_social_link(&enrollment, "https://evil.example", 1000)
+                .is_err()
+        );
+        assert!(
+            identity
+                .sign_social_link(&enrollment, origin, 1200)
+                .is_err()
+        );
+        assert!(
+            CareerIdentity::default()
+                .sign_social_link(&enrollment, origin, 1000)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_recovery_request_is_signed_by_the_active_key_with_a_fresh_nonce() {
+        use ed25519_dalek::{Signature, VerifyingKey};
+        use shared::device_account::RecoveryAction;
+        let identity = CareerIdentity {
+            key: Some(SigningKey::from_bytes(&[5; 32])),
+            ..default()
+        };
+        let origin = "https://omoba.ru";
+        let first = identity
+            .sign_recovery_request(RecoveryAction::Rotate, origin, 1000)
+            .unwrap();
+        let second = identity
+            .sign_recovery_request(RecoveryAction::Rotate, origin, 1000)
+            .unwrap();
+        assert_ne!(first.request.nonce, second.request.nonce);
+        assert_eq!(first.request.public_key, identity.public_key().unwrap());
+        assert_eq!(first.request.action, RecoveryAction::Rotate);
+        assert!(
+            first
+                .request
+                .validate(origin, &first.request.public_key, 1000)
+                .is_ok()
+        );
+        let key =
+            VerifyingKey::from_bytes(&decode_key(&first.request.public_key).unwrap()).unwrap();
+        let mut signature = [0; 64];
+        for (i, byte) in signature.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&first.signature[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        key.verify_strict(
+            &first.request.signing_bytes(),
+            &Signature::from_bytes(&signature),
+        )
+        .unwrap();
+        assert!(
+            CareerIdentity::default()
+                .sign_recovery_request(RecoveryAction::Status, origin, 1000)
+                .is_err()
+        );
     }
 
     #[test]
@@ -824,12 +1076,117 @@ mod tests {
         assert!(identity.authenticated_for_scope("localhost:4000", 42, "session"));
     }
 
+    /// LR-09: a server at its client ceiling answers "server full"; the
+    /// sign-in keeps asking instead of timing out, so it gets in once a
+    /// place frees.
+    #[test]
+    fn a_full_server_keeps_the_sign_in_going() {
+        let mut identity = identity();
+        identity.started = Some(Instant::now() - AUTH_TIMEOUT);
+        let mut session = ClientSession::admitted_for_test();
+        session.set_server_addr_for_test("localhost:4000");
+        let mut career = CareerClient::default();
+        career.nickname = "小明".into();
+        career.view = shared::career::CareerView {
+            storage_enabled: true,
+            error: Some("The server is full right now.".into()),
+            error_code: Some(shared::career::error_code::SERVER_FULL.into()),
+            ..default()
+        };
+        let mut app = App::new();
+        app.add_message::<NicknameChanged>()
+            .add_message::<NetworkCommand>()
+            .insert_resource(identity)
+            .insert_resource(career)
+            .insert_resource(session)
+            .insert_resource(ClientSessionId("session".into()))
+            .insert_resource(GameStateSnapshot {
+                meta: shared::protocol::SnapshotMeta::new(42, 1, 1),
+                ..default()
+            })
+            .add_systems(Update, identity_driver);
+        app.update();
+        let sent: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<NetworkCommand>>()
+            .drain()
+            .collect();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [NetworkCommand::Career(CareerRequest::Challenge { .. })]
+            ),
+            "{sent:?}"
+        );
+        let identity = app.world().resource::<CareerIdentity>();
+        assert!(!identity.refused);
+        assert!(identity.next_retry.is_some(), "the next try is scheduled");
+    }
+
+    /// LR-15: a suspended account stops re-sending its sign-in, and signs in
+    /// again after `SUSPENDED_RETRY`, so a lifted ban needs no restart.
+    #[test]
+    fn a_suspended_account_pauses_its_sign_in_then_tries_again() {
+        let mut identity = identity();
+        identity.authenticate_sent = true;
+        identity.started = Some(Instant::now());
+        let mut session = ClientSession::admitted_for_test();
+        session.set_server_addr_for_test("localhost:4000");
+        let mut career = CareerClient::default();
+        career.nickname = "小明".into();
+        career.view = shared::career::CareerView {
+            storage_enabled: true,
+            error: Some(shared::moderation::ACCOUNT_BANNED_TEXT.into()),
+            error_code: Some(shared::career::error_code::ACCOUNT_BANNED.into()),
+            ..default()
+        };
+        let mut app = App::new();
+        app.add_message::<NicknameChanged>()
+            .add_message::<NetworkCommand>()
+            .insert_resource(identity)
+            .insert_resource(career)
+            .insert_resource(session)
+            .insert_resource(ClientSessionId("session".into()))
+            .insert_resource(GameStateSnapshot {
+                meta: shared::protocol::SnapshotMeta::new(42, 1, 1),
+                ..default()
+            })
+            .add_systems(Update, identity_driver);
+        let sent = |app: &mut App| {
+            app.update();
+            app.world_mut()
+                .resource_mut::<Messages<NetworkCommand>>()
+                .drain()
+                .collect::<Vec<_>>()
+        };
+        assert!(sent(&mut app).is_empty(), "refused: nothing is re-sent");
+        let identity = app.world().resource::<CareerIdentity>();
+        assert!(identity.refused);
+        let retry = identity.refused_until.unwrap();
+        assert!(retry > Instant::now() + crate::moderation::SUSPENDED_RETRY / 2);
+        assert!(sent(&mut app).is_empty(), "still waiting");
+        app.world_mut()
+            .resource_mut::<CareerIdentity>()
+            .refused_until = Some(Instant::now() - Duration::from_secs(1));
+        assert!(sent(&mut app).is_empty());
+        let again = sent(&mut app);
+        assert!(
+            matches!(
+                again.as_slice(),
+                [NetworkCommand::Career(CareerRequest::Challenge { .. })]
+            ),
+            "the sign-in starts over"
+        );
+    }
+
     #[test]
     fn explicit_auth_loss_restarts_handshake_without_reusing_old_authority() {
         for error in [
             "Sign in before using your profile.",
             "Account authorization could not be refreshed. Reconnect when the account service is available.",
             "This device was revoked. Authorize this device again from your account.",
+            "This device has been revoked.",
+            shared::moderation::ACCOUNT_BANNED_TEXT,
         ] {
             let mut identity = identity();
             let challenge = AuthChallenge {
@@ -869,6 +1226,8 @@ mod tests {
                 auth_nonce: Some(challenge.nonce.clone()),
                 challenge: Some(challenge.clone()),
                 profile: Some(shared::career::ProfileSummary {
+                    ranked: None,
+                    completed_public_matches: 0,
                     profile_id: "b".repeat(64),
                     nickname: "小明".into(),
                     rating: 1000,
@@ -876,6 +1235,7 @@ mod tests {
                     matches_played: 0,
                     wins: 0,
                     losses: 0,
+                    abandons: 0,
                     progression_xp: 0,
                 }),
                 ..default()

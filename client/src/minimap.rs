@@ -1,12 +1,13 @@
 //! Tactical overlay. Current servers replicate only team-visible dynamic actors;
 //! legacy snapshots retain the local radial minimap fallback.
 // i18n-strict
+use crate::ui::Button;
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 use crate::camera::{CameraState, MainCamera};
 use crate::combat::CombatStats;
-use crate::maps::MapLayout;
+use crate::maps::{ARAM_BOARD_HALF_EXTENTS, MapLayout};
 use crate::net::{
     ClientSession, NetworkAvatar, NetworkHeroClass, NetworkMinion, NetworkNeutral,
     NetworkNeutralCampType, NetworkSpriteCharacter, NetworkStructure, NeutralCampType,
@@ -28,13 +29,23 @@ use shared::vision::{
     MINION_SIGHT_RADIUS as MINION_SIGHT, TOWER_SIGHT_RADIUS as TOWER_SIGHT,
 };
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MinimapProjectionSet;
+
 pub struct MinimapPlugin;
 impl Plugin for MinimapPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(crate::minimap_route::MinimapRoutePlugin)
             .init_resource::<MinimapUiState>()
             .init_resource::<MinimapNavigationState>()
+            .init_resource::<MinimapProjection>()
             .add_systems(Startup, setup_minimap_ui)
+            .add_systems(
+                PostUpdate,
+                sync_minimap_projection
+                    .in_set(MinimapProjectionSet)
+                    .before(bevy::ui::UiSystems::Layout),
+            )
             .add_systems(
                 PostUpdate,
                 adapt_minimap_edge.before(bevy::ui::UiSystems::Layout),
@@ -48,6 +59,7 @@ impl Plugin for MinimapPlugin {
             .add_systems(
                 PostUpdate,
                 (
+                    sync_minimap_terrain,
                     update_minimap_icons_system,
                     update_rocket_markers,
                     update_aim_intersections.after(update_minimap_icons_system),
@@ -55,6 +67,7 @@ impl Plugin for MinimapPlugin {
                     sync_minimap_visibility_for_session,
                     update_camera_footprint.after(bevy::camera::CameraUpdateSystems),
                 )
+                    .after(MinimapProjectionSet)
                     .before(bevy::ui::UiSystems::Layout),
             );
     }
@@ -63,7 +76,8 @@ impl Plugin for MinimapPlugin {
 #[derive(Resource, Default)]
 pub struct MinimapNavigationState {
     pub focus_target: Option<Vec3>,
-    pub consumed_primary_click: bool,
+    /// Presses owned by the map, including empty padding inside its frame.
+    pub consumed_pointer_press: bool,
     /// A one-frame move order, separate from the persistent camera focus.
     pub movement_target: Option<Vec3>,
     /// Only a finger that started on the map may pan it.
@@ -92,6 +106,9 @@ struct MinimapUiState {
 }
 #[derive(Component)]
 struct MinimapRoot;
+
+#[derive(Component)]
+struct MinimapTerrain;
 
 /// Persistent anchor marker; life state comes only from current neutral entities.
 #[derive(Component, Clone, Copy, Debug)]
@@ -255,11 +272,7 @@ fn adapt_minimap_edge(
     }
 }
 
-fn setup_minimap_ui(
-    mut commands: Commands,
-    mut state: ResMut<MinimapUiState>,
-    layout: Res<MapLayout>,
-) {
+fn setup_minimap_ui(mut commands: Commands, mut state: ResMut<MinimapUiState>) {
     commands
         .spawn((
             // Block world clicks on the decorative frame as well as the map.
@@ -313,34 +326,6 @@ fn setup_minimap_ui(
             ));
             state.container = Some(map.id());
             map.with_children(|map| {
-                for center in layout.jungle_block_centers() {
-                    let point = map_point(*layout, Vec3::new(center.x, 0.0, center.y));
-                    map.spawn((
-                        marker_node(point, 32.0),
-                        BackgroundColor(Color::srgb(0.07, 0.19, 0.145)),
-                    ));
-                }
-                let river = layout.river_polyline();
-                spawn_map_line(
-                    map,
-                    *layout,
-                    river[0],
-                    river[1],
-                    13.0,
-                    Color::srgb(0.08, 0.27, 0.29),
-                );
-                for lane in layout.lane_polylines() {
-                    for segment in lane.windows(2) {
-                        spawn_map_line(
-                            map,
-                            *layout,
-                            segment[0],
-                            segment[1],
-                            5.0,
-                            Color::srgb(0.40, 0.43, 0.29),
-                        );
-                    }
-                }
                 for edge in 0..4 {
                     map.spawn((
                         Node {
@@ -357,6 +342,91 @@ fn setup_minimap_ui(
         });
 }
 
+fn sync_minimap_terrain(
+    mut commands: Commands,
+    containers: Query<Entity, With<MinimapContainer>>,
+    mut terrain: Query<(Entity, &mut UiTransform), With<MinimapTerrain>>,
+    layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
+) {
+    let transform = projection.terrain_transform(*layout);
+    if !layout.is_changed()
+        && let Ok((_, mut current)) = terrain.single_mut()
+    {
+        current.set_if_neq(transform);
+        return;
+    }
+    let Ok(container) = containers.single() else {
+        return;
+    };
+    for (old, _) in &terrain {
+        commands.entity(old).despawn();
+    }
+    let aram = layout.is_aram();
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            transform,
+            MinimapTerrain,
+            Pickable::IGNORE,
+            ChildOf(container),
+        ))
+        .with_children(|map| {
+            if aram {
+                let height =
+                    ARAM_BOARD_HALF_EXTENTS.y / ARAM_BOARD_HALF_EXTENTS.x * MINIMAP_INNER_SIZE;
+                map.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Percent(100.0),
+                        height: Val::Px(height),
+                        top: Val::Px((MINIMAP_INNER_SIZE - height) * 0.5),
+                        border_radius: BorderRadius::all(Val::Px(7.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.14, 0.26, 0.21)),
+                    Pickable::IGNORE,
+                ));
+            } else {
+                for center in layout.jungle_block_centers() {
+                    let point = MinimapProjection::default()
+                        .point(*layout, Vec3::new(center.x, 0.0, center.y));
+                    map.spawn((
+                        marker_node(point, 32.0),
+                        BackgroundColor(Color::srgb(0.07, 0.19, 0.145)),
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+            let river = layout.river_polyline();
+            spawn_map_line(
+                map,
+                *layout,
+                river[0],
+                river[1],
+                13.0,
+                Color::srgb(0.08, 0.27, 0.29),
+            );
+            for lane in layout.lane_polylines() {
+                for segment in lane.windows(2) {
+                    spawn_map_line(
+                        map,
+                        *layout,
+                        segment[0],
+                        segment[1],
+                        if aram { 19.0 } else { 5.0 },
+                        Color::srgb(0.40, 0.43, 0.29),
+                    );
+                }
+            }
+        });
+}
+
 fn spawn_map_line(
     parent: &mut ChildSpawnerCommands,
     layout: MapLayout,
@@ -365,10 +435,12 @@ fn spawn_map_line(
     width: f32,
     color: Color,
 ) {
-    let a = map_point(layout, Vec3::new(a.x, 0.0, a.y));
-    let b = map_point(layout, Vec3::new(b.x, 0.0, b.y));
+    // The terrain group rotates and scales around its center as a unit.
+    let canonical = MinimapProjection::default();
+    let a = canonical.point(layout, Vec3::new(a.x, 0.0, a.y));
+    let b = canonical.point(layout, Vec3::new(b.x, 0.0, b.y));
     let (node, transform) = line_node(a, b, width);
-    parent.spawn((node, transform, BackgroundColor(color)));
+    parent.spawn((node, transform, BackgroundColor(color), Pickable::IGNORE));
 }
 pub(crate) fn line_node(a: Vec2, b: Vec2, width: f32) -> (Node, UiTransform) {
     let delta = b - a;
@@ -412,8 +484,9 @@ fn handle_minimap_navigation_system(
     camera_query: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     mode: Option<Res<PlayerVisualMode>>,
     ui: Query<&Interaction, With<Button>>,
+    projection: Res<MinimapProjection>,
 ) {
-    navigation.consumed_primary_click = false;
+    navigation.consumed_pointer_press = false;
     navigation.movement_target = None;
     if !context.gameplay_allowed() {
         navigation.touch_id = None;
@@ -430,15 +503,17 @@ fn handle_minimap_navigation_system(
     // UI logical pixels → window logical pixels (the cursor's), F8.1.
     let rect = ui_to_window(rect, ui_scale.as_deref());
     if let Some(cursor) = window.cursor_position() {
-        let target = minimap_cursor_to_world(*layout, rect, cursor);
+        let target = minimap_cursor_to_world(*projection, *layout, rect, cursor);
         if mouse.just_pressed(MouseButton::Right)
             && !keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
         {
             navigation.movement_target = target;
+            navigation.consumed_pointer_press =
+                projection.rotates(*layout) && rect.contains(cursor);
         }
-        if mouse.just_pressed(MouseButton::Left) && target.is_some() {
-            navigation.consumed_primary_click = true;
-            navigation.mouse_dragging = true;
+        if mouse.just_pressed(MouseButton::Left) && rect.contains(cursor) {
+            navigation.consumed_pointer_press = true;
+            navigation.mouse_dragging = target.is_some();
         }
         if mouse.pressed(MouseButton::Left) && navigation.mouse_dragging {
             if let Some(target) = target {
@@ -454,7 +529,9 @@ fn handle_minimap_navigation_system(
         if let Some(touch) = touches.get_pressed(id) {
             navigation.touch_dragged |= touch.position().distance(navigation.touch_start) > 8.0;
             if navigation.touch_dragged {
-                if let Some(target) = minimap_cursor_to_world(*layout, rect, touch.position()) {
+                if let Some(target) =
+                    minimap_cursor_to_world(*projection, *layout, rect, touch.position())
+                {
                     navigation.focus_target = Some(target);
                     camera.locked = true;
                 }
@@ -464,9 +541,10 @@ fn handle_minimap_navigation_system(
             if let Some(touch) = touches.get_released(id)
                 && !navigation.touch_dragged
                 && touch.position().distance(navigation.touch_start) <= 8.0
+                && let Some(target) =
+                    minimap_cursor_to_world(*projection, *layout, rect, touch.position())
             {
-                navigation.movement_target =
-                    minimap_cursor_to_world(*layout, rect, touch.position());
+                navigation.movement_target = Some(target);
                 navigation.focus_target = None;
                 camera.locked = true;
             }
@@ -474,8 +552,8 @@ fn handle_minimap_navigation_system(
         }
     } else {
         for touch in touches.iter_just_pressed() {
-            if minimap_cursor_to_world(*layout, rect, touch.position()).is_some() {
-                navigation.consumed_primary_click = true;
+            if rect.contains(touch.position()) {
+                navigation.consumed_pointer_press = true;
                 navigation.touch_id = Some(touch.id());
                 navigation.touch_start = touch.position();
                 navigation.touch_dragged = false;
@@ -570,6 +648,7 @@ fn container_rect(node: &ComputedNode, transform: &UiGlobalTransform) -> Option<
 fn update_minimap_icons_system(
     mut commands: Commands,
     layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
     mut state: ResMut<MinimapUiState>,
     heroes: Query<
         (
@@ -594,6 +673,7 @@ fn update_minimap_icons_system(
     sprites: Res<SpriteVisualAssets>,
     mode: Res<PlayerVisualMode>,
     game: Option<Res<crate::net::GameStateSnapshot>>,
+    mut markers: Query<(&mut Node, &mut BackgroundColor)>,
 ) {
     let Some(container) = state.container else {
         return;
@@ -652,14 +732,16 @@ fn update_minimap_icons_system(
             thumbnail.map(Handle::id),
         );
         let size = if is_local { 30.0 } else { 24.0 };
-        let mut node = marker_node(map_point(*layout, transform.translation), size);
+        let mut node = marker_node(projection.point(*layout, transform.translation), size);
         node.border = UiRect::all(Val::Px(if is_local { 2.5 } else { 2.0 }));
         node.justify_content = JustifyContent::Center;
         node.align_items = AlignItems::Center;
         if let Some((icon, previous_key)) = state.player_icons.get(&entity) {
             if previous_key == &key {
-                commands.entity(*icon).insert(node);
-                continue;
+                if let Ok((mut current, _)) = markers.get_mut(*icon) {
+                    current.set_if_neq(node);
+                    continue;
+                }
             }
             commands.entity(*icon).despawn();
         }
@@ -763,10 +845,11 @@ fn update_minimap_icons_system(
         };
         sync_dot(
             &mut commands,
+            &mut markers,
             container,
             &mut state.structure_icons,
             entity,
-            map_point(*layout, transform.translation),
+            projection.point(*layout, transform.translation),
             size,
             team_color(*team),
             "MinimapStructure",
@@ -781,16 +864,23 @@ fn update_minimap_icons_system(
         seen.insert(entity);
         sync_dot(
             &mut commands,
+            &mut markers,
             container,
             &mut state.minion_icons,
             entity,
-            map_point(*layout, transform.translation),
+            projection.point(*layout, transform.translation),
             3.5,
             team_color(*team),
             "MinimapMinion",
         );
     }
     despawn_removed_icons(&mut commands, &mut state.minion_icons, &seen);
+    if layout.is_aram() {
+        for icon in state.camp_icons.iter_mut().filter_map(Option::take) {
+            commands.entity(icon).despawn();
+        }
+        return;
+    }
     let camps = shared::jungle::camp_layout(layout.size().x);
     let mut living = [false; shared::jungle::CAMP_COUNT];
     for (transform, kind, stats) in &neutrals {
@@ -832,7 +922,7 @@ fn update_minimap_icons_system(
             shared::jungle::JungleCampKind::Spitter => Color::srgb(0.24, 0.76, 1.0),
         };
         let mut node = marker_node(
-            map_point(*layout, Vec3::new(anchor[0], 0.0, anchor[1])),
+            projection.point(*layout, Vec3::new(anchor[0], 0.0, anchor[1])),
             10.0,
         );
         node.border = UiRect::all(Val::Px(2.0));
@@ -878,6 +968,7 @@ fn update_rocket_markers(
     mut commands: Commands,
     mut state: ResMut<MinimapUiState>,
     layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
     game: Option<Res<crate::net::GameStateSnapshot>>,
 ) {
     let Some(container) = state.container else {
@@ -916,14 +1007,16 @@ fn update_rocket_markers(
                 })
             });
             let color = team_color(effect.owner_team.into());
-            let point = map_point(
-                *layout,
-                Vec3::new(effect.position[0], 0.0, effect.position[1]),
-            );
-            let forward = map_point(*layout, Vec3::new(effect.end[0], 0.0, effect.end[1]));
+            let world = Vec3::new(effect.position[0], 0.0, effect.position[1]);
+            let point = projection.point(*layout, world);
+            let forward = projection.point(*layout, Vec3::new(effect.end[0], 0.0, effect.end[1]));
             let direction = (forward - point).normalize_or_zero();
-            let halo =
-                2.0 * shared::vision::ROCKET_SIGHT_RADIUS / layout.size().x * MINIMAP_INNER_SIZE;
+            let radius = shared::vision::ROCKET_SIGHT_RADIUS;
+            let halo = if projection.rotates(*layout) {
+                2.0 * point.distance(projection.point(*layout, world + Vec3::X * radius))
+            } else {
+                2.0 * radius / layout.size().x * MINIMAP_INNER_SIZE
+            };
             commands.entity(ids[0]).insert((
                 marker_node(point, halo.max(14.0)),
                 BackgroundColor(color.with_alpha(0.28)),
@@ -970,6 +1063,7 @@ fn hero_marker_visible(
 }
 fn sync_dot(
     commands: &mut Commands,
+    markers: &mut Query<(&mut Node, &mut BackgroundColor)>,
     container: Entity,
     icons: &mut HashMap<Entity, Entity>,
     world: Entity,
@@ -979,23 +1073,25 @@ fn sync_dot(
     name: &'static str,
 ) {
     let node = marker_node(point, size);
-    if let Some(icon) = icons.get(&world) {
-        commands
-            .entity(*icon)
-            .insert((node, BackgroundColor(color)));
-    } else {
-        let icon = commands
-            .spawn((
-                node,
-                BackgroundColor(color),
-                ZIndex(2),
-                Name::new(name),
-                ChildOf(container),
-            ))
-            .id();
-        icons.insert(world, icon);
+    if let Some(&icon) = icons.get(&world)
+        && let Ok((mut current, mut tint)) = markers.get_mut(icon)
+    {
+        current.set_if_neq(node);
+        tint.set_if_neq(BackgroundColor(color));
+        return;
     }
+    let icon = commands
+        .spawn((
+            node,
+            BackgroundColor(color),
+            ZIndex(2),
+            Name::new(name),
+            ChildOf(container),
+        ))
+        .id();
+    icons.insert(world, icon);
 }
+
 fn despawn_removed_icons(
     commands: &mut Commands,
     icons: &mut HashMap<Entity, Entity>,
@@ -1023,20 +1119,111 @@ fn sync_minimap_visibility_for_session(
     }
 }
 
-/// Unclamped projection also serves footprint clipping; clamping its endpoints
-/// independently would distort off-map camera edges.
-pub(crate) fn map_point(layout: MapLayout, world: Vec3) -> Vec2 {
-    let normalized = (world.xz() - layout.min) / layout.size();
-    Vec2::new(normalized.y, 1.0 - normalized.x) * MINIMAP_INNER_SIZE
+/// Shared tactical projection. Input reads the last rendered orientation and
+/// PostUpdate resolves the next view before any of the minimap's overlays.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct MinimapProjection {
+    causeway_rotation: Option<Rot2>,
 }
-fn minimap_cursor_to_world(layout: MapLayout, rect: Rect, cursor: Vec2) -> Option<Vec3> {
+
+impl MinimapProjection {
+    pub(crate) fn from_camera(transform: &GlobalTransform) -> Self {
+        // Follow the screen slope of the lane's world +X direction. This keeps
+        // the board top-down and places each team's own end toward the player.
+        let direction = Vec2::new(transform.right().x, -transform.up().x);
+        let causeway_rotation =
+            (direction.is_finite() && direction.length_squared() > 1e-6).then(|| {
+                // Ignore subpixel follow jitter and avoid rebuilding fog for it.
+                const ANGLE_STEP: f32 = 0.25_f32.to_radians();
+                let angle = (direction.y.atan2(direction.x) / ANGLE_STEP).round() * ANGLE_STEP;
+                Rot2::radians(angle)
+            });
+        Self { causeway_rotation }
+    }
+
+    fn rotates(self, layout: MapLayout) -> bool {
+        layout.is_aram() && self.causeway_rotation.is_some()
+    }
+
+    fn terrain_transform(self, layout: MapLayout) -> UiTransform {
+        if self.rotates(layout) {
+            // Fit even the widest rotated board diagonal. A fixed scale leaves
+            // space for icons at the rim and keeps zoom from resizing the map.
+            let board_diameter = 2.0 * ARAM_BOARD_HALF_EXTENTS.length();
+            let scale = (MINIMAP_INNER_SIZE - 16.0) / board_diameter;
+            UiTransform {
+                rotation: self.causeway_rotation.unwrap_or(Rot2::IDENTITY),
+                scale: Vec2::splat(scale * 2.0 * ARAM_BOARD_HALF_EXTENTS.x / MINIMAP_INNER_SIZE),
+                ..UiTransform::IDENTITY
+            }
+        } else {
+            UiTransform::IDENTITY
+        }
+    }
+
+    /// Leave coordinates unclamped so footprint and aim lines can clip as lines.
+    pub(crate) fn point(self, layout: MapLayout, world: Vec3) -> Vec2 {
+        if layout.is_aram() {
+            let transform = self.terrain_transform(layout);
+            let units = MINIMAP_INNER_SIZE / (2.0 * ARAM_BOARD_HALF_EXTENTS.x);
+            let point = transform.rotation * (world.xz() * units * transform.scale);
+            return point + Vec2::splat(MINIMAP_INNER_SIZE * 0.5);
+        }
+        let normalized = (world.xz() - layout.min) / layout.size();
+        Vec2::new(normalized.y, 1.0 - normalized.x) * MINIMAP_INNER_SIZE
+    }
+
+    pub(crate) fn world_xz(self, layout: MapLayout, normalized: Vec2) -> Vec2 {
+        if layout.is_aram() {
+            let transform = self.terrain_transform(layout);
+            let normalized = transform.rotation.inverse() * (normalized - Vec2::splat(0.5));
+            return normalized * (2.0 * ARAM_BOARD_HALF_EXTENTS.x) / transform.scale;
+        }
+        layout.min + Vec2::new(1.0 - normalized.y, normalized.x) * layout.size()
+    }
+}
+
+fn sync_minimap_projection(
+    layout: Res<MapLayout>,
+    mode: Res<PlayerVisualMode>,
+    cameras: Query<Entity, With<MainCamera>>,
+    transforms: bevy::transform::helper::TransformHelper,
+    mut projection: ResMut<MinimapProjection>,
+) {
+    let next = if layout.is_aram() && *mode == PlayerVisualMode::Models3d {
+        cameras
+            .single()
+            .ok()
+            .and_then(|entity| transforms.compute_global_transform(entity).ok())
+            .map(|transform| MinimapProjection::from_camera(&transform))
+            .unwrap_or_default()
+    } else {
+        MinimapProjection::default()
+    };
+    projection.set_if_neq(next);
+}
+
+fn minimap_cursor_to_world(
+    projection: MinimapProjection,
+    layout: MapLayout,
+    rect: Rect,
+    cursor: Vec2,
+) -> Option<Vec3> {
     if !rect.contains(cursor) || rect.size().min_element() <= 0.0 {
         return None;
     }
-    let normalized = (cursor - rect.min) / rect.size();
-    let world = layout.min + Vec2::new(1.0 - normalized.y, normalized.x) * layout.size();
+    let world = projection.world_xz(layout, (cursor - rect.min) / rect.size());
+    if projection.rotates(layout)
+        && !world
+            .abs()
+            .cmple(ARAM_BOARD_HALF_EXTENTS + Vec2::splat(1e-3))
+            .all()
+    {
+        return None;
+    }
     Some(layout.clamp_position(Vec3::new(world.x, PLAYER_SIZE * 0.5, world.y)))
 }
+
 fn team_color(team: Team) -> Color {
     match team {
         Team::Green => Color::srgb(0.30, 0.93, 0.58),
@@ -1049,6 +1236,7 @@ fn update_camera_footprint(
     transforms: bevy::transform::helper::TransformHelper,
     edges: Query<(Entity, &CameraFootprintEdge)>,
     layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
     mode: Res<PlayerVisualMode>,
 ) {
     let corners = cameras.single().ok().and_then(|(entity, camera)| {
@@ -1061,8 +1249,8 @@ fn update_camera_footprint(
     for (entity, edge) in &edges {
         let segment = corners.and_then(|corners| {
             clip_map_segment(
-                map_point(*layout, corners[edge.0]),
-                map_point(*layout, corners[(edge.0 + 1) % 4]),
+                projection.point(*layout, corners[edge.0]),
+                projection.point(*layout, corners[(edge.0 + 1) % 4]),
             )
         });
         if let Some((a, b)) = segment {
@@ -1145,6 +1333,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<MinimapUiState>()
             .init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .insert_resource(crate::net::GameStateSnapshot {
                 state: crate::net::GameState::Running,
                 ..default()
@@ -1192,6 +1381,7 @@ mod tests {
     fn desktop_map_keeps_click_shield_on_its_scaled_upper_left_frame() {
         let mut app = App::new();
         app.init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .init_resource::<MinimapUiState>()
             .add_systems(Startup, setup_minimap_ui)
             .add_systems(
@@ -1220,6 +1410,7 @@ mod tests {
     fn marker_app() -> App {
         let mut app = App::new();
         app.init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .init_resource::<MinimapUiState>()
             .init_resource::<AvatarThumbnails>()
             .init_resource::<SpriteVisualAssets>()
@@ -1327,6 +1518,7 @@ mod tests {
     fn minimap_schedule_works_with_bevys_camera_layout_transform_order() {
         let mut app = App::new();
         app.init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .init_resource::<AvatarThumbnails>()
             .init_resource::<Assets<Image>>()
             .init_resource::<SpriteVisualAssets>()
@@ -1628,6 +1820,7 @@ mod tests {
     #[test]
     fn map_projection_and_clicks_round_trip_at_docked_desktop_and_phone_scales() {
         let layout = MapLayout::default();
+        let projection = MinimapProjection::default();
         for (inset, scale) in [
             (Vec2::new(23.3, 527.3), DESKTOP_MINIMAP_SIZE / MINIMAP_SIZE),
             (Vec2::new(37.0, 17.0), 132.0 / 252.0),
@@ -1640,28 +1833,209 @@ mod tests {
                 Vec3::new(-20.0, 0.0, 50.0),
             ] {
                 let result = minimap_cursor_to_world(
+                    projection,
                     layout,
                     rect,
-                    rect.min + map_point(layout, world) * scale,
+                    rect.min + projection.point(layout, world) * scale,
                 )
                 .unwrap();
                 assert!(result.xz().distance(world.xz()) < 0.001);
             }
             // Decorative frame clicks must not become map orders.
-            assert!(minimap_cursor_to_world(layout, rect, rect.min - Vec2::X).is_none());
+            assert!(
+                minimap_cursor_to_world(projection, layout, rect, rect.min - Vec2::X).is_none()
+            );
             for viewport in [
                 Vec2::new(960.0, 540.0),
                 Vec2::new(1280.0, 720.0),
                 Vec2::new(1600.0, 1000.0),
             ] {
                 let old_lower_right = viewport - Vec2::splat(142.0);
-                assert!(minimap_cursor_to_world(layout, rect, old_lower_right).is_none());
+                assert!(
+                    minimap_cursor_to_world(projection, layout, rect, old_lower_right).is_none()
+                );
             }
         }
-        let home = map_point(layout, layout.home_spawn);
-        let away = map_point(layout, layout.away_spawn);
+        let home = projection.point(layout, layout.home_spawn);
+        let away = projection.point(layout, layout.away_spawn);
         assert!(home.x < away.x && home.y > away.y);
     }
+    #[test]
+    fn causeway_minimap_matches_the_axis_for_both_teams_and_camera_angles() {
+        let layout = MapLayout::aram();
+        let verdant = MapLayout::default();
+        let old = MinimapProjection::default();
+        let eye = Vec3::new(-31.0, 33.0, 25.0);
+        let mut previous_direction: Option<Vec2> = None;
+        for green_eye in [
+            Vec3::new(-16.8, 27.0, 13.2),
+            eye,
+            Quat::from_rotation_y(10_f32.to_radians()) * eye,
+        ] {
+            for side in [1.0, -1.0] {
+                let view = GlobalTransform::from(
+                    Transform::from_xyz(side * green_eye.x, green_eye.y, side * green_eye.z)
+                        .looking_at(Vec3::ZERO, Vec3::Y),
+                );
+                let projection = MinimapProjection::from_camera(&view);
+                let own = projection.point(layout, Vec3::X * (-55.0 * side));
+                let opposing = projection.point(layout, Vec3::X * (55.0 * side));
+                assert!(own.x < opposing.x && own.y > opposing.y);
+                let expected = Vec2::new(view.right().x, -view.up().x).normalize() * side;
+                let direction = (opposing - own).normalize();
+                assert!(direction.abs_diff_eq(expected, 0.0025));
+                if side > 0.0 {
+                    if let Some(previous) = previous_direction {
+                        assert!(direction.distance(previous) > 0.05);
+                    }
+                    previous_direction = Some(direction);
+                }
+                assert_eq!(
+                    projection.point(verdant, verdant.home_spawn),
+                    old.point(verdant, verdant.home_spawn)
+                );
+                for x in [-ARAM_BOARD_HALF_EXTENTS.x, ARAM_BOARD_HALF_EXTENTS.x] {
+                    for z in [-ARAM_BOARD_HALF_EXTENTS.y, ARAM_BOARD_HALF_EXTENTS.y] {
+                        let corner = projection.point(layout, Vec3::new(x, 0.0, z));
+                        assert!(corner.cmpge(Vec2::splat(7.99)).all());
+                        assert!(corner.cmple(Vec2::splat(MINIMAP_INNER_SIZE - 7.99)).all());
+                        let world = projection.world_xz(layout, corner / MINIMAP_INNER_SIZE);
+                        assert!(world.abs_diff_eq(Vec2::new(x, z), 0.001));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn causeway_minimap_uses_canonical_orientation_in_2d_and_verdant() {
+        let mut app = App::new();
+        app.init_resource::<MinimapProjection>()
+            .insert_resource(MapLayout::aram())
+            .insert_resource(PlayerVisualMode::Models3d)
+            .add_systems(Update, sync_minimap_projection);
+        app.world_mut().spawn((
+            MainCamera,
+            Transform::from_xyz(-31.0, 33.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MinimapProjection>()
+                .rotates(MapLayout::aram())
+        );
+        app.insert_resource(PlayerVisualMode::Sprite2d);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<MinimapProjection>(),
+            MinimapProjection::default()
+        );
+        app.insert_resource(PlayerVisualMode::Models3d);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MinimapProjection>()
+                .rotates(MapLayout::aram())
+        );
+        app.insert_resource(MapLayout::default());
+        app.update();
+        assert_eq!(
+            *app.world().resource::<MinimapProjection>(),
+            MinimapProjection::default()
+        );
+    }
+
+    #[test]
+    fn causeway_minimap_pointer_orders_invert_the_rotation_and_consume_padding() {
+        use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+
+        let layout = MapLayout::aram();
+        let transform = GlobalTransform::from(
+            Transform::from_xyz(-31.0, 33.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        );
+        let projection = MinimapProjection::from_camera(&transform);
+        let mut app = App::new();
+        app.insert_resource(layout)
+            .insert_resource(projection)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Touches>()
+            .init_resource::<CameraState>()
+            .init_resource::<MinimapNavigationState>()
+            .init_resource::<GameplayInputContext>()
+            .add_message::<TouchInput>()
+            .add_systems(PreUpdate, touch_screen_input_system)
+            .add_systems(Update, handle_minimap_navigation_system);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow))
+            .id();
+        app.world_mut().spawn((
+            MinimapContainer,
+            ComputedNode {
+                size: Vec2::splat(MINIMAP_INNER_SIZE),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(Vec2::splat(142.0)),
+        ));
+        let world = Vec3::new(-31.0, 0.5, 3.0);
+        let inset = Vec2::splat(142.0 - MINIMAP_INNER_SIZE * 0.5);
+        let target = inset + projection.point(layout, world);
+        let padding = inset + Vec2::ONE;
+
+        let click = |app: &mut App, button, position| {
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .set_cursor_position(Some(position));
+            let mut input = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            input.reset_all();
+            input.press(button);
+            app.update();
+        };
+        click(&mut app, MouseButton::Right, target);
+        let nav = app.world().resource::<MinimapNavigationState>();
+        assert!(nav.movement_target.unwrap().abs_diff_eq(world, 0.001));
+        assert!(nav.focus_target.is_none());
+        click(&mut app, MouseButton::Right, padding);
+        let nav = app.world().resource::<MinimapNavigationState>();
+        assert!(nav.movement_target.is_none() && nav.consumed_pointer_press);
+        click(&mut app, MouseButton::Left, padding);
+        let nav = app.world().resource::<MinimapNavigationState>();
+        assert!(nav.focus_target.is_none() && nav.consumed_pointer_press);
+        click(&mut app, MouseButton::Left, target);
+        assert!(
+            app.world()
+                .resource::<MinimapNavigationState>()
+                .focus_target
+                .unwrap()
+                .abs_diff_eq(world, 0.001)
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        for position in [padding, target] {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                app.world_mut().write_message(TouchInput {
+                    window,
+                    phase,
+                    position,
+                    force: None,
+                    id: 7,
+                });
+                app.update();
+            }
+            let nav = app.world().resource::<MinimapNavigationState>();
+            if position == target {
+                assert!(nav.movement_target.unwrap().abs_diff_eq(world, 0.001));
+                assert!(nav.focus_target.is_none());
+            } else {
+                assert!(nav.movement_target.is_none());
+                assert!(nav.focus_target.unwrap().abs_diff_eq(world, 0.001));
+            }
+        }
+    }
+
     #[test]
     fn shared_detection_reveals_enemy_only_in_living_allied_observer_range() {
         let observers = [
@@ -1755,6 +2129,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Touches>()
             .init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .init_resource::<CameraState>()
             .init_resource::<MinimapNavigationState>()
             .init_resource::<GameplayInputContext>()
@@ -1858,6 +2233,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Touches>()
             .init_resource::<MapLayout>()
+            .init_resource::<MinimapProjection>()
             .init_resource::<CameraState>()
             .init_resource::<MinimapNavigationState>()
             .init_resource::<GameplayInputContext>()
@@ -1912,7 +2288,7 @@ mod tests {
         assert!(
             app.world()
                 .resource::<MinimapNavigationState>()
-                .consumed_primary_click
+                .consumed_pointer_press
         );
     }
     #[test]
@@ -1924,6 +2300,7 @@ mod tests {
                 .init_resource::<ButtonInput<KeyCode>>()
                 .init_resource::<Touches>()
                 .init_resource::<MapLayout>()
+                .init_resource::<MinimapProjection>()
                 .init_resource::<CameraState>()
                 .init_resource::<MinimapNavigationState>()
                 .init_resource::<GameplayInputContext>()
@@ -2024,6 +2401,7 @@ fn update_aim_intersections(
     vector: Option<Res<crate::combat::standard::SkillAimVector>>,
     state: Res<MinimapUiState>,
     layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
     local: Query<&Team, With<Player>>,
     heroes: Query<(&Transform, &Team, &CombatStats), With<RemotePlayer>>,
     mut markers: Local<Vec<Entity>>,
@@ -2041,7 +2419,7 @@ fn update_aim_intersections(
                     && stats.is_alive()
                     && aim_intersects(a, b, radius, pose.translation.xz())
             })
-            .map(|(pose, _, _)| map_point(*layout, pose.translation))
+            .map(|(pose, _, _)| projection.point(*layout, pose.translation))
             .take(5)
             .collect()
     } else {
@@ -2088,6 +2466,7 @@ fn update_pickup_markers(
     mut commands: Commands,
     game: Option<Res<crate::net::GameStateSnapshot>>,
     layout: Res<MapLayout>,
+    projection: Res<MinimapProjection>,
     state: Res<MinimapUiState>,
     mut markers: Local<Vec<Entity>>,
 ) {
@@ -2102,7 +2481,7 @@ fn update_pickup_markers(
         .filter(|p| p.available && p.position.into_iter().all(f32::is_finite))
         .collect();
     for (i, pickup) in pickups.iter().enumerate() {
-        let p = map_point(
+        let p = projection.point(
             *layout,
             Vec3::new(pickup.position[0], 0.0, pickup.position[1]),
         );

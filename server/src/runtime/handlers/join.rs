@@ -34,6 +34,11 @@ impl ServerRuntime {
         now: Instant,
     ) -> ControlFlow<()> {
         let combat_sandbox = self.sandbox_allowed();
+        let ranked_prematch = self.match_started_at.is_none()
+            && self
+                .match_service
+                .worker()
+                .is_some_and(|worker| worker.manifest.preference.rated());
         let targeting_qa = self.targeting_qa;
         let rules = self.rules;
         // A party mate already seated pulls this human onto the same team
@@ -69,12 +74,23 @@ impl ServerRuntime {
             }
             // The ordinary admission gate checked this exact requested item.
             // Preserve round state but reconcile cosmetic equipment, otherwise
-            // choosing empty hands could silently restore a revoked old prop.
-            player.hero.identity.handheld = handheld;
+            // choosing the class default could silently restore a revoked prop.
+            // A locked Ranked seat changes equipment only through its loadout
+            // window. Rejoining cannot apply a different item during loading.
+            if !ranked_prematch || !player.draft.locked {
+                player.hero.identity.handheld = handheld;
+            }
             player.join_error = None;
             self.restore_manual_control(addr);
             self.register_career_participant(addr);
             self.fill_practice_bots(now);
+            return ControlFlow::Break(());
+        }
+        // A practice round restart may have removed the retained seat that
+        // supplied the class during admission. A fresh seat uses this class.
+        if !handheld.compatible(hero_class) {
+            world.players.get_mut(&addr).unwrap().join_error =
+                Some(shared::protocol::JoinRejection::AvatarNotAuthorized);
             return ControlFlow::Break(());
         }
         // Team resolution: `ClientChoice` (dev) honors the client's
