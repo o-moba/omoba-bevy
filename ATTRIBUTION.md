@@ -124,6 +124,10 @@ configuration remain MPL-2.0. This does not relicense imported avatars or CC0 ar
 The runtime step preserves the source and is reproducible with
 `python3 scripts/stage_verdant.py`.
 
+[Calyx Lantern](client/assets/map-props/calyx-lantern.provenance.json) is
+credited to **EazyHood** and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The provenance record documents assistance from OpenAI Codex and identifies the Blender generator.
+
 ## Retargeted actor animations
 
 Retained imported models include Quaternius Universal Animation Library clips,
