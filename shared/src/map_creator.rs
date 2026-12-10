@@ -25,6 +25,7 @@ pub enum Kind {
 }
 
 pub const CALYX_INSTANCE: &str = "environment.glb:lantern / 0001";
+pub const BASE_PROFILE: &str = "verdant_default";
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]

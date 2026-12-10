@@ -29,6 +29,9 @@ struct Rendition {
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     schema_version: u32,
+    geometry_id: Option<String>,
+    base_profile: Option<String>,
+    revision: Option<u64>,
     bindings: Vec<Binding>,
 }
 
@@ -42,7 +45,18 @@ struct Binding {
 
 fn parse(bytes: &[u8]) -> Option<Bindings> {
     let manifest: Manifest = serde_json::from_slice(bytes).ok()?;
-    if manifest.schema_version != 1 || manifest.bindings.len() > 64 {
+    let compatible_base = match (
+        manifest.geometry_id.as_deref(),
+        manifest.base_profile.as_deref(),
+        manifest.revision,
+    ) {
+        (None, None, None) => true, // Earlier Registry responses were implicit Verdant.
+        (Some(shared::map::GEOMETRY_ID), Some(map_creator::BASE_PROFILE), Some(revision)) => {
+            revision > 0
+        }
+        _ => false,
+    };
+    if !compatible_base || manifest.schema_version != 1 || manifest.bindings.len() > 64 {
         return None;
     }
     let mut bindings = BTreeMap::new();
@@ -227,6 +241,27 @@ pub fn poll() -> Option<Arc<Models>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_configuration_names_the_authored_base() {
+        assert_eq!(
+            shared::map::ResolvedMap::default().map_profile,
+            map_creator::BASE_PROFILE
+        );
+        let mut feed = serde_json::json!({
+            "schemaVersion": 1,
+            "geometryId": shared::map::GEOMETRY_ID,
+            "baseProfile": map_creator::BASE_PROFILE,
+            "revision": 2,
+            "bindings": [],
+        });
+        assert!(parse(feed.to_string().as_bytes()).is_some());
+        feed["baseProfile"] = serde_json::json!("different_preset");
+        assert!(parse(feed.to_string().as_bytes()).is_none());
+        feed["baseProfile"] = serde_json::json!(map_creator::BASE_PROFILE);
+        feed["geometryId"] = serde_json::json!(shared::map::ARAM_GEOMETRY_ID);
+        assert!(parse(feed.to_string().as_bytes()).is_none());
+    }
 
     fn ready(path: &str) -> ReviewedModel {
         ReviewedModel {

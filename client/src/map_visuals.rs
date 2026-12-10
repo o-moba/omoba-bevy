@@ -549,11 +549,17 @@ fn apply_config(
 fn apply_reviewed(
     mut registry: ResMut<MapVisualRegistry>,
     map: Option<Res<crate::maps::MapLayout>>,
+    snapshot: Option<Res<crate::net::GameStateSnapshot>>,
     consent: Option<Res<crate::legal::LegalConsent>>,
     mode: Option<Res<PlayerVisualMode>>,
 ) {
     let active = mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d)
         && map.is_some_and(|map| !map.is_aram())
+        && snapshot.is_none_or(|snapshot| {
+            (snapshot.geometry_id.is_empty() || snapshot.geometry_id == shared::map::GEOMETRY_ID)
+                && (snapshot.map_profile.is_empty()
+                    || snapshot.map_profile == shared::map_creator::BASE_PROFILE)
+        })
         && crate::account_region::features().ekza
         && crate::legal::bound_and_accepted(consent);
     let next = active.then(reviewed::poll).flatten();
