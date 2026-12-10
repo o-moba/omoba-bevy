@@ -1,7 +1,10 @@
 //! Local map cosmetics bound to authored instance roots, never simulation state.
 pub(crate) mod river;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
@@ -10,6 +13,7 @@ use bevy::{
     prelude::*,
     world_serialization::WorldInstance,
 };
+use omoba_passport::sponsorship::map_visuals as reviewed;
 use serde::Deserialize;
 
 use crate::{
@@ -102,6 +106,7 @@ struct Config {
 pub struct MapVisualRegistry {
     config: Config,
     revision: u64,
+    reviewed: Option<Arc<reviewed::Models>>,
 }
 
 impl Default for MapVisualRegistry {
@@ -134,6 +139,7 @@ impl Default for MapVisualRegistry {
                 instances: HashMap::new(),
             },
             revision: 0,
+            reviewed: None,
         }
     }
 }
@@ -148,6 +154,7 @@ impl MapVisualRegistry {
     pub fn replace_json(&mut self, json: &str) -> Result<(), String> {
         let mut replacement = Self::from_json(json)?;
         replacement.revision = self.revision.wrapping_add(1);
+        replacement.reviewed = self.reviewed.take();
         *self = replacement;
         Ok(())
     }
@@ -258,6 +265,22 @@ impl MapVisualRegistry {
         }
         result
     }
+
+    fn resolve_prop(&self, prop: &MapPropInstance) -> MapVisualProfile {
+        let mut profile = self.resolve(&prop.archetype, &prop.key);
+        if let Some(path) = self
+            .reviewed
+            .as_ref()
+            .and_then(|models| models.get(&prop.key))
+        {
+            profile.model = Some(MapModel {
+                path: path.clone(),
+                scene: 0,
+                preserve_collision: true,
+            });
+        }
+        profile
+    }
 }
 
 /// Stable binding on the real prop/structure presentation root. Readiness means
@@ -328,6 +351,9 @@ impl MapVisualCache {
         (self.models.len(), self.materials.len())
     }
     fn scene(&mut self, path: &str, server: &AssetServer) -> Option<Handle<WorldAsset>> {
+        if path.starts_with("ekza://map-visuals/") {
+            return Some(server.load(path.to_owned()));
+        }
         if let Some(handle) = self.models.get(path) {
             return Some(handle.clone());
         }
@@ -452,7 +478,7 @@ impl Plugin for MapVisualsPlugin {
             .init_asset::<LoadedMapVisuals>()
             .init_asset_loader::<MapVisualLoader>()
             .add_systems(Startup, request_config)
-            .add_systems(Update, apply_config)
+            .add_systems(Update, (apply_config, apply_reviewed))
             .add_systems(
                 PostUpdate,
                 (
@@ -481,7 +507,7 @@ fn apply_config(
     };
     if let Some(loaded) = assets.get(handle) {
         let revision = registry.revision.wrapping_add(1);
-        *registry = loaded.0.clone();
+        registry.config = loaded.0.config.clone();
         registry.revision = revision;
         pending.0 = None;
     } else if matches!(
@@ -491,6 +517,28 @@ fn apply_config(
         warn!("Map visual manifest unavailable/invalid; using authored defaults");
         registry.revision = registry.revision.wrapping_add(1);
         pending.0 = None;
+    }
+}
+fn apply_reviewed(
+    mut registry: ResMut<MapVisualRegistry>,
+    map: Option<Res<crate::maps::MapLayout>>,
+    consent: Option<Res<crate::legal::LegalConsent>>,
+    mode: Res<PlayerVisualMode>,
+) {
+    let active = *mode == PlayerVisualMode::Models3d
+        && map.is_some_and(|map| !map.is_aram())
+        && crate::account_region::features().ekza
+        && crate::legal::bound_and_accepted(consent);
+    let next = active.then(reviewed::poll).flatten();
+    let next = next.filter(|models| !models.is_empty());
+    let unchanged = match (&registry.reviewed, &next) {
+        (None, None) => true,
+        (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+        _ => false,
+    };
+    if !unchanged {
+        registry.reviewed = next;
+        registry.revision = registry.revision.wrapping_add(1);
     }
 }
 
@@ -628,7 +676,7 @@ fn reconcile_props(
             continue;
         }
         if dirty {
-            let profile = registry.resolve(&prop.archetype, &prop.key);
+            let profile = registry.resolve_prop(&prop);
             let model = profile
                 .model
                 .as_ref()

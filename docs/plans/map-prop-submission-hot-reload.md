@@ -14,13 +14,20 @@ EazyHood's [Calyx Lantern contribution (#168)](https://github.com/o-moba/omoba-b
 - The dev Hub returned a TLS handshake error on the contribution link, so a fresh hosted upload and browser review remain unverified. In production, the public catalogue loaded, the Studio status endpoint alternated between HTTP 200 and 503, and the production Registry rejected `map_prop` as an unsupported kind.
 - The exact Calyx Lantern GLB from #168 passed the dev Registry's `map_prop` validator. The Registry's disposable PostgreSQL and HTTP test also passed with that file, covering request, approval, activation, expiry and revocation for the existing sculpture slot. The local test uses fixture identities and storage metadata.
 
-## Scope of this pilot
+## Creator map
 
-Reuse the existing submission, review, hosted GLB and download paths. Pin an approved rendition to the authored `environment.glb:lantern / 0001` instance on Verdant Confluence. The existing 24-hour sculpture slot serves a separate purpose; this pilot needs a binding and an update lifecycle for a fixed map decoration.
+The portal's `/creators/map` page shows the Verdant Confluence lanes, Calyx Lantern, all 18 towers and both Nexuses. Select a point to see its reference GLB and the name, credit and license of the published community model. The Ekza Hub link opens its submission brief. The purple marker opens the existing 24-hour sculpture workflow.
 
-## Pilot checks
+Ekza Registry registers a `verdant.map.*` requirement for each selectable object. The author's self-contained GLB passes the existing `map-prop-glb-v1` checks. The curator publishes the revision and the OMOBA project reviewer approves the exact rendition for its target. The most recent eligible approval selects the model. Revocation or unpublication removes its binding from `GET /v1/projects/omoba/map-visuals`.
 
-- [ ] Repeat a fresh upload and both reviews in the dev Hub, preserving Calyx Lantern's credit, license and provenance.
-- [ ] Apply the approved rendition to the authored lantern instance in a running local match.
-- [ ] Approve a second revision and verify that the client applies it without a restart or a new GLB commit.
-- [ ] Verify the authored fallback when a revision cannot load or is withdrawn. Confirm that collision and gameplay match the baseline.
+The 3D client refreshes this manifest every 30 seconds. It gets immutable renditions from the active connection profile's Registry and verifies their length, SHA-256 and GLB structure. The game keys each approved model to the original instance and checks the footprint and pivot of solid structures before displaying them. Simulation owns collision, positions and combat parameters. The renderer uses built-in geometry when a remote model is absent or unusable. It restores built-in visuals after 90 seconds without a valid Registry response. The 2D game uses its existing sprites.
+
+## Updating the map
+
+Positions and stable target IDs come from `shared::map_creator::targets()`. After changing the map geometry or the curated targets, run the exporter from this repository and commit the regenerated snapshot in the portal. Add matching Registry requirements when introducing target IDs.
+
+```sh
+cargo run -q -p shared --example export_verdant_creator_map > ../omoba-web/src/lib/verdant-creator-map.json
+```
+
+Roll out the Registry migration and Hub, then the portal and 3D client on the same contour. Verify a fresh hosted submission and both approvals in that contour before announcing the feature.
