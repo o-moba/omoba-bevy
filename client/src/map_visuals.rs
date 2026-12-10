@@ -266,20 +266,33 @@ impl MapVisualRegistry {
         result
     }
 
-    fn resolve_prop(&self, prop: &MapPropInstance) -> MapVisualProfile {
+    fn resolve_prop(
+        &self,
+        prop: &MapPropInstance,
+        bounds: MeshBounds,
+    ) -> (MapVisualProfile, Transform) {
         let mut profile = self.resolve(&prop.archetype, &prop.key);
-        if let Some(path) = self
-            .reviewed
-            .as_ref()
-            .and_then(|models| models.get(&prop.key))
+        let mut fit = Transform::IDENTITY;
+        if let Some(models) = &self.reviewed
+            && let Some(model) = models.get(&prop.key).or_else(|| {
+                let group = shared::map_creator::GROUPS
+                    .iter()
+                    .find(|group| group.matches(&prop.key, &prop.archetype))?;
+                let model = models.get(group.requirement_id)?;
+                fit = bounds.fit_group(
+                    Vec3::from_array(model.fit.min),
+                    Vec3::from_array(model.fit.max),
+                )?;
+                Some(model)
+            })
         {
             profile.model = Some(MapModel {
-                path: path.clone(),
+                path: model.path.clone(),
                 scene: 0,
                 preserve_collision: true,
             });
         }
-        profile
+        (profile, fit)
     }
 }
 
@@ -336,6 +349,10 @@ enum ReplacementStatus {
 #[derive(Component)]
 struct ReplacementRoot;
 
+/// Keeps artist materials out of the baked Verdant environment palette.
+#[derive(Component)]
+pub(crate) struct ReviewedMapVisual;
+
 #[derive(Component)]
 struct OriginalMaterial(Handle<StandardMaterial>);
 
@@ -374,6 +391,16 @@ struct MeshBounds {
 }
 
 impl MeshBounds {
+    fn fit_group(self, min: Vec3, max: Vec3) -> Option<Transform> {
+        let scale = (self.max - self.min) / (max - min);
+        if !scale.is_finite() || scale.min_element() < 0.25 || scale.max_element() > 4.0 {
+            return None;
+        }
+        // Fit to each instance before applying its authored rotation and scale.
+        // This preserves the footprint and ground plane of variants in a group.
+        Some(Transform::from_translation(self.min - min * scale).with_scale(scale))
+    }
+
     fn collision_compatible(self, other: Self) -> bool {
         let own = self.max - self.min;
         let new = other.max - other.min;
@@ -676,7 +703,7 @@ fn reconcile_props(
             continue;
         }
         if dirty {
-            let profile = registry.resolve_prop(&prop);
+            let (profile, fit) = registry.resolve_prop(&prop, state.original_bounds);
             let model = profile
                 .model
                 .as_ref()
@@ -699,18 +726,23 @@ fn reconcile_props(
                     && let Some(server) = server.as_ref()
                     && let Some(scene) = cache.scene(path, server)
                 {
-                    let replacement = commands
-                        .spawn((
-                            WorldAssetRoot(scene.clone()),
-                            Transform::IDENTITY,
-                            Visibility::Hidden,
-                            ReplacementRoot,
-                            ChildOf(entity),
-                            Name::new("Map prop / replacement"),
-                        ))
-                        .id();
-                    state.replacement =
-                        Some((path.clone(), replacement, scene, ReplacementStatus::Pending));
+                    let mut replacement = commands.spawn((
+                        WorldAssetRoot(scene.clone()),
+                        fit,
+                        Visibility::Hidden,
+                        ReplacementRoot,
+                        ChildOf(entity),
+                        Name::new("Map prop / replacement"),
+                    ));
+                    if path.starts_with("ekza://map-visuals/") {
+                        replacement.insert(ReviewedMapVisual);
+                    }
+                    state.replacement = Some((
+                        path.clone(),
+                        replacement.id(),
+                        scene,
+                        ReplacementStatus::Pending,
+                    ));
                 }
             }
             state.applied_revision = Some(registry.revision());
@@ -744,7 +776,10 @@ fn reconcile_props(
                     .and_then(|meshes| {
                         drawable_bounds(*replacement, &children, &nodes, &drawables, meshes)
                     })
-                    .is_some_and(|bounds| {
+                    .zip(nodes.get(*replacement).ok())
+                    .is_some_and(|(mut bounds, (fit, _))| {
+                        bounds.min = bounds.min * fit.scale + fit.translation;
+                        bounds.max = bounds.max * fit.scale + fit.translation;
                         if prop.solid {
                             original_bounds.collision_compatible(bounds)
                         } else {

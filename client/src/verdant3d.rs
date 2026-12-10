@@ -174,6 +174,7 @@ fn apply_environment_palette(
     mut cache: ResMut<VerdantPaletteMaterials>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     roots: Query<(), Or<(With<VerdantEnvironment>, With<VerdantFoliage>)>>,
+    reviewed: Query<(), With<crate::map_visuals::ReviewedMapVisual>>,
     parents: Query<&ChildOf>,
     mut meshes: Query<
         (
@@ -195,6 +196,9 @@ fn apply_environment_palette(
         let mut ancestor = entity;
         let mut is_environment = false;
         for _ in 0..32 {
+            if reviewed.contains(ancestor) {
+                break;
+            }
             if roots.contains(ancestor) {
                 is_environment = true;
                 break;

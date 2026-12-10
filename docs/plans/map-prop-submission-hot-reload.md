@@ -18,13 +18,17 @@ EazyHood's [Calyx Lantern contribution (#168)](https://github.com/o-moba/omoba-b
 
 The portal's `/creators/map` page shows the Verdant Confluence lanes, Calyx Lantern, all 18 towers and both Nexuses. Select a point to see its reference GLB and the name, credit and license of the published community model. The Ekza Hub link opens its submission brief. The purple marker opens the existing 24-hour sculpture workflow.
 
+The map also shows 19 asset groups across 941 authored placements. The five tree groups cover 113 trees. Click a group placement or choose a group from the list to highlight all its positions and open its brief. Each group uses one approved GLB, including when the shipped map has multiple cosmetic variants of its archetype. Calyx has its own instance brief.
+
 Ekza Registry registers a `verdant.map.*` requirement for each selectable object. The author's self-contained GLB passes the existing `map-prop-glb-v1` checks. The curator publishes the revision and the OMOBA project reviewer approves the exact rendition for its target. The most recent eligible approval selects the model. Revocation or unpublication removes its binding from `GET /v1/projects/omoba/map-visuals`.
 
 The 3D client refreshes this manifest every 30 seconds. It gets immutable renditions from the active connection profile's Registry and verifies their length, SHA-256 and GLB structure. The game keys each approved model to the original instance and checks the footprint and pivot of solid structures before displaying them. Simulation owns collision, positions and combat parameters. The renderer uses built-in geometry when a remote model is absent or unusable. It restores built-in visuals after 90 seconds without a valid Registry response. The 2D game uses its existing sprites.
 
+For group models the loader checks the brief's triangle budget, with up to 12 primitives and 24 nodes per model. The renderer fits a compatible model to each instance's original local bounds, keeps artist materials and reuses the loaded scene across the group. Terrain and the traversable bridge remain authored map geometry.
+
 ## Updating the map
 
-Positions and stable target IDs come from `shared::map_creator::targets()`. After changing the map geometry or the curated targets, run the exporter from this repository and commit the regenerated snapshot in the portal. Add matching Registry requirements when introducing target IDs.
+Tower and Nexus positions and IDs come from `shared::map_creator::targets()`. The exporter finds asset groups declared in `shared::map_creator::GROUPS` in the shipped environment and foliage GLBs. It reads placement coordinates from the scene roots and marks solid props using the navigation data. After changing the map or its groups, run the exporter from this repository and commit the regenerated snapshot in the portal. Add matching Registry requirements when introducing target IDs.
 
 ```sh
 cargo run -q -p shared --example export_verdant_creator_map > ../omoba-web/src/lib/verdant-creator-map.json

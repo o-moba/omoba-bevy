@@ -10,7 +10,13 @@ use std::{
     time::Instant,
 };
 
-pub type Models = BTreeMap<String, String>;
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewedModel {
+    pub path: String,
+    pub fit: model::ModelFit,
+}
+
+pub type Models = BTreeMap<String, ReviewedModel>;
 type Bindings = BTreeMap<String, Rendition>;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,14 +48,18 @@ fn parse(bytes: &[u8]) -> Option<Bindings> {
     let mut bindings = BTreeMap::new();
     for binding in manifest.bindings {
         // A newer game may author additional targets on the same map.
-        let Some(target) = map_creator::target(&binding.requirement_id) else {
+        let key = if let Some(target) = map_creator::target(&binding.requirement_id) {
+            target.instance_key.as_str()
+        } else if let Some(group) = map_creator::group(&binding.requirement_id) {
+            group.requirement_id
+        } else {
             continue;
         };
         if !digest(&binding.sha256)
             || !(1..=model::MAX_BYTES as u64).contains(&binding.size_bytes)
             || bindings
                 .insert(
-                    target.instance_key.clone(),
+                    key.to_owned(),
                     Rendition {
                         sha: binding.sha256,
                         size: binding.size_bytes,
@@ -68,7 +78,7 @@ fn install(
     base: &Url,
     root: &Path,
     rendition: &Rendition,
-) -> Result<String, String> {
+) -> Result<ReviewedModel, String> {
     let url = base
         .join(&format!("/v1/studio/assets/{}/rendition", rendition.sha))
         .map_err(|error| error.to_string())?;
@@ -80,18 +90,18 @@ fn install(
         &rendition.sha,
         rendition.size,
     )
-    .map(|(path, _)| path)
+    .map(|(path, fit)| ReviewedModel { path, fit })
 }
 
 enum ResultMessage {
     Manifest(Instant, Result<Bindings, String>),
-    Model(Rendition, Result<String, String>),
+    Model(Rendition, Result<ReviewedModel, String>),
 }
 
 #[derive(Default)]
 struct State {
     bindings: Bindings,
-    installed: BTreeMap<Rendition, String>,
+    installed: BTreeMap<Rendition, ReviewedModel>,
     attempted: HashSet<Rendition>,
     ready: Arc<Models>,
     stale_at: Option<Instant>,
@@ -111,7 +121,15 @@ impl State {
         let next: Models = self
             .bindings
             .iter()
-            .filter_map(|(key, model)| Some((key.clone(), self.installed.get(model)?.clone())))
+            .filter_map(|(key, model)| {
+                let ready = self.installed.get(model)?;
+                if let Some(group) = map_creator::group(key)
+                    && !fits_group(group, ready.fit)
+                {
+                    return None;
+                }
+                Some((key.clone(), ready.clone()))
+            })
             .collect();
         if *self.ready != next {
             self.ready = Arc::new(next);
@@ -137,6 +155,14 @@ impl State {
         }
         self.refresh_ready(now);
     }
+}
+
+fn fits_group(group: map_creator::Group, fit: model::ModelFit) -> bool {
+    let triangles = group.max_triangles();
+    fit.triangles <= triangles
+        && fit.vertices <= triangles * 3
+        && fit.primitives <= 12
+        && fit.nodes <= 24
 }
 
 struct Runtime {
@@ -202,6 +228,43 @@ pub fn poll() -> Option<Arc<Models>> {
 mod tests {
     use super::*;
 
+    fn ready(path: &str) -> ReviewedModel {
+        ReviewedModel {
+            path: path.into(),
+            fit: model::ModelFit {
+                scale: 1.,
+                offset: [0.; 3],
+                min: [0.; 3],
+                max: [1.; 3],
+                triangles: 10,
+                vertices: 15,
+                primitives: 1,
+                nodes: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn groups_enforce_the_instance_geometry_budget_before_loading() {
+        let id = "verdant.map.group.tree-jade-canopy";
+        let feed = serde_json::json!({
+            "schemaVersion": 1,
+            "bindings": [{"requirementId": id, "sha256": "a".repeat(64), "sizeBytes": 512}],
+        });
+        let bindings = parse(feed.to_string().as_bytes()).unwrap();
+        let model = bindings[id].clone();
+        let now = Instant::now();
+        let mut state = State::default();
+        state.apply(ResultMessage::Manifest(now, Ok(bindings)), now);
+
+        let mut over_budget = ready("large");
+        over_budget.fit.triangles = map_creator::group(id).unwrap().max_triangles() + 1;
+        state.apply(ResultMessage::Model(model.clone(), Ok(over_budget)), now);
+        assert!(state.ready.is_empty());
+        state.apply(ResultMessage::Model(model, Ok(ready("tree"))), now);
+        assert_eq!(state.ready[id].path, "tree");
+    }
+
     #[test]
     fn exact_target_and_revocation_win_over_a_late_download() {
         let now = Instant::now();
@@ -215,14 +278,14 @@ mod tests {
         let model = bindings.get("base_green").unwrap().clone();
         let mut state = State::default();
         state.apply(ResultMessage::Manifest(now, Ok(bindings.clone())), now);
-        state.apply(ResultMessage::Model(model.clone(), Ok("first".into())), now);
-        assert_eq!(state.ready.get("base_green").unwrap(), "first");
+        state.apply(ResultMessage::Model(model.clone(), Ok(ready("first"))), now);
+        assert_eq!(state.ready.get("base_green").unwrap().path, "first");
         state.apply(ResultMessage::Manifest(now, Ok(Bindings::new())), now);
-        state.apply(ResultMessage::Model(model.clone(), Ok("late".into())), now);
+        state.apply(ResultMessage::Model(model.clone(), Ok(ready("late"))), now);
         assert!(state.ready.is_empty());
 
         state.apply(ResultMessage::Manifest(now, Ok(bindings)), now);
-        state.apply(ResultMessage::Model(model, Ok("second".into())), now);
+        state.apply(ResultMessage::Model(model, Ok(ready("second"))), now);
         state.refresh_ready(now + MAX_STALE);
         assert!(state.ready.is_empty());
     }
