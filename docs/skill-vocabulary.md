@@ -264,6 +264,14 @@ of `client/assets/animations/humanoid-motion-v1.json` (see `docs/humanoid-motion
 | `caster` | the caster bolt sample |
 | `tower` | the tower shot sample |
 | `bluff` | the bluff sample; `dagger_bluff` only |
+| `radiant_charge` | the Horizon Ray charge: a short ignition in `tick`, and in `tail` a swell that is loudest when the ray fires, one `dawn_ray` windup after it starts |
+| `radiant_beam` | a ray firing: a warm low thump, a bright bell cluster and a burst of air |
+| `blade_swing` | the leather lift and air of a Warrior sword swing |
+| `blade_hit` | a steel edge ringing on confirmed contact |
+| `guard_hit` | a blunt guard strike with a low thud |
+| `rally_cast` | the rising tone of Battle Rally |
+| `rally_heal` | the resolving tone of confirmed healing |
+| `rampage_windup` | the rising air of the Rampage windup |
 
 ## Audio slices
 

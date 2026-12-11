@@ -3,6 +3,7 @@ pub(crate) mod aim_preview;
 mod bars;
 mod cast;
 mod cooldown;
+mod desktop_utilities;
 mod enemy_portraits;
 mod feedback;
 mod hotbar;
@@ -29,6 +30,7 @@ pub(crate) use cast::{PendingCast, queue_cast_request};
 pub use cooldown::LocalCastCooldown;
 #[cfg(test)]
 pub(crate) use cooldown::effective_cast_duration;
+pub(crate) use desktop_utilities::DesktopUtility;
 pub(crate) use feedback::ActionFeedback;
 pub(crate) use mobile::mobile_assisted_target;
 pub use selection::TargetState;
@@ -93,9 +95,11 @@ impl Plugin for CombatPlugin {
         .add_systems(
             PostUpdate,
             (standard::draw_minimap_aim, standard::draw_minimap_traps)
+                .after(crate::minimap::MinimapProjectionSet)
                 .before(bevy::ui::UiSystems::Layout),
         )
         .add_ui_action::<hotbar::HotbarAction>()
+        .add_ui_action::<DesktopUtility>()
         .add_ui_action::<enemy_portraits::EnemyPortraitAction>()
         .add_systems(
             Update,
@@ -117,6 +121,7 @@ impl Plugin for CombatPlugin {
         .init_resource::<LocalCastCooldown>()
         .init_resource::<WorldPointerState>()
         .init_resource::<PendingCast>()
+        .init_resource::<cast::DesktopAim>()
         .init_resource::<ActionFeedback>()
         .init_resource::<inspection::SkillInspection>()
         .add_systems(
@@ -152,6 +157,7 @@ impl Plugin for CombatPlugin {
                 sync_authoritative_cooldown_durations,
                 update_action_feedback,
                 crate::targeting::clear_invalid_selection,
+                cast::sample_desktop_aim,
                 cast_spell_system,
                 skill_button_system,
                 mobile_cast_system,
@@ -174,6 +180,15 @@ impl Plugin for CombatPlugin {
         app.add_systems(
             Update,
             skill_card::paint_skill_card.in_set(crate::ui::UiSet::Paint),
+        );
+        app.add_systems(
+            Update,
+            (
+                desktop_utilities::activate_mobility
+                    .after(WorldMovementInputSet)
+                    .in_set(InputContextSet::Actions),
+                desktop_utilities::update_buttons.after(update_skill_bar_system),
+            ),
         );
         configure_target_presentation(app);
         app.add_systems(
@@ -200,6 +215,7 @@ fn configure_target_presentation(app: &mut App) {
             crate::targeting::draw_locked_target,
             crate::targeting::refresh_aim_projection,
             crate::targeting::draw_targeting_ui.after(crate::targeting::refresh_aim_projection),
+            enemy_portraits::draw_enemy_portrait_directions,
         )
             .after(crate::net::NetworkGroundingSet)
             .after(bevy::camera::CameraUpdateSystems)
@@ -208,6 +224,9 @@ fn configure_target_presentation(app: &mut App) {
             .before(bevy::transform::TransformSystems::Propagate),
     );
 }
+
+#[cfg(test)]
+mod desktop_aim_tests;
 
 #[cfg(test)]
 mod target_presentation_tests;

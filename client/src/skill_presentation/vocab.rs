@@ -339,6 +339,14 @@ vocabulary! {
         Caster = "caster": "the caster bolt sample",
         Tower = "tower": "the tower shot sample",
         Bluff = "bluff": "the bluff sample; `dagger_bluff` only",
+        RadiantCharge = "radiant_charge": "the Horizon Ray charge: a short ignition in `tick`, and in `tail` a swell that is loudest when the ray fires, one `dawn_ray` windup after it starts",
+        RadiantBeam = "radiant_beam": "a ray firing: a warm low thump, a bright bell cluster and a burst of air",
+        BladeSwing = "blade_swing": "the leather lift and air of a Warrior sword swing",
+        BladeHit = "blade_hit": "a steel edge ringing on confirmed contact",
+        GuardHit = "guard_hit": "a blunt guard strike with a low thud",
+        RallyCast = "rally_cast": "the rising tone of Battle Rally",
+        RallyHeal = "rally_heal": "the resolving tone of confirmed healing",
+        RampageWindup = "rampage_windup": "the rising air of the Rampage windup",
     }
 }
 
@@ -698,7 +706,7 @@ mod tests {
             ImpactKind: 17,
             ParticleShape: 13,
             PaletteSlot: 4,
-            AudioBase: 7,
+            AudioBase: 15,
             AudioSlice: 4,
             ProjectileForm: 7,
             ProjectilePresentation: 3,

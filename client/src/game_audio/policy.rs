@@ -5,7 +5,7 @@ use serde::Deserialize;
 use shared::{
     HeroClass,
     combat::{CombatEntity, CombatEntityKind, CombatEvent, ProjectileStyle},
-    loadout::LoadoutState,
+    loadout::{EffectVisualKind, LoadoutState, SkillEffectState},
 };
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     skill_presentation::{
         SkillPresentation, SoundCue,
         cast::{CastKey, SkillCastObserved},
-        stage::{EndKind, StageChange, StageEvent, Transition},
+        stage::{EndKind, StageChange, StageEvent, TelegraphSeen, Transition},
         vocab::{AudioBase, AudioSlice},
     },
     team::Team,
@@ -55,10 +55,24 @@ pub(crate) enum AudioCue {
     TrapTrigger,
     Bluff,
     VitalBreak,
+    /// The Horizon Ray charge: its ignition is the cast, its swell the warning.
+    RadiantCharge,
+    /// The Horizon Ray firing.
+    RadiantBeam,
+    /// A beam hit inside the core of the ray.
+    RadiantCore,
+    /// A Radiance mark detonated.
+    RadianceBurst,
+    BladeSwing,
+    BladeHit,
+    GuardHit,
+    RallyCast,
+    RallyHeal,
+    RampageWindup,
 }
 
 impl AudioCue {
-    pub(super) const ALL: [Self; 20] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::Melee,
         Self::Arrow,
         Self::Arcane,
@@ -79,6 +93,16 @@ impl AudioCue {
         Self::TrapTrigger,
         Self::Bluff,
         Self::VitalBreak,
+        Self::RadiantCharge,
+        Self::RadiantBeam,
+        Self::RadiantCore,
+        Self::RadianceBurst,
+        Self::BladeSwing,
+        Self::BladeHit,
+        Self::GuardHit,
+        Self::RallyCast,
+        Self::RallyHeal,
+        Self::RampageWindup,
     ];
 
     pub(crate) const fn id(self) -> &'static str {
@@ -103,6 +127,16 @@ impl AudioCue {
             Self::TrapTrigger => "trap_trigger",
             Self::Bluff => "bluff",
             Self::VitalBreak => "vital_break",
+            Self::RadiantCharge => "radiant_charge",
+            Self::RadiantBeam => "radiant_beam",
+            Self::RadiantCore => "radiant_core",
+            Self::RadianceBurst => "radiance_burst",
+            Self::BladeSwing => "blade_swing",
+            Self::BladeHit => "blade_hit",
+            Self::GuardHit => "guard_hit",
+            Self::RallyCast => "rally_cast",
+            Self::RallyHeal => "rally_heal",
+            Self::RampageWindup => "rampage_windup",
         }
     }
 
@@ -110,6 +144,9 @@ impl AudioCue {
         matches!(self, Self::UiClick | Self::UiConfirm)
     }
 
+    /// The admission order of a frame, lowest first. The core note and the Radiance burst
+    /// add to a hit that already has a voice, so they come after every other voice and are
+    /// the first to go when the frame is full.
     pub(super) const fn priority(self) -> u8 {
         match self {
             Self::Victory | Self::Defeat | Self::Death => 0,
@@ -121,6 +158,7 @@ impl AudioCue {
             | Self::TrapTrigger
             | Self::VitalBreak => 1,
             Self::UiClick | Self::UiConfirm | Self::Hit => 2,
+            Self::RadiantCore | Self::RadianceBurst => 4,
             _ => 3,
         }
     }
@@ -145,6 +183,14 @@ impl AudioCue {
             AudioBase::Caster => Self::Caster,
             AudioBase::Tower => Self::Tower,
             AudioBase::Bluff => Self::Bluff,
+            AudioBase::RadiantCharge => Self::RadiantCharge,
+            AudioBase::RadiantBeam => Self::RadiantBeam,
+            AudioBase::BladeSwing => Self::BladeSwing,
+            AudioBase::BladeHit => Self::BladeHit,
+            AudioBase::GuardHit => Self::GuardHit,
+            AudioBase::RallyCast => Self::RallyCast,
+            AudioBase::RallyHeal => Self::RallyHeal,
+            AudioBase::RampageWindup => Self::RampageWindup,
         }
     }
 
@@ -301,11 +347,15 @@ impl Variant {
 pub(super) enum Moment {
     Cast,
     Recast,
+    /// A timed telegraph appeared just after it was cast.
+    Telegraph,
     /// A telegraph fired.
     Release,
     /// A confirmed hit.
     Impact,
-    /// An accepted basic attack of an enemy, in the voice of its hit.
+    /// A confirmed application of healing.
+    Heal,
+    /// An accepted basic attack.
     Attack,
 }
 
@@ -315,8 +365,10 @@ impl Moment {
         match self {
             Self::Cast => "cast",
             Self::Recast => "recast",
+            Self::Telegraph => "telegraph",
             Self::Release => "release",
             Self::Impact => "impact",
+            Self::Heal => "heal",
             Self::Attack => "attack",
         }
     }
@@ -335,6 +387,8 @@ pub(super) enum Origin {
         slot: Option<u8>,
         style: ProjectileStyle,
     },
+    /// A positive healing receipt, audible only when its skill owns a heal voice.
+    Heal { id: u64, source: u64, slot: u8 },
     /// The class style of an accepted attack of an enemy, until a row answers for it.
     Attack { actor: u64, sequence: u64 },
     /// A row gave the voice: the id of the row, the hero that acted (0 when the client
@@ -430,7 +484,10 @@ impl Candidate {
     pub fn detune(&self) -> f32 {
         match self.origin {
             Origin::Row { id, .. } => detune(id),
-            Origin::Other | Origin::Receipt { .. } | Origin::Attack { .. } => 1.0,
+            Origin::Other
+            | Origin::Receipt { .. }
+            | Origin::Heal { .. }
+            | Origin::Attack { .. } => 1.0,
         }
     }
 }
@@ -521,6 +578,8 @@ impl EventCursor {
         let previous = self.high_water;
         self.high_water = self.high_water.max(latest);
         let mut seen = Vec::new();
+        // One core note and one burst a frame, as loud as the loudest receipt that asks.
+        let (mut core, mut burst) = (0.0_f32, 0.0_f32);
         for event in events.iter().take(96) {
             if event.id <= previous || seen.contains(&event.id) {
                 continue;
@@ -538,6 +597,26 @@ impl EventCursor {
             let outgoing =
                 event.source.kind == CombatEntityKind::Player && event.source.id == local.id;
             let gain = distance_gain(local.position, Vec3::new(event.x, event.y, event.z));
+            if let Some(healing) = event.healing {
+                let heard = if outgoing || incoming { 1.0 } else { gain };
+                if healing.is_finite()
+                    && healing > 0.0
+                    && heard > 0.0
+                    && event.source.kind == CombatEntityKind::Player
+                    && let Some(slot) = event.action_slot
+                {
+                    cues.push(Candidate::plain(
+                        AudioCue::RallyHeal,
+                        heard,
+                        Origin::Heal {
+                            id: event.id,
+                            source: event.source.id,
+                            slot,
+                        },
+                    ));
+                }
+                continue;
+            }
             let area = event.area_impact.filter(|area| area.valid());
             if let Some(area) = area.filter(|area| !self.explosions.contains(&area.id)) {
                 if self.explosions.len() == 128 {
@@ -594,10 +673,21 @@ impl EventCursor {
             if outgoing && event.killed && event.target.kind == CombatEntityKind::Player {
                 cues.push(Candidate::local(AudioCue::Kill));
             }
-            if gain > 0.0 && area.is_none() {
+            // The local hero's own hit is confirmed in full however far it landed, as the
+            // trap and vital cues are.
+            let heard = if outgoing || incoming { 1.0 } else { gain };
+            if event.core_hit {
+                core = core.max(heard);
+            }
+            // A burst has a voice of its own, never the voice of the hit that set it off.
+            if event.radiance_burst {
+                burst = burst.max(heard);
+                continue;
+            }
+            if heard > 0.0 && area.is_none() {
                 cues.push(Candidate::plain(
                     AudioCue::for_style(event.style),
-                    gain,
+                    heard,
                     Origin::Receipt {
                         id: event.id,
                         source: event.source,
@@ -605,6 +695,14 @@ impl EventCursor {
                         style: event.style,
                     },
                 ));
+            }
+        }
+        for (cue, gain) in [
+            (AudioCue::RadianceBurst, burst),
+            (AudioCue::RadiantCore, core),
+        ] {
+            if gain > 0.0 {
+                cues.push(Candidate::plain(cue, gain, Origin::Other));
             }
         }
         if death {
@@ -698,6 +796,8 @@ pub(super) struct Heard<'a> {
     /// The accepted actions the cast observer and the stage tracker reported.
     pub casts: &'a [SkillCastObserved],
     pub stages: &'a [StageEvent],
+    /// Timed telegraphs the stage tracker saw for the first time just after their cast.
+    pub telegraphs: &'a [TelegraphSeen],
 }
 
 fn row_id(key: CastKey) -> &'static str {
@@ -707,14 +807,18 @@ fn row_id(key: CastKey) -> &'static str {
     }
 }
 
-/// The voice of an accepted cast: `sound.recast` on a recast edge of a row that has one,
-/// else `sound.cast`. A basic attack is voiced by its hit, not by its swing.
+/// An accepted cast uses the row's cast or recast voice. A basic action can
+/// opt into a swing voice distinct from its confirmed contact.
 fn cast_cue<'a>(
     registry: &'a SkillPresentation,
     cast: &SkillCastObserved,
 ) -> Option<(Moment, &'a SoundCue)> {
     let CastKey::Skill(key) = cast.key else {
-        return None;
+        return registry
+            .basic_round(cast.key)?
+            .swing_sound
+            .as_ref()
+            .map(|cue| (Moment::Attack, cue));
     };
     let sound = registry.row(key.id())?.sound.as_ref()?;
     match sound.recast.as_ref().filter(|_| cast.recast) {
@@ -737,8 +841,9 @@ fn hit_cue(registry: &SkillPresentation, key: CastKey) -> Option<&SoundCue> {
 /// the cue of its wire style. An enemy's accepted attack takes the voice of its basic
 /// attack, or leaves the word to the cast voice of its skill. A repeater has a voice for
 /// each of its two rounds: the receipt names the round by its wire style, the accepted
-/// attack by the weapon mode of the snapshot that carries it. Every observed cast and
-/// every telegraph that fired adds the voice of its row, if the row has one.
+/// attack by the weapon mode of the snapshot that carries it. Every observed cast, every
+/// telegraph that appeared and every telegraph that fired adds the voice of its row, if the
+/// row has one.
 pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
     let Heard {
         registry,
@@ -746,6 +851,7 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
         heroes,
         casts,
         stages,
+        telegraphs,
     } = *heard;
     let hero = |id: u64| heroes.iter().find(|hero| hero.id == id);
     candidates.retain_mut(|candidate| match candidate.origin {
@@ -780,6 +886,33 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             }
             true
         }
+        Origin::Heal { id, source, slot } => {
+            let Some(actor) = hero(source).filter(|actor| actor.visible) else {
+                return false;
+            };
+            let Some(CastKey::Skill(key)) = CastKey::of(actor.class, actor.loadout, slot) else {
+                return false;
+            };
+            let Some(cue) = registry
+                .row(key.id())
+                .and_then(|row| row.sound.as_ref())
+                .and_then(|sound| sound.heal.as_ref())
+            else {
+                return false;
+            };
+            *candidate = Candidate::voiced(
+                cue,
+                candidate.gain,
+                source == listener.id,
+                Origin::Row {
+                    moment: Moment::Heal,
+                    row: key.id(),
+                    actor: source,
+                    id,
+                },
+            );
+            true
+        }
         Origin::Attack { actor, sequence } => {
             let Some(hero) = hero(actor) else {
                 return true;
@@ -793,7 +926,8 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             }
             if let Some(key @ (CastKey::Basic(_) | CastKey::Rockets(_))) =
                 CastKey::of(hero.class, hero.loadout, hero.slot)
-                && let Some(cue) = hit_cue(registry, key)
+                && let Some(row) = registry.basic_round(key)
+                && let Some(cue) = row.swing_sound.as_ref().or(row.sound.as_ref())
             {
                 *candidate = Candidate::voiced(
                     cue,
@@ -841,32 +975,44 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             }
         }
     }
-    for event in stages {
-        // A warning became the beam or the bolt it announced, or a fuse burned down.
-        if !matches!(
-            event.change,
-            StageChange::Transition(Transition::KindFlipped)
-                | StageChange::Ended(EndKind::Released)
-        ) {
-            continue;
-        }
-        let effect = &event.effect;
+    // A telegraph and its release sound where the effect was received, never where a hero
+    // stands: the telegraph is heard whether or not its hero is seen.
+    let effects = telegraphs
+        .iter()
+        .map(|seen| (Moment::Telegraph, &seen.effect, seen.owner))
+        .chain(
+            stages
+                .iter()
+                // A warning became the beam or the bolt it announced, or a fuse burned down.
+                .filter(|event| {
+                    matches!(
+                        event.change,
+                        StageChange::Transition(Transition::KindFlipped)
+                            | StageChange::Ended(EndKind::Released)
+                    )
+                })
+                .map(|event| (Moment::Release, &event.effect, event.owner)),
+        );
+    for (moment, effect, owner) in effects {
         let Some(cue) = registry
             .profile(effect.skill)
-            .and_then(|profile| profile.sound.as_ref()?.release.as_ref())
+            .and_then(|profile| profile.sound.as_ref())
+            .and_then(|sound| match moment {
+                Moment::Telegraph => sound.telegraph.as_ref(),
+                _ => sound.release.as_ref(),
+            })
         else {
             continue;
         };
-        let own = event.owner.is_some_and(|owner| owner.local);
-        // The release sounds where the effect was received, never where a hero stands.
-        let gain = heard_at(own, Vec3::new(effect.position[0], 0.0, effect.position[1]));
+        let own = owner.is_some_and(|owner| owner.local);
+        let gain = heard_at(own, heard_from(effect, listener.position));
         if gain > 0.0 {
             candidates.push(Candidate::voiced(
                 cue,
                 gain,
                 own,
                 Origin::Row {
-                    moment: Moment::Release,
+                    moment,
                     row: effect.skill.id(),
                     actor: effect.owner_id,
                     id: effect.id,
@@ -874,6 +1020,22 @@ pub(super) fn voice_rows(heard: &Heard, candidates: &mut Vec<Candidate>) {
             ));
         }
     }
+}
+
+/// Where a listener hears an effect from: the point of a warning lane or a beam that is
+/// nearest to it, else the position of the effect. Both lie on the ground plane.
+pub(super) fn heard_from(effect: &SkillEffectState, listener: Vec3) -> Vec3 {
+    let start = Vec2::from_array(effect.position);
+    let point = match effect.kind {
+        EffectVisualKind::BeamWarning | EffectVisualKind::Beam => {
+            let lane = Vec2::from_array(effect.end) - start;
+            let along = (Vec2::new(listener.x, listener.z) - start).dot(lane)
+                / lane.length_squared().max(f32::EPSILON);
+            start + lane * along.clamp(0.0, 1.0)
+        }
+        _ => start,
+    };
+    Vec3::new(point.x, 0.0, point.y)
 }
 
 pub(super) fn distance_gain(listener: Vec3, hit: Vec3) -> f32 {

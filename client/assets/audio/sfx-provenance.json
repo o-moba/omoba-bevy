@@ -147,6 +147,76 @@
       "license": "CC0-1.0",
       "duration_seconds": 0.85,
       "sha256": "d18f1759ef84f6740039a8c82194eabe6042c59d01f66cb98644b5db17ab5fd6"
+    },
+    "radiant_charge": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/radiant_charge.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 1.12,
+      "sha256": "49d030648b613a05cc105eec3b7d87db04b4a65fc5bca89fd18da4e284a4242f"
+    },
+    "radiant_beam": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/radiant_beam.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.95,
+      "sha256": "efffe0e402b944fe3a0c612f82ba00f1c480f1cc071fce93bd75fc9440446ced"
+    },
+    "radiant_core": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/radiant_core.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.52,
+      "sha256": "7769e267c6641997c053225069c671f94eca842cd6a7b324ae1f99861fa021cd"
+    },
+    "radiance_burst": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/radiance_burst.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.5,
+      "sha256": "7a11c1a28cc23444a891cecddf3c87fefb693b959a56ac72c960f5dcd2e34e5b"
+    },
+    "blade_swing": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/blade_swing.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.23,
+      "sha256": "033c63e4eaa949b6d0c0efba674281607606d7154c61ad88e93650e2eee93c0a"
+    },
+    "blade_hit": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/blade_hit.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.27,
+      "sha256": "e09548b6d23f645633661dcb2d3496c545b8eac569f8627abdcd3d7658d2c466"
+    },
+    "guard_hit": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/guard_hit.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.25,
+      "sha256": "dac6ff15296f3545d92dd288611d4fc248f32a03fb00ed618b6a506fccf6ea17"
+    },
+    "rally_cast": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/rally_cast.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.4,
+      "sha256": "aef84ebac7ab21ec6c37cafbd0c057c75fff61f5e8f65a3ae9f9a141eba95876"
+    },
+    "rally_heal": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/rally_heal.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.34,
+      "sha256": "5743bbceb27aa68bdd4388882781d220c28b1752a2373ad10abd1d885d77871e"
+    },
+    "rampage_windup": {
+      "origin": "Original mathematical synthesis; scripts/build_audio_palette.py",
+      "path": "audio/sfx/rampage_windup.ogg",
+      "license": "CC0-1.0",
+      "duration_seconds": 0.43,
+      "sha256": "c76902e3579f1f61e330c56117fc1c5aaae17b712229aea7e3164f40050e98ad"
     }
   }
 }

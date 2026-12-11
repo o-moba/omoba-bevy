@@ -1,5 +1,5 @@
 //! Server-owned sight; no client visibility claims participate in combat or replication.
-use std::time::Instant;
+use shared::clock::Instant;
 
 use shared::combat::{CombatEntity, CombatEntityKind};
 use shared::map::Team;
@@ -13,20 +13,37 @@ use crate::entities::ConnectedPlayer;
 use crate::game_world::GameWorld;
 
 pub fn sources(team: Team, world: &GameWorld) -> Vec<VisionSource> {
+    let mut result = Vec::new();
+    sources_into(team, world, &mut result);
+    result.sort_by(|a, b| {
+        a.position[0]
+            .total_cmp(&b.position[0])
+            .then_with(|| a.position[1].total_cmp(&b.position[1]))
+            .then_with(|| a.radius.total_cmp(&b.radius))
+    });
+    result
+}
+
+/// [`sources`] into a reused buffer, unsorted: every visibility test is a
+/// union over the sources, so order never changes a result. Once the buffer
+/// has grown to the world's size, refilling it allocates nothing.
+pub fn sources_into(team: Team, world: &GameWorld, result: &mut Vec<VisionSource>) {
     let GameWorld {
         players,
         minions,
         structures,
         ..
     } = world;
-    let mut result: Vec<_> = players
-        .values()
-        .filter(|p| p.joined && p.hero.hp > 0.0 && p.hero.identity.team == team)
-        .map(|p| VisionSource {
-            position: [p.hero.x, p.hero.z],
-            radius: HERO_SIGHT_RADIUS,
-        })
-        .collect();
+    result.clear();
+    result.extend(
+        players
+            .values()
+            .filter(|p| p.joined && p.hero.hp > 0.0 && p.hero.identity.team == team)
+            .map(|p| VisionSource {
+                position: [p.hero.x, p.hero.z],
+                radius: HERO_SIGHT_RADIUS,
+            }),
+    );
     result.extend(
         minions
             .values()
@@ -49,13 +66,6 @@ pub fn sources(team: Team, world: &GameWorld) -> Vec<VisionSource> {
             }),
     );
     result.extend(world.skill_runtime.rocket_sight(team));
-    result.sort_by(|a, b| {
-        a.position[0]
-            .total_cmp(&b.position[0])
-            .then_with(|| a.position[1].total_cmp(&b.position[1]))
-            .then_with(|| a.radius.total_cmp(&b.radius))
-    });
-    result
 }
 
 pub fn revealed(player: &ConnectedPlayer, now: Instant) -> bool {
@@ -85,6 +95,15 @@ pub fn revealed(player: &ConnectedPlayer, now: Instant) -> bool {
         })
 }
 pub fn player_visible(sight: &[VisionSource], player: &ConnectedPlayer, now: Instant) -> bool {
+    player_visible_with_brush(sight, player, now, true)
+}
+
+pub(crate) fn player_visible_with_brush(
+    sight: &[VisionSource],
+    player: &ConnectedPlayer,
+    now: Instant,
+    has_brush: bool,
+) -> bool {
     player.joined
         && (!crate::skills::advanced::camouflaged(player, now)
             || revealed(player, now)
@@ -100,10 +119,21 @@ pub fn player_visible(sight: &[VisionSource], player: &ConnectedPlayer, now: Ins
             || point_visible(
                 sight,
                 [player.hero.x, player.hero.z],
-                !revealed(player, now),
+                has_brush && !revealed(player, now),
             ))
 }
 pub fn target_visible(team: Team, target: TargetId, world: &GameWorld, now: Instant) -> bool {
+    target_visible_with(&sources(team, world), team, target, world, now)
+}
+
+/// [`target_visible`] against `sight`, the current [`sources`] of `team`.
+pub fn target_visible_with(
+    sight: &[VisionSource],
+    team: Team,
+    target: TargetId,
+    world: &GameWorld,
+    now: Instant,
+) -> bool {
     let GameWorld {
         players,
         minions,
@@ -111,23 +141,25 @@ pub fn target_visible(team: Team, target: TargetId, world: &GameWorld, now: Inst
         neutrals,
         ..
     } = world;
-    let sight = sources(team, world);
+    let has_brush = !world.map_layout.is_aram();
     match target.kind {
         TargetKind::Player => players
             .values()
             .find(|p| p.hero.identity.id == target.id)
-            .is_some_and(|p| p.hero.identity.team == team || player_visible(&sight, p, now)),
+            .is_some_and(|p| {
+                p.hero.identity.team == team || player_visible_with_brush(sight, p, now, has_brush)
+            }),
         TargetKind::Minion => minions.get(&target.id).is_some_and(|p| {
             p.state.team == team
                 || world.skill_runtime.npc_revealed(target, team, now)
-                || point_visible(&sight, [p.state.x, p.state.z], false)
+                || point_visible(sight, [p.state.x, p.state.z], false)
         }),
         TargetKind::Structure => structures.get(&target.id).is_some_and(|p| {
-            p.state.team == team || point_visible(&sight, [p.state.x, p.state.z], false)
+            p.state.team == team || point_visible(sight, [p.state.x, p.state.z], false)
         }),
         TargetKind::Neutral => neutrals.get(&target.id).is_some_and(|p| {
             world.skill_runtime.npc_revealed(target, team, now)
-                || point_visible(&sight, [p.state.x, p.state.z], false)
+                || point_visible(sight, [p.state.x, p.state.z], false)
         }),
     }
 }
@@ -174,7 +206,8 @@ pub fn filter_snapshot(
     } else {
         Vec::new()
     };
-    let local_brush = (viewer.joined && viewer.hero.hp > 0.0)
+    let has_brush = !world.map_layout.is_aram();
+    let local_brush = (has_brush && viewer.joined && viewer.hero.hp > 0.0)
         .then(|| brush_at([viewer.hero.x, viewer.hero.z]))
         .flatten();
     let enemy_sight = sources(
@@ -188,7 +221,7 @@ pub fn filter_snapshot(
         local_brush,
         local_hidden: local_brush.is_some()
             && viewer.hero.hp > 0.0
-            && !player_visible(&enemy_sight, viewer, now),
+            && !player_visible_with_brush(&enemy_sight, viewer, now, has_brush),
         sources: sight.clone(),
     });
     players.retain(|p| {
@@ -197,7 +230,7 @@ pub fn filter_snapshot(
                 || live_players
                     .values()
                     .find(|live| live.hero.identity.id == p.id)
-                    .is_some_and(|live| player_visible(&sight, live, now)))
+                    .is_some_and(|live| player_visible_with_brush(&sight, live, now, has_brush)))
     });
     // Towers are public map landmarks, including their destruction state. Combat
     // still requires target_visible; public map knowledge does not grant sight.

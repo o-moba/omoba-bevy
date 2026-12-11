@@ -25,6 +25,10 @@ pub(super) const MAX_BYTES: usize = 256 * 1024;
 const MAX_SKILLS: usize = 80;
 /// An edge-released clip must show its contact pose within this time of the accepted cast.
 pub(crate) const CONTACT_LIMIT_SECS: f32 = 0.15;
+/// Playback rates a row may give its clip (`motion.rate`, `motion.recast_rate`, `rate`).
+pub(crate) const ROW_RATE: RangeInclusive<f32> = 0.5..=2.0;
+/// Fractions of a clip a row may skip at its start (`motion.start`, `start`).
+pub(crate) const ROW_START: RangeInclusive<f32> = 0.0..=0.8;
 /// The skill colour and the matter colour must differ by this much relative luminance.
 pub(crate) const MIN_LUMINANCE_GAP: f32 = 0.25;
 
@@ -291,11 +295,18 @@ impl ImpactRecipe {
 pub(crate) struct Sound {
     #[serde(default)]
     pub cast: Option<SoundCue>,
+    /// Played when the timed telegraph of the skill first appears, to everyone who sees it
+    /// and whether or not they see the hero who cast it.
+    #[serde(default)]
+    pub telegraph: Option<SoundCue>,
     /// Played when a telegraphed skill releases.
     #[serde(default)]
     pub release: Option<SoundCue>,
     #[serde(default)]
     pub impact: Option<SoundCue>,
+    /// Played on a positive healing receipt from this action.
+    #[serde(default)]
+    pub heal: Option<SoundCue>,
     #[serde(default)]
     pub recast: Option<SoundCue>,
 }
@@ -342,6 +353,9 @@ pub(crate) struct BasicProfile {
     /// of its wire style.
     #[serde(default)]
     pub sound: Option<SoundCue>,
+    /// Played at accepted basic input, independently of confirmed contact.
+    #[serde(default)]
+    pub swing_sound: Option<SoundCue>,
     /// The rocket mode of the repeater attack profile.
     #[serde(default)]
     pub rockets: Option<Box<BasicProfile>>,
@@ -845,9 +859,9 @@ fn motion_block(
 ) -> Result<(), String> {
     action_clip(motion, "release", &profile.release)?;
     let playback = &profile.motion;
-    in_range(playback.rate, 0.5..=2.0, "motion.rate")?;
-    in_range(playback.start, 0.0..=0.8, "motion.start")?;
-    in_range(playback.recast_rate, 0.5..=2.0, "motion.recast_rate")?;
+    in_range(playback.rate, ROW_RATE, "motion.rate")?;
+    in_range(playback.start, ROW_START, "motion.start")?;
+    in_range(playback.recast_rate, ROW_RATE, "motion.recast_rate")?;
     let derived = derived_phase(key);
     if let Some(phase) = playback.phase
         && phase != MotionPhase::Instant
@@ -985,10 +999,10 @@ fn cast_accent(accent: &CastAccent, owner: AccentOwner) -> Result<(), String> {
             {
                 return Err("strike_line needs a skill that strikes to its own effect".into());
             }
-            if category::self_heal(key)
+            if category::heals(key)
                 && (pattern == AccentPattern::ShieldFlash || lead == Some(ParticleShape::Kite))
             {
-                return Err("a self heal may not use a shield shape".into());
+                return Err("a heal may not use a shield shape".into());
             }
             let recast = id.is_some_and(category::has_recast);
             if let Some(pattern) = accent.recast {
@@ -1019,6 +1033,9 @@ fn cast_accent(accent: &CastAccent, owner: AccentOwner) -> Result<(), String> {
             if accent.link.is_some() {
                 if !category::can_damage(key) {
                     return Err("cast.link needs a skill that can deal damage".into());
+                }
+                if category::category(key) == Category::LegacyContact {
+                    return Err("cast.link would precede a timed melee contact".into());
                 }
                 if category::travelling_body(key) && !id.is_some_and(category::recast_instant_hit) {
                     return Err("cast.link would precede the hit of a travelling body".into());
@@ -1094,8 +1111,10 @@ fn sound_block(
 ) -> Result<(), String> {
     for (slot, cue) in [
         ("cast", &sound.cast),
+        ("telegraph", &sound.telegraph),
         ("release", &sound.release),
         ("impact", &sound.impact),
+        ("heal", &sound.heal),
         ("recast", &sound.recast),
     ] {
         let Some(cue) = cue else { continue };
@@ -1103,6 +1122,9 @@ fn sound_block(
         if cue.base == AudioBase::Bluff && key != SkillKey::Modular(SkillId::DaggerBluff) {
             return Err(format!("sound.{slot}: bluff belongs to dagger_bluff"));
         }
+    }
+    if sound.telegraph.is_some() && key.modular().and_then(category::telegraph_secs).is_none() {
+        return Err("sound.telegraph needs a skill with a timed telegraph".into());
     }
     if sound.release.is_some() && phase == MotionPhase::Instant {
         return Err("sound.release needs a non-instant phase".into());
@@ -1112,6 +1134,13 @@ fn sound_block(
     }
     if sound.impact.is_some() && !damaging {
         return Err("sound.impact needs a skill that can deal damage".into());
+    }
+    if sound.heal.is_some()
+        && !matches!(key, SkillKey::Legacy(class, slot)
+            if class.ability(slot).self_heal.is_some()
+                || matches!(class.ability(slot).ally_effect, Some(shared::AllyEffect::HealLowest { .. })))
+    {
+        return Err("sound.heal needs a skill that can restore HP".into());
     }
     Ok(())
 }
@@ -1378,8 +1407,8 @@ fn basic_row(
     if !(1..=2).contains(&basic.motions.len()) {
         return Err("`motions` needs one or two clips".into());
     }
-    in_range(basic.rate, 0.5..=2.0, "rate")?;
-    in_range(basic.start, 0.0..=0.8, "start")?;
+    in_range(basic.rate, ROW_RATE, "rate")?;
+    in_range(basic.start, ROW_START, "start")?;
     for name in &basic.motions {
         action_clip(motion, "motions", name)?;
         if let Some(late) = late_contact(motion, "motions", name, basic.rate, basic.start) {
@@ -1392,10 +1421,11 @@ fn basic_row(
     if let Some(impact) = &basic.impact {
         impact_recipe(impact, None)?;
     }
-    if let Some(cue) = &basic.sound {
-        sound_cue(cue).map_err(|error| format!("sound: {error}"))?;
+    for (slot, cue) in [("sound", &basic.sound), ("swing_sound", &basic.swing_sound)] {
+        let Some(cue) = cue else { continue };
+        sound_cue(cue).map_err(|error| format!("{slot}: {error}"))?;
         if cue.base == AudioBase::Bluff {
-            return Err("sound: bluff belongs to dagger_bluff".into());
+            return Err(format!("{slot}: bluff belongs to dagger_bluff"));
         }
     }
     if let Some(rockets) = &basic.rockets {

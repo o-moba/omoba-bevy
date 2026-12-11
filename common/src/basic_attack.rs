@@ -1,8 +1,8 @@
 //! Individual server-authorized basic strikes. Clients own repeat/chase intent;
 //! the server owns target legality, range, timing, equipment and damage.
+use shared::clock::Instant;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Instant;
 
 use shared::combat::{CombatEntityKind, ProjectileStyle};
 use shared::map::Team;
@@ -75,6 +75,20 @@ pub fn resolve_hostile_target(
     }
 }
 
+pub(crate) fn can_attack(player: &ConnectedPlayer, now: Instant) -> bool {
+    let skills = &player.hero.skills;
+    player.joined
+        && player.hero.hp > 0.0
+        && !skills.control.stun_until.is_some_and(|until| until > now)
+        && !skills.advanced.charm.is_some_and(|(_, until)| until > now)
+        && !skills.advanced.immune(now)
+}
+
+pub(crate) fn within_reach(origin: Vec3f, target: Vec3f, range: f32, radius: f32) -> bool {
+    let distance = (target.x - origin.x).hypot(target.z - origin.z);
+    distance.is_finite() && distance <= range + radius
+}
+
 pub fn handle_basic_attack_request(
     world: &mut GameWorld,
     addr: SocketAddr,
@@ -98,20 +112,19 @@ pub fn handle_basic_attack_request(
     if !matches!(world.game_state, GameState::Running) || attacker.hero.hp <= 0.0 {
         return;
     }
-    if attacker
-        .hero
-        .skills
-        .control
-        .stun_until
-        .is_some_and(|until| until > now)
-        || attacker
-            .hero
-            .skills
-            .advanced
-            .charm
-            .is_some_and(|(_, until)| until > now)
-        || attacker.hero.skills.advanced.immune(now)
+    if world.timed_strikes.contains_key(&addr) {
+        return;
+    }
+    if !can_attack(attacker, now) {
+        return;
+    }
+    if attacker.hero.skills.cast_locked(now)
+        && attacker.hero.skills.loadout.as_ref().is_some_and(|kit| {
+            kit.skills().get(attacker.hero.last_action.slot as usize)
+                == Some(&shared::loadout::SkillId::WildRocket)
+        })
     {
+        // Keep the launcher committed to its aimed shot until the windup ends.
         return;
     }
     let (range, mode_damage, _, mana_cost, splash) = crate::skills::attack_modifiers(attacker);
@@ -150,8 +163,7 @@ pub fn handle_basic_attack_request(
     ) else {
         return;
     };
-    let distance = ((position.x - origin.x).powi(2) + (position.z - origin.z).powi(2)).sqrt();
-    if !distance.is_finite() || distance > range + radius {
+    if !within_reach(origin, position, range, radius) {
         return;
     }
     let direction = Vec3f::new(
@@ -182,6 +194,10 @@ pub fn handle_basic_attack_request(
     attacker.hero.last_action.kind = PlayerActionKind::Attack;
     attacker.hero.last_action.slot = BASIC_ATTACK_ACTION_SLOT;
     crate::sim::cast::face_player_action(attacker, direction.x, direction.z);
+    if crate::aram::queue_strike(world, addr, target, damage, range, now) {
+        return;
+    }
+    let attacker = world.players.get_mut(&addr).unwrap();
     // Melee cores resolve contact now: they must not throw a homing dagger or
     // let a target outrun the strike after the authoritative reach check.
     if attacker
@@ -277,25 +293,16 @@ mod critical_tests {
         };
         let mut damages = Vec::new();
         for request in 1..=4 {
-            handle_basic_attack_request(
-                &mut world,
-                a,
-                target,
-                request,
-                now + Duration::from_secs(request * 2),
-            );
-            assert_eq!(world.projectiles.len(), 1);
-            damages.push(world.projectiles.values().next().unwrap().damage);
+            let accepted_at = now + Duration::from_secs(request * 2);
+            handle_basic_attack_request(&mut world, a, target, request, accepted_at);
+            assert!(world.projectiles.is_empty());
             let meter = world.players[&a].economy.basic_crit_meter;
-            handle_basic_attack_request(
-                &mut world,
-                a,
-                target,
-                request,
-                now + Duration::from_secs(request * 2),
-            );
+            handle_basic_attack_request(&mut world, a, target, request, accepted_at);
             assert_eq!(world.players[&a].economy.basic_crit_meter, meter);
-            world.projectiles.clear();
+            let hits =
+                crate::aram::release_strikes(&mut world, accepted_at + Duration::from_millis(150));
+            assert_eq!(hits.len(), 1);
+            damages.push(hits[0].amount);
         }
         assert_eq!(damages[0], damages[1]);
         assert_eq!(damages[0], damages[2]);

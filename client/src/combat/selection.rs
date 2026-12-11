@@ -12,6 +12,7 @@ use crate::player::Player;
 use crate::sprite::PlayerVisualMode;
 use crate::targeting::BasicAttackState;
 use crate::team::Team;
+use crate::ui::Button;
 use bevy::{
     ecs::system::SystemParam, input::mouse::MouseButton, prelude::*, window::PrimaryWindow,
 };
@@ -163,7 +164,7 @@ pub(super) fn select_target_system(
         let blocked = ui_interactions.iter().any(|i| *i != Interaction::None)
             || minimap_nav
                 .as_ref()
-                .is_some_and(|n| n.consumed_primary_click);
+                .is_some_and(|n| n.consumed_pointer_press);
         if blocked {
             return;
         }

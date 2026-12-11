@@ -1,17 +1,17 @@
 //! Ability casts and skill upgrades.
 
+use shared::clock::Instant;
 use std::net::SocketAddr;
-use std::time::Instant;
 
-use shared::combat::{CombatEntityKind, ProjectileStyle};
+use shared::combat::{CombatEntity, CombatEntityKind, CombatEvent, ProjectileStyle};
 use shared::wire::{GameState, ProjectileState, TargetId};
 use shared::{
-    PlayerActionKind, SkillSlot, TargetingMode, ability_for_class_slot, rank_effect_scale,
-    scaled_cast_range, scaled_mana_cost, unlocked_slots_for_level,
+    AllyEffect, PlayerActionKind, SkillSlot, TargetingMode, ability_for_class_slot,
+    rank_effect_scale, scaled_cast_range, scaled_mana_cost, unlocked_slots_for_level,
 };
 
 use crate::balance::{CAST_SPAWN_HEIGHT, PROJECTILE_LIFETIME, PROJECTILE_RADIUS, PROJECTILE_SPEED};
-use crate::basic_attack::resolve_hostile_target;
+use crate::basic_attack::{can_attack, resolve_hostile_target, within_reach};
 use crate::entities::{ConnectedPlayer, Projectile, Vec3f};
 use crate::game_world::GameWorld;
 use crate::{hero_stats, hero_timers, vision};
@@ -48,6 +48,42 @@ pub fn legacy_effect_scale(caster: &ConnectedPlayer, rank: u8) -> f32 {
         )
 }
 
+fn nearby_living_allies(
+    world: &GameWorld,
+    caster_addr: SocketAddr,
+    radius: f32,
+) -> impl Iterator<Item = (SocketAddr, &ConnectedPlayer, f32)> {
+    let caster = &world.players[&caster_addr].hero;
+    world.players.iter().filter_map(move |(&address, player)| {
+        let hero = &player.hero;
+        if address == caster_addr
+            || !player.joined
+            || hero.identity.team != caster.identity.team
+            || hero.hp <= 0.0
+        {
+            return None;
+        }
+        let distance_sq = (hero.x - caster.x).powi(2) + (hero.z - caster.z).powi(2);
+        (distance_sq <= radius * radius).then_some((address, player, distance_sq))
+    })
+}
+
+/// Tie-breaking by player ID makes selection independent of map iteration order.
+pub(crate) fn lowest_injured_ally(
+    world: &GameWorld,
+    caster_addr: SocketAddr,
+    radius: f32,
+) -> Option<SocketAddr> {
+    nearby_living_allies(world, caster_addr, radius)
+        .filter(|(_, player, _)| player.hero.hp < player.hero.max_hp)
+        .min_by(|(_, a, _), (_, b, _)| {
+            (a.hero.hp / a.hero.max_hp)
+                .total_cmp(&(b.hero.hp / b.hero.max_hp))
+                .then_with(|| a.hero.identity.id.cmp(&b.hero.identity.id))
+        })
+        .map(|(address, _, _)| address)
+}
+
 pub fn handle_cast_request(
     world: &mut GameWorld,
     caster_addr: SocketAddr,
@@ -64,22 +100,9 @@ pub fn handle_cast_request(
     let Some(caster) = world.players.get(&caster_addr) else {
         return;
     };
-    if !caster.joined || caster.hero.hp <= 0.0 || caster.hero.skills.loadout.is_some() {
-        return;
-    }
-    if caster
-        .hero
-        .skills
-        .control
-        .stun_until
-        .is_some_and(|until| until > now)
-        || caster
-            .hero
-            .skills
-            .advanced
-            .charm
-            .is_some_and(|(_, until)| until > now)
-        || caster.hero.skills.advanced.immune(now)
+    if !can_attack(caster, now)
+        || caster.hero.skills.loadout.is_some()
+        || world.timed_strikes.contains_key(&caster_addr)
     {
         return;
     }
@@ -108,6 +131,15 @@ pub fn handle_cast_request(
     }
     let effect_scale = legacy_effect_scale(caster, rank);
     if def.targeting == TargetingMode::SelfTarget {
+        let ally_to_heal = if let Some(AllyEffect::HealLowest { radius, amount }) = def.ally_effect
+        {
+            let Some(ally) = lowest_injured_ally(world, caster_addr, radius) else {
+                return;
+            };
+            Some((ally, amount * effect_scale))
+        } else {
+            None
+        };
         let Some(caster_mut) = world.players.get_mut(&caster_addr) else {
             return;
         };
@@ -116,13 +148,43 @@ pub fn handle_cast_request(
         }
         caster_mut.timers.last_cast_at[skill_slot.index()] = Some(now);
         record_player_action(caster_mut, skill_slot);
-        if let Some(heal) = def.self_heal {
-            caster_mut.hero.hp =
-                (caster_mut.hero.hp + heal * effect_scale).min(caster_mut.hero.max_hp);
-        }
+        let owner = caster_mut.hero.identity.id;
+        let self_heal = def
+            .self_heal
+            .and_then(|heal| heal_receipt(caster_mut, owner, slot, heal * effect_scale));
         if let Some(restore) = def.self_mana_restore {
             caster_mut.hero.mana =
                 (caster_mut.hero.mana + restore * effect_scale).min(caster_mut.hero.max_mana);
+        }
+        let ally_heal = ally_to_heal.and_then(|(ally, amount)| {
+            heal_receipt(world.players.get_mut(&ally).unwrap(), owner, slot, amount)
+        });
+        if world.map_layout.is_aram() || def.id == "battle_rally" {
+            world
+                .skill_runtime
+                .queue_combat_events(self_heal.into_iter().chain(ally_heal));
+        }
+        if let Some(AllyEffect::ShieldNearby {
+            radius,
+            amount,
+            duration_secs,
+        }) = def.ally_effect
+        {
+            let mut allies: Vec<_> = nearby_living_allies(world, caster_addr, radius)
+                .map(|(_, player, distance_sq)| (distance_sq, player.hero.identity.id))
+                .collect();
+            allies.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for target in std::iter::once(owner).chain(allies.into_iter().take(4).map(|(_, id)| id))
+            {
+                crate::skills::shield(
+                    world,
+                    target,
+                    owner,
+                    amount * effect_scale,
+                    duration_secs,
+                    now,
+                );
+            }
         }
         return;
     }
@@ -158,10 +220,8 @@ pub fn handle_cast_request(
         return;
     }
 
-    let dx = target_position.x - caster_position.x;
-    let dz = target_position.z - caster_position.z;
-    let horizontal_distance = (dx * dx + dz * dz).sqrt();
-    if horizontal_distance > scaled_cast_range(def, rank) + target_radius {
+    let reach = scaled_cast_range(def, rank);
+    if !within_reach(caster_position, target_position, reach, target_radius) {
         return;
     }
 
@@ -175,13 +235,17 @@ pub fn handle_cast_request(
     record_player_action(caster_mut, skill_slot);
     face_player_action(caster_mut, direction.x, direction.z);
 
-    // Higher invested rank = proportionally more projectile damage; active
+    // Higher invested rank = proportionally more ability damage; active
     // boss team buffs multiply the outgoing ability damage authoritatively.
     let rank_damage = def.projectile_damage.unwrap_or(0.0)
         * effect_scale
         * hero_stats::combat_bonuses(caster_mut).damage_multiplier
         * world.team_buffs.damage_multiplier(caster_team, now);
 
+    if crate::aram::queue_strike(world, caster_addr, target, rank_damage, reach, now) {
+        return;
+    }
+    let caster_mut = &world.players[&caster_addr];
     let projectile_id = world.next_projectile_id;
     world.next_projectile_id += 1;
 
@@ -213,6 +277,35 @@ pub fn handle_cast_request(
             expires_at: now + PROJECTILE_LIFETIME,
         },
     );
+}
+
+fn heal_receipt(
+    player: &mut ConnectedPlayer,
+    owner: u64,
+    slot: u8,
+    amount: f32,
+) -> Option<CombatEvent> {
+    let hero = &mut player.hero;
+    let before = hero.hp;
+    hero.hp = (hero.hp + amount).min(hero.max_hp);
+    let restored = hero.hp - before;
+    (restored > 0.0).then_some(CombatEvent {
+        source: CombatEntity {
+            id: owner,
+            kind: CombatEntityKind::Player,
+        },
+        target: CombatEntity {
+            id: hero.identity.id,
+            kind: CombatEntityKind::Player,
+        },
+        action_slot: Some(slot),
+        healing: Some(restored),
+        style: ProjectileStyle::Holy,
+        x: hero.x,
+        y: hero.y + crate::balance::AIM_HEIGHT,
+        z: hero.z,
+        ..Default::default()
+    })
 }
 
 pub fn record_player_action(player: &mut ConnectedPlayer, slot: SkillSlot) {

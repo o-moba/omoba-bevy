@@ -42,70 +42,38 @@ fn cast_drains_mana_respects_cooldown_and_blocks_empty_mana() {
     };
     let a_mana_before = world.players.get(&addr_a).unwrap().hero.mana;
 
+    let mut log = common::combat_feedback::CombatLog::default();
+    let victim_hp = world.players[&addr_b].hero.hp;
     cast_slot(&mut world, addr_a, target, 0, now);
-    assert_eq!(world.projectiles.len(), 1);
-    {
-        let action = world.players.get(&addr_a).unwrap().hero.last_action;
-        assert_eq!(action.sequence, 1);
-        assert_eq!(action.kind, PlayerActionKind::Attack);
-        assert_eq!(action.slot, 0);
-    }
-    let mana_after_first = world.players.get(&addr_a).unwrap().hero.mana;
+    assert!(world.projectiles.is_empty());
+    assert_eq!(world.players[&addr_b].hero.hp, victim_hp);
+    let action = world.players[&addr_a].hero.last_action;
+    assert_eq!(action.sequence, 1);
+    assert_eq!(action.kind, PlayerActionKind::Attack);
+    assert_eq!(action.slot, 0);
+    let mana_after_first = world.players[&addr_a].hero.mana;
     assert!((mana_after_first - (a_mana_before - scaled_mana_cost(q, 1))).abs() < EPSILON);
 
-    cast_slot(&mut world, addr_a, target, 0, now);
-    assert_eq!(
-        world.projectiles.len(),
-        1,
-        "second cast at same instant must be cooldown-blocked"
-    );
-    assert_eq!(
-        world
-            .players
-            .get(&addr_a)
-            .unwrap()
-            .hero
-            .last_action
-            .sequence,
-        1,
-        "rejected casts must not advance cosmetic action state"
-    );
+    let contact = now + Duration::from_millis(150);
+    common::tick::skills(&mut world, &mut log, contact, 0.15);
+    assert_eq!(log.snapshot(contact).len(), 1);
+    assert!(world.players[&addr_b].hero.hp < victim_hp);
+
+    cast_slot(&mut world, addr_a, target, 0, contact);
+    assert_eq!(world.players[&addr_a].hero.last_action.sequence, 1);
+    assert_eq!(world.players[&addr_a].hero.mana, mana_after_first);
 
     let later = now + scaled_cooldown(q, 1) + Duration::from_millis(1);
     cast_slot(&mut world, addr_a, target, 0, later);
-    assert_eq!(
-        world.projectiles.len(),
-        2,
-        "cast after cooldown should spawn another projectile"
-    );
-    assert_eq!(
-        world
-            .players
-            .get(&addr_a)
-            .unwrap()
-            .hero
-            .last_action
-            .sequence,
-        2
-    );
+    assert_eq!(world.players[&addr_a].hero.last_action.sequence, 2);
+    let contact = later + Duration::from_millis(150);
+    common::tick::skills(&mut world, &mut log, contact, 0.15);
+    assert_eq!(log.snapshot(contact).len(), 1);
 
     world.players.get_mut(&addr_a).unwrap().hero.mana = 0.0;
     cast_slot(&mut world, addr_a, target, 0, later + scaled_cooldown(q, 1));
-    assert_eq!(
-        world.projectiles.len(),
-        2,
-        "zero mana must not create a projectile"
-    );
-    assert_eq!(
-        world
-            .players
-            .get(&addr_a)
-            .unwrap()
-            .hero
-            .last_action
-            .sequence,
-        2
-    );
+    assert_eq!(world.players[&addr_a].hero.last_action.sequence, 2);
+    assert!(world.projectiles.is_empty());
 }
 
 #[test]
@@ -172,12 +140,22 @@ fn class_kits_apply_distinct_authoritative_numbers() {
             0,
             now,
         );
-        assert_eq!(world.projectiles.len(), 1);
-        let projectile = world.projectiles.values().next().unwrap();
-        assert!((projectile.damage - q.projectile_damage.unwrap()).abs() < EPSILON);
-        let mana_spent = MAX_MANA - world.players.get(&caster).unwrap().hero.mana;
+        let damage = if class == HeroClass::Warrior {
+            assert!(world.projectiles.is_empty());
+            let mut log = common::combat_feedback::CombatLog::default();
+            let contact = now + Duration::from_millis(150);
+            common::tick::skills(&mut world, &mut log, contact, 0.15);
+            let receipts = log.snapshot(contact);
+            assert_eq!(receipts.len(), 1);
+            receipts[0].amount
+        } else {
+            assert_eq!(world.projectiles.len(), 1);
+            world.projectiles.values().next().unwrap().damage
+        };
+        assert!((damage - q.projectile_damage.unwrap()).abs() < EPSILON);
+        let mana_spent = MAX_MANA - world.players[&caster].hero.mana;
         assert!((mana_spent - q.base_mana_cost).abs() < EPSILON);
-        results.push((projectile.damage, mana_spent));
+        results.push((damage, mana_spent));
     }
     assert!(
         (results[0].0 - results[1].0).abs() > EPSILON,
@@ -195,12 +173,12 @@ fn self_target_abilities_apply_heal_and_respect_unlock_gates() {
     let now = Instant::now();
     let caster: SocketAddr = "127.0.0.1:52301".parse().unwrap();
     let other: SocketAddr = "127.0.0.1:52302".parse().unwrap();
-    setup_caster_and_target(&mut world, caster, other, HeroClass::Cleric, 5.0, now);
+    setup_caster_and_target(&mut world, caster, other, HeroClass::Warrior, 5.0, now);
     let self_target = TargetId {
         kind: TargetKind::Player,
         id: world.players.get(&caster).unwrap().hero.identity.id,
     };
-    let w = ability_for_class_slot(HeroClass::Cleric, SkillSlot::W);
+    let w = ability_for_class_slot(HeroClass::Warrior, SkillSlot::W);
     assert_eq!(w.targeting, TargetingMode::SelfTarget);
 
     // Level 1: W is locked -> cast must be a complete no-op.
@@ -250,6 +228,122 @@ fn self_target_abilities_apply_heal_and_respect_unlock_gates() {
         world.projectiles.is_empty(),
         "self ability must not spawn a projectile"
     );
+    let restored = hero.hp - 40.0;
+    let mut log = common::combat_feedback::CombatLog::default();
+    common::tick::skills(&mut world, &mut log, now, 0.0);
+    let receipts = log.snapshot(now);
+    assert_eq!(receipts.len(), 1);
+    let receipt = &receipts[0];
+    assert_eq!(receipt.source.id, self_target.id);
+    assert_eq!(receipt.target.id, self_target.id);
+    assert_eq!(receipt.action_slot, Some(1));
+    assert_eq!(receipt.amount, 0.0);
+    assert!((receipt.healing.unwrap() - restored).abs() < EPSILON);
+
+    let hero = &mut world.players.get_mut(&caster).unwrap().hero;
+    hero.hp = hero.max_hp;
+    hero.mana = hero.max_mana;
+    let later = now + scaled_cooldown(w, 1) + Duration::from_millis(1);
+    cast_slot(&mut world, caster, self_target, 1, later);
+    let hero = &world.players[&caster].hero;
+    assert_eq!(hero.last_action.sequence, 2);
+    assert_eq!(hero.hp, hero.max_hp);
+    assert!((hero.mana - (hero.max_mana - w.base_mana_cost)).abs() < EPSILON);
+    common::tick::skills(&mut world, &mut log, later, 0.0);
+    assert!(log.snapshot(later).is_empty());
+}
+
+#[test]
+fn cleric_renew_heals_the_lowest_health_ally_and_rejects_an_empty_cast() {
+    let mut world = GameWorld::empty();
+    let now = Instant::now();
+    let caster = "127.0.0.1:52311".parse().unwrap();
+    let ally = "127.0.0.1:52312".parse().unwrap();
+    let other_ally = "127.0.0.1:52313".parse().unwrap();
+    let enemy = "127.0.0.1:52314".parse().unwrap();
+    setup_caster_and_target(&mut world, caster, ally, HeroClass::Cleric, 2.0, now);
+    setup_caster_and_target(&mut world, caster, other_ally, HeroClass::Cleric, 4.0, now);
+    setup_caster_and_target(&mut world, caster, enemy, HeroClass::Cleric, 1.0, now);
+    for address in [ally, other_ally] {
+        world.players.get_mut(&address).unwrap().hero.identity.team = Team::Green;
+    }
+    let caster_player = world.players.get_mut(&caster).unwrap();
+    caster_player.hero.progress.level = 2;
+    caster_player.hero.hp = 20.0;
+    let mana = caster_player.hero.mana;
+    let self_target = TargetId {
+        kind: TargetKind::Player,
+        id: caster_player.hero.identity.id,
+    };
+    world.players.get_mut(&enemy).unwrap().hero.hp = 5.0;
+    cast_slot(&mut world, caster, self_target, 1, now);
+    assert_eq!(world.players[&caster].timers.last_cast_at[1], None);
+    assert_eq!(world.players[&caster].hero.mana, mana);
+    assert_eq!(world.players[&caster].hero.last_action.sequence, 0);
+
+    let ally_hero = &mut world.players.get_mut(&ally).unwrap().hero;
+    ally_hero.hp = 10.0;
+    ally_hero.max_hp = 80.0;
+    let other_hero = &mut world.players.get_mut(&other_ally).unwrap().hero;
+    other_hero.hp = 15.0;
+    other_hero.max_hp = 200.0;
+    cast_slot(&mut world, caster, self_target, 1, now);
+    let caster_player = &world.players[&caster];
+    let scale = crate::sim::cast::legacy_effect_scale(caster_player, 1);
+    assert!((world.players[&other_ally].hero.hp - (15.0 + 30.0 * scale)).abs() < EPSILON);
+    assert_eq!(world.players[&ally].hero.hp, 10.0);
+    assert_eq!(world.players[&enemy].hero.hp, 5.0);
+    assert_eq!(caster_player.hero.hp, 20.0);
+    assert_eq!(caster_player.timers.last_cast_at[1], Some(now));
+    assert_eq!(caster_player.hero.mana, mana - 20.0);
+    assert_eq!(caster_player.hero.last_action.slot, 1);
+}
+
+#[test]
+fn cleric_blessing_applies_a_timed_replicated_shield_to_nearby_allies() {
+    let mut world = GameWorld::empty();
+    let now = Instant::now();
+    let caster = "127.0.0.1:52321".parse().unwrap();
+    let in_range = "127.0.0.1:52322".parse().unwrap();
+    let out_of_range = "127.0.0.1:52323".parse().unwrap();
+    let enemy = "127.0.0.1:52324".parse().unwrap();
+    setup_caster_and_target(&mut world, caster, in_range, HeroClass::Cleric, 7.9, now);
+    setup_caster_and_target(
+        &mut world,
+        caster,
+        out_of_range,
+        HeroClass::Cleric,
+        8.1,
+        now,
+    );
+    setup_caster_and_target(&mut world, caster, enemy, HeroClass::Cleric, 2.0, now);
+    for address in [in_range, out_of_range] {
+        world.players.get_mut(&address).unwrap().hero.identity.team = Team::Green;
+    }
+    let caster_player = world.players.get_mut(&caster).unwrap();
+    caster_player.hero.progress.level = 5;
+    let self_target = TargetId {
+        kind: TargetKind::Player,
+        id: caster_player.hero.identity.id,
+    };
+    cast_slot(&mut world, caster, self_target, 3, now);
+    assert_eq!(world.players[&caster].timers.last_cast_at[3], None);
+
+    world.players.get_mut(&caster).unwrap().hero.progress.level = 6;
+    cast_slot(&mut world, caster, self_target, 3, now);
+    let caster_player = &world.players[&caster];
+    let shield = 40.0 * crate::sim::cast::legacy_effect_scale(caster_player, 1);
+    let shield_at = |address, time| {
+        common::skills::state(&world.players[&address], time).map_or(0.0, |s| s.shield_hp)
+    };
+    assert_eq!(caster_player.timers.last_cast_at[3], Some(now));
+    assert_eq!(shield_at(caster, now), shield);
+    assert_eq!(shield_at(in_range, now), shield);
+    assert_eq!(shield_at(out_of_range, now), 0.0);
+    assert_eq!(shield_at(enemy, now), 0.0);
+    assert_eq!(shield_at(in_range, now + Duration::from_secs(3)), 0.0);
+    let ally = world.players.get_mut(&in_range).unwrap();
+    assert!((ally.hero.skills.absorb(shield + 5.0, now) - 5.0).abs() < EPSILON);
 }
 
 #[test]

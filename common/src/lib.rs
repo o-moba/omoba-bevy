@@ -1,5 +1,6 @@
 //! Authoritative OMOBA combat, shared by network hosting and socket-free practice.
 //! Extracted from the AGPL-3.0-only server; no transport, authentication or persistence.
+mod aram;
 pub mod balance;
 pub mod basic_attack;
 pub mod bots;

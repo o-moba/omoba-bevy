@@ -45,6 +45,9 @@ fn main() {
     generate_ui_assets();
     println!("cargo:rerun-if-changed=../mobile/ios/SupporterStoreKit.swift");
     println!("cargo:rerun-if-changed=../mobile/ios/BrowserBridge.swift");
+    println!("cargo:rerun-if-changed=../mobile/ios/FacePhotoPicker.swift");
+    println!("cargo:rerun-if-changed=../mobile/ios/UniversalLinkPolicy.swift");
+    println!("cargo:rerun-if-changed=../mobile/ios/UniversalLinks.swift");
     println!("cargo:rerun-if-changed=../mobile/ios/OmobaGameController.swift");
     println!("cargo:rerun-if-changed=../mobile/ios/PhoneLayoutPreview.swift");
     println!("cargo:rerun-if-changed=../mobile/ios/FramePacing.swift");
@@ -234,6 +237,9 @@ fn build_ios_bridges() {
         .arg(out.join("swift-module-cache"))
         .arg("../mobile/ios/SupporterStoreKit.swift")
         .arg("../mobile/ios/BrowserBridge.swift")
+        .arg("../mobile/ios/FacePhotoPicker.swift")
+        .arg("../mobile/ios/UniversalLinkPolicy.swift")
+        .arg("../mobile/ios/UniversalLinks.swift")
         .arg("../mobile/ios/OmobaGameController.swift")
         .arg("../mobile/ios/PhoneLayoutPreview.swift")
         .arg("../mobile/ios/FramePacing.swift")
@@ -261,6 +267,9 @@ fn build_ios_bridges() {
     println!("cargo:rustc-link-lib=framework=GameController");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=UIKit");
+    println!("cargo:rustc-link-lib=framework=PhotosUI");
+    println!("cargo:rustc-link-lib=framework=ImageIO");
+    println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
     println!("cargo:rustc-link-lib=framework=QuartzCore");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }

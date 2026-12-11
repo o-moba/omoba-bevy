@@ -1,0 +1,19 @@
+{
+  "name": "Calyx Lantern",
+  "file": "calyx-lantern.glb",
+  "sha256": "a04b991ce088175d75b1469effe25b7ef52a15491cb52c34be0dfdd795e9122d",
+  "generated_art": true,
+  "source_script": "scripts/create_calyx_lantern.py",
+  "date": "2026-12-06",
+  "production": "EazyHood commissioned this contribution. OpenAI Codex designed the original prop, wrote the procedural generator, and integrated it with the map. Blender 5.2.3 generated the geometry and materials.",
+  "external_art": [],
+  "integration": {
+    "map": "Verdant Confluence",
+    "instance": "environment.glb:lantern / 0001",
+    "scene": 0,
+    "collision": "Existing nonblocking map prop."
+  },
+  "credit": "EazyHood",
+  "art_license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/"
+}

@@ -4,8 +4,8 @@
 //! `place_dummy`) and the bot AI stay in `crate::bots`; the offline
 //! simulation implements the same commands for itself
 //! (`client/src/net/offline.rs`).
+use shared::clock::Instant;
 use std::net::SocketAddr;
-use std::time::Instant;
 
 use shared::HeroClass;
 use shared::debug::{DUMMY_DISTANCE, DUMMY_MAX_HP};
@@ -193,7 +193,7 @@ impl CombatHost<'_> {
         let own = spawn_position_for_team(&self.world.map_layout, team);
         let enemy = spawn_position_for_team(&self.world.map_layout, opposite_team(team));
         let dir = Vec3f::new(enemy.x - own.x, 0.0, enemy.z - own.z).normalize_or_zero();
-        let nav = shared::navigation::world_navigation();
+        let nav = self.world.map_layout.navigation();
         for distance in [DUMMY_DISTANCE, DUMMY_DISTANCE * 0.6, 2.0] {
             let candidate = self.world.map_layout.clamp_player_position(Vec3f::new(
                 origin[0] + dir.x * distance,

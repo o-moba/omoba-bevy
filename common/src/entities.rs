@@ -1,7 +1,8 @@
 //! Server-side entity records: connected players, projectiles, structures,
 //! minions, neutrals, team buffs and the ECS mirror components.
 
-use std::time::{Duration, Instant};
+use shared::clock::Instant;
+use std::time::Duration;
 
 use shared::SkillSlot;
 use shared::map::{Lane, Team};
@@ -169,6 +170,7 @@ impl Vec3f {
 }
 
 pub struct ConnectedPlayer {
+    pub bot_persona: Option<shared::bot_personas::BotPersonaId>,
     pub career_profile: Option<shared::career::ProfileSummary>,
     pub career_capable: bool,
     pub draft: prematch::DraftState,
@@ -194,6 +196,19 @@ pub struct ConnectedPlayer {
 }
 
 impl ConnectedPlayer {
+    pub fn display_nickname(&self) -> String {
+        if self.hero.identity.is_bot {
+            return self.bot_persona.map_or_else(
+                || format!("Bot {}", self.hero.identity.id),
+                |persona| persona.nickname().to_owned(),
+            );
+        }
+        self.career_profile.as_ref().map_or_else(
+            || format!("Guest {}", self.hero.identity.id),
+            |profile| profile.nickname.clone(),
+        )
+    }
+
     /// The replicated `PlayerState` as the owning client sees it: the
     /// authoritative `hero` and `economy` plus the fields derived at
     /// replication time (the cooldown and utility clocks from `hero_timers`,
@@ -369,6 +384,7 @@ impl MinionAggroTarget {
 }
 
 pub struct MapLayoutState {
+    pub(crate) aram: bool,
     pub home: Vec3f,
     pub away: Vec3f,
     pub min_x: f32,
@@ -386,6 +402,18 @@ pub struct MapLayoutState {
 }
 
 impl MapLayoutState {
+    pub fn is_aram(&self) -> bool {
+        self.aram
+    }
+
+    pub fn navigation(&self) -> &'static shared::navigation::NavigationMap {
+        if self.aram {
+            shared::navigation::aram_navigation()
+        } else {
+            shared::navigation::world_navigation()
+        }
+    }
+
     pub fn clamp_player_position(&self, position: Vec3f) -> Vec3f {
         Vec3f::new(
             position.x.clamp(self.min_x, self.max_x),

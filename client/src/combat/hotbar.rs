@@ -10,6 +10,7 @@ use crate::net::{
 };
 use crate::player::Player;
 use crate::team::TeamSelection;
+use crate::ui::Button;
 use crate::ui::{
     Activated, TestId, UiAction,
     kit_assets::Icon,
@@ -18,7 +19,7 @@ use crate::ui::{
     widgets::game::{self, AbilityView},
 };
 use bevy::prelude::*;
-use shared::{SkillSlot, TargetingMode, scaled_cast_range};
+use shared::{SkillSlot, TargetingMode};
 
 use super::cast::{PendingCast, queue_cast_request, within_cast_range};
 use super::cooldown::{LocalCastCooldown, local_hero_class};
@@ -210,6 +211,9 @@ pub(super) fn setup_combat_ui(
                     ));
                 });
             }
+            if !phone {
+                super::desktop_utilities::spawn_buttons(row);
+            }
         });
     // Upgrade chip: `combat.hotbar.upgrade` + keycap U, gold badge.
     commands
@@ -347,7 +351,11 @@ pub(super) fn update_skill_bar_system(
     cooldowns: Res<LocalCastCooldown>,
     pending: Res<PendingCast>,
     target: Res<TargetState>,
-    targets: Query<&Transform, Without<Player>>,
+    (targets, validity, game): (
+        Query<&Transform, Without<Player>>,
+        crate::targeting::TargetValidity,
+        Option<Res<GameStateSnapshot>>,
+    ),
     team_selection: Res<TeamSelection>,
     mut rank_labels: Query<(&SkillRankLabel, &mut Text), Without<SkillNameLabel>>,
     mut name_labels: Query<(&SkillNameLabel, &mut Text), Without<SkillRankLabel>>,
@@ -411,29 +419,43 @@ pub(super) fn update_skill_bar_system(
             continue;
         };
         let definition = skills.ability(slot);
-        if let Some(assets) = assets.as_ref() {
-            image.image = assets.load(crate::skill_icons::atlas_path(definition.id));
+        let atlas_path = crate::skill_icons::atlas_path(definition.id);
+        if let Some(assets) = assets.as_ref()
+            && image
+                .image
+                .path()
+                .is_none_or(|path| path.path() != std::path::Path::new(atlas_path))
+        {
+            image.image = assets.load(atlas_path);
         }
-        image.rect = images
+        let rect = images
             .as_ref()
             .and_then(|images| images.get(&image.image))
             .and_then(|atlas| crate::skill_icons::icon_rect(definition.id, atlas.size().as_vec2()));
-        node.display = if image.rect.is_some() {
+        if image.rect != rect {
+            image.rect = rect;
+        }
+        let display = if rect.is_some() {
             Display::Flex
         } else {
             Display::None
         };
+        node.map_unchanged(|node| &mut node.display)
+            .set_if_neq(display);
         let rank = prog.ranks[icon.slot].max(1);
         let available = equipped_skills::unlocked(&skills, &prog)[icon.slot]
             && cooldowns.remaining_secs[icon.slot] <= 0.0
             && local.is_none_or(|(_, _, stats, ..)| {
                 stats.mana >= skills.mana_cost(rank, slot, cooldowns.recast[icon.slot])
             });
-        image.color = if available {
+        let color = if available {
             Color::WHITE
         } else {
             Color::srgb(0.3, 0.3, 0.3)
         };
+        image
+            .map_unchanged(|image| &mut image.color)
+            .set_if_neq(color);
     }
 
     for (label, mut text) in &mut name_labels {
@@ -447,7 +469,9 @@ pub(super) fn update_skill_bar_system(
     }
 
     let has_target = target.selected_entity.is_some();
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
     let out_of_range = |definition: &shared::AbilityDefinition, rank: u8| {
+        let radius = cast_target_radius(aram, definition, &target, &validity);
         local
             .zip(
                 target
@@ -458,7 +482,7 @@ pub(super) fn update_skill_bar_system(
                 !within_cast_range(
                     player.translation,
                     target.translation,
-                    scaled_cast_range(definition, rank),
+                    shared::scaled_cast_range(definition, rank) + radius,
                 )
             })
     };
@@ -549,6 +573,22 @@ pub(super) fn update_skill_bar_system(
     }
 }
 
+fn cast_target_radius(
+    aram: bool,
+    definition: &shared::AbilityDefinition,
+    target: &TargetState,
+    validity: &crate::targeting::TargetValidity,
+) -> f32 {
+    if aram || shared::aram::is_warrior_contact_skill(definition) {
+        target
+            .selected_entity
+            .zip(target.selected_target)
+            .map_or(0.0, |(entity, id)| validity.radius(entity, id))
+    } else {
+        0.0
+    }
+}
+
 /// Show a skill card only for a deliberate held skill; touch has its own card.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn update_skill_tooltip(
@@ -574,7 +614,10 @@ pub(super) fn update_skill_tooltip(
         Res<TargetState>,
         Option<Res<GameStateSnapshot>>,
     ),
-    targets: Query<&Transform, Without<Player>>,
+    (targets, validity): (
+        Query<&Transform, Without<Player>>,
+        crate::targeting::TargetValidity,
+    ),
     slots: Query<(
         &SkillSlotButton,
         &Interaction,
@@ -631,6 +674,8 @@ pub(super) fn update_skill_tooltip(
         cooldowns.recast[slot],
     );
     let definition = skills.ability(SkillSlot::ALL[slot]);
+    let aram = game.as_ref().is_some_and(|game| game.is_aram());
+    let radius = cast_target_radius(aram, definition, &target, &validity);
     let out_of_range = target
         .selected_entity
         .and_then(|entity| targets.get(entity).ok())
@@ -638,7 +683,7 @@ pub(super) fn update_skill_tooltip(
             !within_cast_range(
                 position.translation,
                 target.translation,
-                scaled_cast_range(definition, rank),
+                shared::scaled_cast_range(definition, rank) + radius,
             )
         });
     // Dead: read-only card, no status line.

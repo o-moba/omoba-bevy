@@ -608,9 +608,11 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
         let enemy = &rt.world.players[&ENEMY_ADDR];
         let attacker_id = enemy.hero.identity.id;
         let sequence_before = enemy.hero.last_action.sequence;
-        let contact_melee = enemy.hero.skills.loadout.is_some_and(|loadout| {
-            loadout.attack_profile() == shared::loadout::AttackProfileId::Melee
-        });
+        let timed_contact = hero == HeroClass::Warrior && enemy.hero.skills.loadout.is_none();
+        let contact_melee = timed_contact
+            || enemy.hero.skills.loadout.is_some_and(|loadout| {
+                loadout.attack_profile() == shared::loadout::AttackProfileId::Melee
+            });
         let attack_at = now + Duration::from_secs(3);
         rt.simulate_sandbox(attack_at, 0.1);
         let action = &rt.world.players[&ENEMY_ADDR].hero.last_action;
@@ -621,15 +623,23 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
                 rt.world.projectiles.is_empty(),
                 "melee {hero:?} threw a shot"
             );
+            let receipts = if timed_contact {
+                assert_eq!(rt.world.players[&a].hero.hp, hp_before);
+                let contact = attack_at + Duration::from_millis(145);
+                common::tick::skills(&mut rt.world, &mut rt.combat_log, contact, 0.0);
+                rt.sandbox.as_mut().unwrap().now = contact;
+                rt.combat_log.snapshot(contact)
+            } else {
+                crate::skills::tick(
+                    &mut rt.world,
+                    TickCtx {
+                        now: attack_at,
+                        dt: 0.0,
+                    },
+                )
+            };
             let damage = hp_before - rt.world.players[&a].hero.hp;
             assert!(damage > 0.0, "melee {hero:?} did not damage its target");
-            let receipts = crate::skills::tick(
-                &mut rt.world,
-                TickCtx {
-                    now: attack_at,
-                    dt: 0.0,
-                },
-            );
             assert!(
                 receipts.iter().any(|event| {
                     event.source.kind == CombatEntityKind::Player
@@ -660,7 +670,7 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
             )
             .accepted
         );
-        if hero.is_standard() {
+        if hero.is_standard() || timed_contact {
             // Instant lunges and buffs need not leave a world effect.
             assert_eq!(
                 rt.world.players[&ENEMY_ADDR].hero.last_action.slot, 0,
@@ -671,6 +681,10 @@ fn sandbox_ai_modes_forced_cast_and_all_heroes() {
             assert!(!rt.world.projectiles.is_empty());
         }
         rt.world.projectiles.clear();
+        if timed_contact {
+            let contact = attack_at + Duration::from_millis(280);
+            common::tick::skills(&mut rt.world, &mut rt.combat_log, contact, 0.0);
+        }
         c.enemy.behavior = BotBehavior::Fight;
         c.enemy.actor.no_cooldowns = true;
         c.enemy.actor.infinite_resource = true;
@@ -887,6 +901,8 @@ fn sandbox_simulation_time_controls_real_movement_and_cooldown() {
         rt.handle_packet(
             a,
             ClientPacket::Transform {
+                input_kind: Default::default(),
+                input_active: false,
                 dash_sequence: seq,
                 x: 0.0,
                 y: PLAYER_GROUND_Y,
@@ -909,6 +925,8 @@ fn sandbox_simulation_time_controls_real_movement_and_cooldown() {
         rt.handle_packet(
             a,
             ClientPacket::Transform {
+                input_kind: Default::default(),
+                input_active: false,
                 dash_sequence: seq,
                 x: 0.0,
                 y: PLAYER_GROUND_Y,
@@ -1324,19 +1342,62 @@ fn reclaimed_actor_keeps_ack_and_sequence_after_address_change() {
 }
 
 #[test]
-fn handheld_choices_are_cosmetic_and_unknown_imports_are_rejected() {
-    for hero in shared::HeroClass::ALL {
-        let mut actor = shared::sandbox::ActorConfig {
-            hero,
-            handheld: shared::handheld::HandheldSelection::Item("forge-hammer".into()),
-            ..Default::default()
-        };
-        assert!(super::validate_actor(&actor).is_ok());
-        actor.handheld = shared::handheld::HandheldSelection::Unequipped;
-        assert!(super::validate_actor(&actor).is_ok());
-        actor.handheld = shared::handheld::HandheldSelection::Item(
-            "https://unapproved.example/weapon.glb".into(),
+fn handheld_configs_reject_incompatible_models_atomically() {
+    use shared::handheld::HandheldSelection;
+    let (mut rt, addr, _) = fixture();
+    let mut c = config(&rt);
+    c.player.hero = HeroClass::Wildspark;
+    c.enemy.actor.handheld = HandheldSelection::ClassDefault;
+    apply(&mut rt, addr, c.clone());
+    let damage = hero_stats::basic_attack_damage(&rt.world.players[&addr]);
+
+    c.player.handheld = HandheldSelection::Item("wildspark-repeater".into());
+    apply(&mut rt, addr, c.clone());
+    assert_eq!(
+        rt.world.players[&addr].hero.identity.handheld,
+        c.player.handheld
+    );
+    assert_eq!(
+        hero_stats::basic_attack_damage(&rt.world.players[&addr]),
+        damage
+    );
+
+    for id in [
+        "forge-sword",
+        "wild-repeater",
+        "https://unapproved.example/weapon.glb",
+    ] {
+        let mut invalid = c.clone();
+        invalid.player.handheld = HandheldSelection::Item(id.into());
+        invalid.enemy.actor.hero = HeroClass::Ranger;
+        let ack = command(
+            &mut rt,
+            addr,
+            SandboxCommand::ApplyConfig { config: invalid },
         );
-        assert!(super::validate_actor(&actor).is_err());
+        assert!(!ack.accepted, "{id}");
+        assert_eq!(config(&rt), c);
+        assert_eq!(
+            rt.world.players[&addr].hero.identity.handheld,
+            c.player.handheld
+        );
     }
+
+    for hero in [HeroClass::Warrior, HeroClass::Cinderforge] {
+        assert!(
+            super::validate_actor(&ActorConfig {
+                hero,
+                handheld: HandheldSelection::Item("forge-hammer".into()),
+                ..Default::default()
+            })
+            .is_ok()
+        );
+    }
+
+    c.player.handheld = HandheldSelection::Unequipped;
+    apply(&mut rt, addr, c);
+    assert_eq!(
+        rt.world.players[&addr].hero.identity.handheld,
+        HandheldSelection::Unequipped
+    );
 }

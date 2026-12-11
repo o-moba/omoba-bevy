@@ -1,8 +1,8 @@
 //! Jungle camp and raid boss AI, damage and rewards.
 
+use shared::clock::Instant;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Instant;
 
 use shared::combat::{CombatEntityKind, CombatEvent, ProjectileStyle};
 use shared::wire::{GameState, NeutralAiState, NeutralCampType};
@@ -139,6 +139,7 @@ pub fn simulate_neutrals(world: &mut GameWorld, tick: TickCtx) -> Vec<CombatEven
     if !matches!(world.game_state, GameState::Running) {
         return Vec::new();
     }
+    let navigation = world.map_layout.navigation();
     let GameWorld {
         players,
         neutrals,
@@ -256,7 +257,7 @@ pub fn simulate_neutrals(world: &mut GameWorld, tick: TickCtx) -> Vec<CombatEven
                     },
                     now,
                 ),
-                shared::navigation::world_navigation(),
+                navigation,
             );
         }
     }

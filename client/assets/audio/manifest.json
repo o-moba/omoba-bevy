@@ -84,6 +84,46 @@
     "vital_break": {
       "path": "audio/sfx/vital_break.ogg",
       "gain": 0.65
+    },
+    "radiant_charge": {
+      "path": "audio/sfx/radiant_charge.ogg",
+      "gain": 0.55
+    },
+    "radiant_beam": {
+      "path": "audio/sfx/radiant_beam.ogg",
+      "gain": 0.7
+    },
+    "radiant_core": {
+      "path": "audio/sfx/radiant_core.ogg",
+      "gain": 0.5
+    },
+    "radiance_burst": {
+      "path": "audio/sfx/radiance_burst.ogg",
+      "gain": 0.65
+    },
+    "blade_swing": {
+      "path": "audio/sfx/blade_swing.ogg",
+      "gain": 0.47
+    },
+    "blade_hit": {
+      "path": "audio/sfx/blade_hit.ogg",
+      "gain": 0.62
+    },
+    "guard_hit": {
+      "path": "audio/sfx/guard_hit.ogg",
+      "gain": 0.67
+    },
+    "rally_cast": {
+      "path": "audio/sfx/rally_cast.ogg",
+      "gain": 0.44
+    },
+    "rally_heal": {
+      "path": "audio/sfx/rally_heal.ogg",
+      "gain": 0.4
+    },
+    "rampage_windup": {
+      "path": "audio/sfx/rampage_windup.ogg",
+      "gain": 0.64
     }
   }
 }

@@ -13,6 +13,10 @@ pub const SKILL_UPGRADE_KEY: KeyCode = KeyCode::KeyU;
 
 pub const HELP_TOGGLE_KEY: KeyCode = KeyCode::F1;
 
+pub(crate) const RECALL_BINDING: (KeyCode, &str) = (KeyCode::KeyB, "B");
+pub(crate) const HASTE_BINDING: (KeyCode, &str) = (KeyCode::KeyD, "D");
+pub(crate) const DASH_BINDING: (KeyCode, &str) = (KeyCode::KeyG, "G");
+
 /// Human-readable primary labels for the four cast slots (matches `SKILL_CAST_KEYS` order).
 pub const SKILL_SLOT_KEY_LABELS: [&str; 4] = ["Q", "W", "E", "R"];
 

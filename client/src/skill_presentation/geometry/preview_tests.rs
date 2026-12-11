@@ -249,7 +249,7 @@ fn the_preview_table_draws_the_server_rule_of_all_48_modular_skills() {
         (
             "wild_rocket",
             P::Lane,
-            vec![lane(256.0, 1.05)],
+            vec![lane(60.0, 1.05)],
             vec![],
             false,
         ),
@@ -1279,7 +1279,9 @@ impl Duel {
         let (flags, effects) = self.replicated();
         let def = skill(id);
         let origin = self.origin();
-        let clip = |from: Vec2, to: Vec2| movement_clip(&[], &[], from, to);
+        let clip = |from: Vec2, to: Vec2| {
+            movement_clip(crate::maps::MapLayout::default(), &[], &[], from, to)
+        };
         preview_shape(
             def,
             &PreviewContext {
