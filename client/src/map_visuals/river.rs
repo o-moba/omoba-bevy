@@ -5,9 +5,14 @@
 //! disguise that intersection. Adjacent color bands share an edge instead
 //! of overlapping, and every water vertex stays below the walking surfaces.
 use bevy::{
-    asset::RenderAssetUsages,
+    asset::{RenderAssetUsages, embedded_asset},
+    light::NotShadowCaster,
+    material::OpaqueRendererMethod,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::{Shader, ShaderRef},
 };
 
 use crate::{
@@ -22,8 +27,24 @@ const AUTHORED_BANK_Y: f32 = -0.04;
 const HIGHLIGHT_LOWERING: f32 = 0.035;
 const RIVER_SURFACE_WIDTH: f32 = 18.0 * shared::map::WORLD_SCALE;
 
+const WATER_SHADER: &str = "embedded://client/map_visuals/verdant_river.wesl";
+
+pub(crate) type VerdantWaterMaterial = ExtendedMaterial<StandardMaterial, VerdantWaterSurface>;
+
+#[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
+pub(crate) struct VerdantWaterSurface {}
+
+impl MaterialExtension for VerdantWaterSurface {
+    fn fragment_shader() -> ShaderRef {
+        WATER_SHADER.into()
+    }
+}
+
 #[derive(Component)]
 struct RiverAdjusted;
+
+#[derive(Component)]
+struct StaticRiverHighlight;
 
 #[derive(Component)]
 struct PendingBank;
@@ -32,9 +53,17 @@ struct PendingBank;
 struct RiverReplacement(Entity);
 
 pub(super) fn register(app: &mut App) {
+    if app.is_plugin_added::<AssetPlugin>() {
+        embedded_asset!(app, "verdant_river.wesl");
+        app.add_plugins(MaterialPlugin::<VerdantWaterMaterial>::default());
+    }
     app.add_systems(
         PostUpdate,
-        (repair_river, remove_orphaned_replacements)
+        (
+            repair_river,
+            remove_orphaned_replacements,
+            promote_river_material,
+        )
             .chain()
             .before(bevy::transform::TransformSystems::Propagate)
             .run_if(in_models3d()),
@@ -61,7 +90,6 @@ fn environment_ancestor(
 fn repair_river(
     mut commands: Commands,
     mode: Res<PlayerVisualMode>,
-    layout: Option<Res<MapLayout>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     nodes: Query<
@@ -80,7 +108,9 @@ fn repair_river(
     if *mode != PlayerVisualMode::Models3d {
         return;
     }
-    let Some(layout) = layout else { return };
+    // The Verdant scene can finish loading while an offline ARAM is selected.
+    // Its asynchronously repaired channel still uses the Verdant datum.
+    let layout = MapLayout::default();
     for (entity, name, transform, parent) in &nodes {
         let name = name.as_str();
         let channel = name == "River / turquoise channel";
@@ -122,7 +152,9 @@ fn repair_river(
         } else if highlight {
             let mut lowered = *transform;
             lowered.translation.y -= HIGHLIGHT_LOWERING;
-            commands.entity(entity).insert(lowered);
+            commands
+                .entity(entity)
+                .insert((lowered, StaticRiverHighlight));
         } else if bank {
             // Bridge the export's 2 cm meadow/bank crack, preserving all
             // lower bank geometry, UVs, material choices and normals.
@@ -168,6 +200,59 @@ fn remove_orphaned_replacements(
     for (entity, source) in &replacements {
         if !sources.contains(source.0) {
             commands.entity(entity).despawn();
+        }
+    }
+}
+
+fn promote_river_material(
+    mut commands: Commands,
+    server: Option<Res<AssetServer>>,
+    materials: Option<ResMut<Assets<VerdantWaterMaterial>>>,
+    replacements: Query<
+        (Entity, &ChildOf, Has<MeshMaterial3d<VerdantWaterMaterial>>),
+        With<RiverReplacement>,
+    >,
+    mut highlights: Query<(&ChildOf, &mut Visibility), With<StaticRiverHighlight>>,
+    mut shader: Local<Option<Handle<Shader>>>,
+    mut water: Local<Option<Handle<VerdantWaterMaterial>>>,
+) {
+    let (Some(server), Some(mut materials)) = (server, materials) else {
+        return;
+    };
+    if replacements.is_empty()
+        || !server.is_loaded_with_dependencies(
+            shader.get_or_insert_with(|| server.load(WATER_SHADER)).id(),
+        )
+    {
+        return;
+    }
+    for (entity, _, is_animated) in &replacements {
+        if is_animated {
+            continue;
+        }
+        let material = water.get_or_insert_with(|| {
+            materials.add(VerdantWaterMaterial {
+                base: StandardMaterial {
+                    perceptual_roughness: 0.31,
+                    reflectance: 0.28,
+                    opaque_render_method: OpaqueRendererMethod::Forward,
+                    ..default()
+                },
+                extension: VerdantWaterSurface {},
+            })
+        });
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((MeshMaterial3d(material.clone()), NotShadowCaster));
+    }
+    for (parent, mut visibility) in &mut highlights {
+        if *visibility != Visibility::Hidden
+            && replacements
+                .iter()
+                .any(|(_, river_parent, _)| river_parent.parent() == parent.parent())
+        {
+            *visibility = Visibility::Hidden;
         }
     }
 }
@@ -228,6 +313,7 @@ fn water_mesh(layout: &MapLayout) -> Mesh {
     ];
     let mut positions = Vec::new();
     let mut colors = Vec::new();
+    let mut flow_coordinates = Vec::new();
     let mut indices = Vec::new();
     for band in offsets.windows(2) {
         let bank = band[1] <= -half || band[0] >= half;
@@ -245,7 +331,15 @@ fn water_mesh(layout: &MapLayout) -> Mesh {
         let base = positions.len() as u32;
         for point in &polygon {
             positions.push([point.x, if bank { MEADOW_Y } else { WATER_Y }, point.y]);
-            let edge = ((point.dot(across) - datum).abs() - (half - 2.0)).clamp(0.0, 2.0) / 2.0;
+            // Both axes use gameplay metres. The bank caps share this mesh
+            // but carry a negative depth, distinct from every water vertex.
+            let offset = point.dot(across) - datum;
+            let shore = half - offset.abs();
+            flow_coordinates.push([
+                point.dot(direction),
+                if bank { -1.0 } else { shore.max(0.0) },
+            ]);
+            let edge = 1.0 - shore.clamp(0.0, 2.0) / 2.0;
             // Exported Blender base-color factors are already linear RGB.
             colors.push(if bank {
                 [0.075, 0.145, 0.105, 1.0]
@@ -277,6 +371,7 @@ fn water_mesh(layout: &MapLayout) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, flow_coordinates)
     .with_inserted_indices(Indices::U32(indices))
 }
 
@@ -311,6 +406,25 @@ mod tests {
     fn river_bands_cover_the_corridor_once_including_both_map_corners() {
         let layout = MapLayout::default();
         let mesh = water_mesh(&layout);
+        let Some(VertexAttributeValues::Float32x2(flow_coordinates)) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("missing river flow coordinates");
+        };
+        let Some(VertexAttributeValues::Float32x3(vertices)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing vertices");
+        };
+        assert_eq!(flow_coordinates.len(), vertices.len());
+        for ([_, y, _], [along, shore]) in vertices.iter().zip(flow_coordinates) {
+            assert!(along.is_finite());
+            if *y == WATER_Y {
+                assert!((0.0..=crate::maps::RIVER_WIDTH * 0.5 + 0.0001).contains(shore));
+            } else {
+                assert_eq!(*shore, -1.0);
+            }
+        }
         let triangles = triangles(&mesh);
         assert!(!triangles.is_empty());
         let mut area = 0.0;

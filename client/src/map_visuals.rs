@@ -1,5 +1,5 @@
 //! Local map cosmetics bound to authored instance roots, never simulation state.
-mod river;
+pub(crate) mod river;
 
 use std::collections::{HashMap, HashSet};
 

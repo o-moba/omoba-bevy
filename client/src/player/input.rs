@@ -11,13 +11,9 @@ use crate::net::{
 use crate::sprite::PlayerVisualMode;
 use crate::targeting::BasicAttackState;
 use crate::team::CharacterChoice;
+use crate::ui::Button;
 use crate::world2d::render_xy_to_simulation_xz;
-use bevy::{
-    input::mouse::MouseButton,
-    math::{Dir3, primitives::InfinitePlane3d},
-    prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{input::mouse::MouseButton, math::Dir3, prelude::*, window::PrimaryWindow};
 use shared::hero_balance::{DEBUG_SPEED_MULTIPLIER, PLAYER_SPEED};
 
 use super::JUMP_DURATION;
@@ -101,7 +97,7 @@ pub(super) fn handle_player_input(
             pointer_state.consumed_secondary_press,
             minimap_nav
                 .as_ref()
-                .is_some_and(|nav| nav.consumed_primary_click),
+                .is_some_and(|nav| nav.consumed_pointer_press),
             ui_interactions
                 .iter()
                 .any(|interaction| *interaction != Interaction::None),
@@ -189,6 +185,7 @@ pub(super) fn move_player_analog(
     mut basic: ResMut<BasicAttackState>,
 ) {
     let (mobile, pad) = sources;
+    let map = map.as_deref().copied().unwrap_or_default();
     let Some((movement, allowed)) = analog_source(
         mobile.as_deref(),
         pad.as_deref(),
@@ -245,6 +242,8 @@ pub(super) fn move_player_analog(
                 * hero_movement_multiplier(class, progression),
         ) * utility.map_or(1.0, |u| u.state.movement_multiplier())
             * crate::combat::standard::movement_factor(loadout);
+        // A root, a stun or the windup of the hero's own beam: no step and no turn. A stick
+        // still held when it ends moves the hero on.
         if speed <= 0.0 {
             continue;
         }
@@ -254,12 +253,9 @@ pub(super) fn move_player_analog(
                 * speed
                 * time.delta_secs().min(0.1)
                 * crate::sandbox::time_scale(game.as_deref());
-        let mut desired = resolve_player_collisions(current, desired, &other_players, &structures);
-        if let Some(map) = map.as_ref() {
-            desired = map.clamp_position(desired);
-        }
-        desired = clip_static_movement(current, desired);
-        desired = crate::navigation::clip_skill_terrain(current, desired, game.as_deref());
+        let desired = resolve_player_collisions(current, desired, &other_players, &structures);
+        let desired = clip_static_movement(map, current, desired);
+        let desired = crate::navigation::clip_skill_terrain(current, desired, game.as_deref());
         transform.translation.x = desired.x;
         transform.translation.z = desired.z;
         let yaw = shared::math::hero_yaw_towards(direction.x, direction.z);
@@ -353,7 +349,7 @@ pub(super) fn plan_movement_routes(
                         })
                         .collect();
                     discs.extend_from_slice(&terrain);
-                    shared::navigation::world_navigation().segment_clear_with_discs(
+                    layout.navigation().segment_clear_with_discs(
                         transform.translation.xz().to_array(),
                         next.xz().to_array(),
                         &discs,

@@ -46,6 +46,7 @@ pub(super) fn move_player(
             return;
         }
     }
+    let map_layout = map_layout.as_deref().copied().unwrap_or_default();
     let other_players = transform_sets
         .p1()
         .iter()
@@ -77,12 +78,10 @@ pub(super) fn move_player(
                 .remove::<(MovementTarget, MovementRoute, Jumping)>();
             continue;
         }
-        // A rooted/stunned player cannot finish a short old waypoint or rotate
-        // toward it while speed is zero. Authority resumes the same route later.
-        if loadout
-            .and_then(|loadout| loadout.0.as_ref())
-            .is_some_and(|state| state.root_remaining_secs > 0.0)
-        {
+        // A rooted/stunned player, or one standing in the windup of its own beam, cannot
+        // finish a short old waypoint or rotate toward it while speed is zero. The order
+        // is kept: the same route resumes once authority lets the hero move again.
+        if crate::combat::standard::movement_locked(loadout) {
             continue;
         }
         let Some(waypoint) = route.waypoints.first().copied() else {
@@ -116,10 +115,7 @@ pub(super) fn move_player(
         if distance < move_delta || distance < 0.01 {
             let mut desired = target_pos_flat;
             desired = resolve_player_collisions(current_pos, desired, &other_players, &structures);
-            if let Some(map_layout) = map_layout.as_ref() {
-                desired = map_layout.clamp_position(desired);
-            }
-            desired = clip_static_movement(current_pos, desired);
+            desired = clip_static_movement(map_layout, current_pos, desired);
             desired =
                 crate::navigation::clip_skill_terrain(current_pos, desired, game_state.as_deref());
             transform.translation.x = desired.x;
@@ -137,10 +133,7 @@ pub(super) fn move_player(
         } else {
             let mut desired = current_pos + direction * move_delta;
             desired = resolve_player_collisions(current_pos, desired, &other_players, &structures);
-            if let Some(map_layout) = map_layout.as_ref() {
-                desired = map_layout.clamp_position(desired);
-            }
-            desired = clip_static_movement(current_pos, desired);
+            desired = clip_static_movement(map_layout, current_pos, desired);
             desired =
                 crate::navigation::clip_skill_terrain(current_pos, desired, game_state.as_deref());
             transform.translation.x = desired.x;
@@ -276,8 +269,10 @@ pub(super) fn apply_gravity(
 
 /// Shared swept collision is applied after local crowd/structure resolution,
 /// so a push or long frame cannot move the hero through static forest geometry.
-pub(super) fn clip_static_movement(from: Vec3, desired: Vec3) -> Vec3 {
-    let [x, z] = shared::navigation::world_navigation()
+pub(super) fn clip_static_movement(layout: MapLayout, from: Vec3, desired: Vec3) -> Vec3 {
+    let desired = layout.clamp_position(desired);
+    let [x, z] = layout
+        .navigation()
         .clip_movement([from.x, from.z], [desired.x, desired.z]);
     Vec3::new(x, desired.y, z)
 }
@@ -360,6 +355,7 @@ pub(super) fn resolve_player_collisions(
 
 pub(super) fn resolve_player_structure_overlap(
     mut player_query: Query<&mut Transform, With<Player>>,
+    map_layout: Option<Res<MapLayout>>,
     structures: Query<
         (&Transform, &StructureKind, Option<&CombatStats>),
         (With<NetworkStructure>, Without<Player>),
@@ -392,7 +388,8 @@ pub(super) fn resolve_player_structure_overlap(
         }
     }
 
-    resolved = clip_static_movement(player_transform.translation, resolved);
+    let layout = map_layout.as_deref().copied().unwrap_or_default();
+    resolved = clip_static_movement(layout, player_transform.translation, resolved);
     player_transform.translation.x = resolved.x;
     player_transform.translation.z = resolved.z;
 }
