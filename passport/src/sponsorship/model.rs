@@ -8,6 +8,16 @@ pub struct ModelFit {
     pub scale: f32,
     pub offset: [f32; 3],
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelGeometry {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub(crate) triangles: usize,
+    pub(crate) vertices: usize,
+    pub(crate) primitives: usize,
+    pub(crate) nodes: usize,
+}
 fn error() -> String {
     "Map prop exceeds the safe GLB v1 profile".into()
 }
@@ -147,6 +157,10 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 }
 /// Returns a fit inside a fixed four-metre envelope, with no authored collider.
 pub fn validate(bytes: &[u8]) -> Result<ModelFit, String> {
+    inspect(bytes).map(|(fit, _)| fit)
+}
+
+pub(crate) fn inspect(bytes: &[u8]) -> Result<(ModelFit, ModelGeometry), String> {
     let rules = ekza_bevy_sdk::GlbValidationRules {
         max_bytes: Some(MAX_BYTES),
         allow_trailing_bytes: false,
@@ -219,11 +233,13 @@ pub fn validate(bytes: &[u8]) -> Result<ModelFit, String> {
     let mut triangles = 0;
     let mut vertices = 0;
     let mut mesh_triangles = Vec::new();
+    let mut mesh_vertices = Vec::new();
     for (mesh, out) in meshes.iter().zip(&mut points) {
         if mesh.get("weights").is_some() {
             return Err(error());
         }
         let before = triangles;
+        let vertices_before = vertices;
         for p in array(mesh, "primitives", 64)? {
             if p.get("targets").is_some()
                 || p.get("extensions").is_some()
@@ -268,11 +284,19 @@ pub fn validate(bytes: &[u8]) -> Result<ModelFit, String> {
             out.extend(positions.iter().map(|v| [v[0], v[1], v[2]]));
         }
         mesh_triangles.push(triangles - before);
+        mesh_vertices.push(vertices - vertices_before);
     }
     let instance_triangles: usize = nodes
         .iter()
         .filter_map(|n| n["mesh"].as_u64())
         .map(|n| mesh_triangles[n as usize])
+        .sum();
+    let mesh_uses = nodes
+        .iter()
+        .filter_map(|n| n["mesh"].as_u64().map(|m| m as usize));
+    let instance_vertices = mesh_uses.clone().map(|index| mesh_vertices[index]).sum();
+    let instance_primitives = mesh_uses
+        .map(|index| meshes[index]["primitives"].as_array().unwrap().len())
         .sum();
     if instance_triangles > 50000 {
         return Err(error());
@@ -433,8 +457,18 @@ pub fn validate(bytes: &[u8]) -> Result<ModelFit, String> {
         }
     }
     let scale = (2.5 / (max[1] - min[1])).min(shared::sponsorship::MODEL_ENVELOPE_RADIUS / r);
-    Ok(ModelFit {
-        scale,
-        offset: [0., -min[1] * scale, 0.],
-    })
+    Ok((
+        ModelFit {
+            scale,
+            offset: [0., -min[1] * scale, 0.],
+        },
+        ModelGeometry {
+            min,
+            max,
+            triangles: instance_triangles,
+            vertices: instance_vertices,
+            primitives: instance_primitives,
+            nodes: nodes.len(),
+        },
+    ))
 }
