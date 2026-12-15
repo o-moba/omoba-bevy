@@ -201,17 +201,15 @@ mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use jsonwebtoken::{EncodingKey, Header, encode};
-    use rsa::{
-        RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts,
-    };
+    use rsa::{Generate, PrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 
     #[test]
     fn google_requires_a_signed_recent_token_for_this_client_and_attempt() {
-        let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let private = PrivateKey::generate();
         let keys: JwkSet = serde_json::from_value(json!({"keys":[{
             "kty":"RSA", "alg":"RS256", "kid":"oidc-fixture",
-            "n":URL_SAFE_NO_PAD.encode(private.n().to_bytes_be()),
-            "e":URL_SAFE_NO_PAD.encode(private.e().to_bytes_be())
+            "n":URL_SAFE_NO_PAD.encode(private.n_bytes()),
+            "e":URL_SAFE_NO_PAD.encode(private.e_bytes())
         }]}))
         .unwrap();
         let private = private.to_pkcs1_der().unwrap();

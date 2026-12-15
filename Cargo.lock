@@ -5340,7 +5340,7 @@ dependencies = [
  "omoba-career-store",
  "reqwest",
  "ring",
- "rsa 0.9.10",
+ "rsa 0.10.0",
  "serde",
  "serde_json",
  "shared",
