@@ -348,7 +348,7 @@ async fn portal_postgres_contract_and_security() {
     // Keep the Unicode prefix unique even after repeated integration/load
     // fixtures; the discoverable search endpoint deliberately bounds its page.
     let nickname_suffix = crypto::random::<8>();
-    let nickname = format!("Нов{nickname_suffix}");
+    let nickname = format!("Нов_{nickname_suffix}");
     let rename = bytes(json!({"nickname":nickname}));
     accounts::mutate(
         &app,
@@ -396,7 +396,7 @@ async fn portal_postgres_contract_and_security() {
         accounts::search(
             &app,
             &sb,
-            Some(&format!("query=%D0%BD%D0%BE%D0%B2{nickname_suffix}"))
+            Some(&format!("query=%D0%BD%D0%BE%D0%B2_{nickname_suffix}"))
         )
         .await
         .unwrap()["players"]
