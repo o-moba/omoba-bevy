@@ -157,7 +157,8 @@ the kit files it names.
    python3 ops/vps/ru/ru_host.py ship --package dist/v<v>-ru/server/omoba-<v>-ru-server-linux-x64.tar.gz --apply
    ```
    Refused while a match runs. It stages `/opt/omoba-ru/releases/<v>-ru-<sha7>/`
-   (immutable, sha256-checked); when a schema exists it runs the pre-migration backup
+   (immutable, sha256-checked), stops the lobby, rechecks for match workers and
+   stops the Account API before taking the pre-migration backup of an existing schema
    (`ru_backup.py backup --reason pre-migration`: an encrypted set off-host and a plain
    rollback dump in `/var/backups/omoba-ru/`) and refuses to migrate while backups are
    not configured or the backup fails (before launch, without storage,
@@ -166,8 +167,9 @@ the kit files it names.
    owner login, applies `account-api/ops/grants.sql`, switches `current`, installs
    changed units, enables and restarts both services, and checks their executables,
    UDP 4000 and `/health/ready`. If startup fails, the tool restores the previous
-   release pointer and checks recovery. The error includes the rollback dump when a
-   schema migration took place. Shipping the running release again is a no-op.
+   release pointer and checks recovery. The error includes the rollback dump if it
+   was taken. Keep a maintenance window open through the backup, migration and restart.
+   Shipping the running release again is a no-op.
 3. **Portal** (see [Portal bundle](#portal-bundle)):
    ```sh
    python3 ops/vps/ru/ru_host.py portal-bundle --web ../omoba-web
@@ -178,6 +180,26 @@ the kit files it names.
    when nothing is missing) and once per new host `reboot-check --apply`.
 
 Each change is appended to `/opt/omoba-ru/deployments.jsonl`.
+
+For an existing RU installation, [deploy.py](deploy.py) runs the server,
+portal and ingress checks before the first change. Use `plan` for local
+artifact checks, `check` for read-only SSH preflights, and `apply` for the
+rollout. Build the portal and server from the desired commits first.
+
+```sh
+python3 ops/vps/ru/deploy.py check \
+  --server <ru-server.tar.gz> --portal <ru-portal.tar.gz> --revision <game-commit>
+python3 ops/vps/ru/deploy.py apply \
+  --server <ru-server.tar.gz> --portal <ru-portal.tar.gz> --revision <game-commit> \
+  --contract <ru-compatibility.json> --network-region ru
+```
+
+Set `--network-region` to the deploy machine's actual network region. If the
+installed Caddyfile differs, review it and pass its current
+`--previous-caddy-sha256` to both commands. Install dependencies through
+`bootstrap` when provisioning a new host. On a legacy Nginx installation,
+reconcile the existing units, release paths and ingress during a maintenance
+window before using the paired update.
 
 For regional sign-in, provision the Country GeoIP file and fill the SMTP settings in
 `/opt/omoba-ru/account-api.env` using the existing RU mail setup. Retain the current

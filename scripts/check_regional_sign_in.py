@@ -98,6 +98,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contour", default="production", choices=ORIGINS)
     parser.add_argument("--network-region", required=True, choices=("ru", "global"))
+    parser.add_argument("--market", choices=("ru", "global"), help="check only this deployment")
     args = parser.parse_args()
     origins = ORIGINS[args.contour]
     methods = {"ru": {"vk", "email"}, "global": {"google", "email"} if args.network_region == "global" else set()}
@@ -121,16 +122,19 @@ def main():
                 raise ValueError(f"unexpected response {value!r}")
         probe(url, verify)
 
-    check(origins["ru"][0] + "/v1/auth/region",
-          lambda body, headers: body.get("region") == args.network_region
-          and headers.get("X-Omoba-Account-Region") == "ru")
     for region, (api, portal) in origins.items():
+        if args.market and args.market != region:
+            continue
+        check(api + "/v1/auth/region",
+              lambda body, headers: body.get("region") == args.network_region
+              and headers.get("X-Omoba-Account-Region") == region)
         check(api + "/health/ready", lambda body, headers: body.get("status") == "ready" and headers.get("X-Omoba-Account-Region") == region)
 
         def lists_methods(body, _):
             offered = body.get("methods")
             return (body.get("account_region") == region and isinstance(offered, list)
-                    and all(isinstance(method, str) for method in offered) and set(offered) == methods[region])
+                    and all(isinstance(method, str) for method in offered) and set(offered) == methods[region]
+                    and body.get("email_password", False) is (region == "ru"))
 
         def lists_portal_methods(body, headers):
             expected_hint = "ru" if region == "global" and args.network_region == "ru" else None
