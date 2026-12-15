@@ -152,6 +152,10 @@ const NOT_UDP_WIRE: &[(&str, &str)] = &[
         "RegionId",
         "native account HTTP contract and local routing metadata",
     ),
+    (
+        "SignInMethod",
+        "regional sign-in options in the Account API HTTP response",
+    ),
     ("RecoveryAction", "account-api HTTP contract"),
     ("NativeSupporterAction", "account-api HTTP contract"),
     ("WebPairDecision", "account-api HTTP contract"),
