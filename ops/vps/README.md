@@ -47,6 +47,32 @@ The archive and checksum land under `dist/v<version>/server/`. The RU bundle is 
    from Russian and international networks. Complete the live provider and device tests in the
    Account API runbook before announcing the client.
 
+### Repeatable international rollout
+
+On the provisioned European VPS, [global/deploy.py](global/deploy.py) checks the
+same-host database, runs a pre-migration dump, applies schema and grants and
+switches the two services to the checked bundle. Use a maintenance window when
+no game is running. It expects the existing production layout above, a root-owned
+`/opt/omoba/host.json` containing
+`{"market":"global","portal":"https://app.omoba.io"}`, a root-only
+`/var/backups/omoba` directory and the temporary `omoba_owner` PostgreSQL URL in
+root-only `/opt/omoba/migration-url`. Revoke the temporary login and remove the
+private URL file after the release. Apply only from the source checkout matching
+the release grants. Caddy, DNS, GeoIP, SMTP and provider settings are provisioned
+once before running it.
+
+```sh
+python3 ops/vps/global/deploy.py check --package <archive> --sha256 <digest> --revision <git-sha>
+python3 ops/vps/global/deploy.py apply --package <archive> --sha256 <digest> --revision <git-sha>
+```
+
+When the public API is ready, stage the matching portal commit with
+`node scripts/deploy-global.mjs stage <portal-sha>` in omoba-web. It checks the
+production project and builds in Frankfurt without assigning the domain. Promote
+the verified deployment with
+`node scripts/deploy-global.mjs promote <deployment-id> <portal-sha>`. Rerun
+the public provider checks and an actual account/device round trip after promotion.
+
 ## DEV contour (separate VPS)
 
 The dev lobby never runs on this host. It runs on a dedicated dev VPS (ssh alias `vds-dev`, address from `DEV_IP`) as `omoba-lobby-dev.service`. That unit uses user `omoba-dev`, UDP 4100 + 41100, `registry.dev.ekza.io`, a closed loopback passport (no dev passport yet; `avatar.ekza.io` is production) and its own career database `omoba_dev` in the dev Supabase Postgres on that host. A public lobby does not start without a database, and it matches only signed accounts, so a guest-only lobby is not possible. Install and update it only with `ops/vps/dev/lobby_dev.py`, which refuses this host, its address, every production unit, user and path, and any production or hosted-Supabase database URL. Dev tester clients (`release.py build … --contour dev`) connect to `lobby.dev.omoba.io:4100`, keep their state in `omoba-bevy-dev` and refuse this lobby at run time. Runbook: [dev/README.md](dev/README.md).
