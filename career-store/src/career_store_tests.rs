@@ -129,12 +129,44 @@ impl Fixture {
         self.admin.close().await;
     }
 }
-// Remove every schema10/11 object before explicitly simulating a pre-season
-// schema. Leaving future tables while deleting version rows is not an upgrade
-// fixture. This runs only in the test's own disposable schema.
+// Reconstruct each earlier schema in this fixture's private search path.
+// Remove the objects together with their migration rows before upgrading.
+async fn revert_to_schema_12(f: &Fixture) {
+    sqlx::raw_sql(
+        "DROP TABLE career_account_region;
+         DROP FUNCTION career_prune_closed_ready(integer);
+         DROP INDEX career_ready_expiry,career_ready_retention;
+         DELETE FROM career_schema_version WHERE version>=13;",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+}
+
+async fn revert_to_schema_11(f: &Fixture) {
+    revert_to_schema_12(f).await;
+    sqlx::raw_sql(
+        "DROP TABLE career_ready_claims,career_ready_members,career_ready_checks;
+         DELETE FROM career_schema_version WHERE version=12;",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+}
+
+async fn revert_to_schema_10(f: &Fixture) {
+    revert_to_schema_11(f).await;
+    sqlx::raw_sql(
+        "DROP TABLE career_queue_dodge_events,career_queue_penalties;
+         DELETE FROM career_schema_version WHERE version=11;",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+}
+
 async fn remove_season_schema_for_upgrade(f: &Fixture) {
-    sqlx::raw_sql("DROP FUNCTION career_prune_closed_ready(integer); DROP TABLE career_ready_claims,career_ready_members,career_ready_checks; DELETE FROM career_schema_version WHERE version>=12; DROP TABLE career_queue_dodge_events,career_queue_penalties; DELETE FROM career_schema_version WHERE version=11;")
-        .execute(&f.store.pool).await.unwrap();
+    revert_to_schema_10(f).await;
     sqlx::raw_sql("DROP TRIGGER career_ranked_registration ON career_profiles; DROP FUNCTION career_stamp_ranked_profile(); ALTER TABLE career_profiles DROP COLUMN ranked_season_id,DROP COLUMN ranked_started_at_ms,DROP COLUMN ranked_ends_at_ms,DROP COLUMN season_rated_matches,DROP COLUMN season_wins,DROP COLUMN season_losses,DROP COLUMN season_completed_matches,DROP COLUMN latest_ranked_badge; DROP TABLE career_ranked_closures,career_ranked_archives,career_ranked_allocations,career_ranked_seasons; DROP FUNCTION career_guard_ranked_archive(),career_guard_ranked_season(),career_require_open_ranked_season(); DELETE FROM career_schema_version WHERE version=10;")
         .execute(&f.store.pool).await.unwrap();
 }
@@ -2980,8 +3012,7 @@ async fn queue_discipline_out_of_order_events_preserve_latest_time_and_schema_up
     let f = Fixture::new().await;
     let profile = f.profile(1).await;
     // An actual schema10 fixture has none of the new objects or version row.
-    sqlx::raw_sql("DROP FUNCTION career_prune_closed_ready(integer); DROP TABLE career_ready_claims,career_ready_members,career_ready_checks; DELETE FROM career_schema_version WHERE version>=12; DROP TABLE career_queue_dodge_events,career_queue_penalties; DELETE FROM career_schema_version WHERE version=11;")
-        .execute(&f.store.pool).await.unwrap();
+    revert_to_schema_10(&f).await;
     assert!(
         f.store
             .queue_dodge_cooldown(&profile.profile_id)
