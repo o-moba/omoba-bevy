@@ -119,59 +119,6 @@ fn verified_subject(token: &str, keys: &JwkSet, client_id: &str, nonce: &str) ->
     Ok(identity.sub)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use jsonwebtoken::{EncodingKey, Header, encode};
-    use rsa::{
-        RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts,
-    };
-
-    #[test]
-    fn google_requires_a_signed_recent_token_for_this_client_and_attempt() {
-        let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
-        let keys: JwkSet = serde_json::from_value(json!({"keys":[{
-            "kty":"RSA", "alg":"RS256", "kid":"oidc-fixture",
-            "n":URL_SAFE_NO_PAD.encode(private.n().to_bytes_be()),
-            "e":URL_SAFE_NO_PAD.encode(private.e().to_bytes_be())
-        }]}))
-        .unwrap();
-        let private = private.to_pkcs1_der().unwrap();
-        let key = EncodingKey::from_rsa_der(private.as_bytes());
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some("oidc-fixture".into());
-        let nonce = nonce_for(&"a".repeat(64));
-        let issued = now();
-        let claims = json!({"iss":"https://accounts.google.com", "aud":"expected-client", "exp":issued+300,
-            "iat":issued, "nonce":nonce, "sub":"some-stable-subject"});
-        let signed = encode(&header, &claims, &key).unwrap();
-        assert_eq!(
-            verified_subject(&signed, &keys, "expected-client", &nonce).unwrap(),
-            "some-stable-subject"
-        );
-        assert!(verified_subject(&signed, &keys, "other-client", &nonce).is_err());
-        assert!(verified_subject(&signed, &keys, "expected-client", "other-attempt").is_err());
-        for (claim, value) in [
-            ("iss", json!("https://accounts.example")),
-            ("exp", json!(issued - 60)),
-            ("iat", json!(issued - 601)),
-            ("azp", json!("other-client")),
-        ] {
-            let mut changed = claims.clone();
-            changed[claim] = value;
-            let token = encode(&header, &changed, &key).unwrap();
-            assert!(
-                verified_subject(&token, &keys, "expected-client", &nonce).is_err(),
-                "accepted {claim}"
-            );
-        }
-        let (message, _) = signed.rsplit_once('.').unwrap();
-        let altered = format!("{message}.{}", URL_SAFE_NO_PAD.encode([0; 256]));
-        assert!(verified_subject(&altered, &keys, "expected-client", &nonce).is_err());
-    }
-}
-
 async fn bounded_response<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T> {
@@ -247,4 +194,57 @@ pub(crate) async fn sign_in(app: &App, body: &[u8]) -> Result<Value> {
         request.register,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use jsonwebtoken::{EncodingKey, Header, encode};
+    use rsa::{
+        RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts,
+    };
+
+    #[test]
+    fn google_requires_a_signed_recent_token_for_this_client_and_attempt() {
+        let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let keys: JwkSet = serde_json::from_value(json!({"keys":[{
+            "kty":"RSA", "alg":"RS256", "kid":"oidc-fixture",
+            "n":URL_SAFE_NO_PAD.encode(private.n().to_bytes_be()),
+            "e":URL_SAFE_NO_PAD.encode(private.e().to_bytes_be())
+        }]}))
+        .unwrap();
+        let private = private.to_pkcs1_der().unwrap();
+        let key = EncodingKey::from_rsa_der(private.as_bytes());
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some("oidc-fixture".into());
+        let nonce = nonce_for(&"a".repeat(64));
+        let issued = now();
+        let claims = json!({"iss":"https://accounts.google.com", "aud":"expected-client", "exp":issued+300,
+            "iat":issued, "nonce":nonce, "sub":"some-stable-subject"});
+        let signed = encode(&header, &claims, &key).unwrap();
+        assert_eq!(
+            verified_subject(&signed, &keys, "expected-client", &nonce).unwrap(),
+            "some-stable-subject"
+        );
+        assert!(verified_subject(&signed, &keys, "other-client", &nonce).is_err());
+        assert!(verified_subject(&signed, &keys, "expected-client", "other-attempt").is_err());
+        for (claim, value) in [
+            ("iss", json!("https://accounts.example")),
+            ("exp", json!(issued - 60)),
+            ("iat", json!(issued - 601)),
+            ("azp", json!("other-client")),
+        ] {
+            let mut changed = claims.clone();
+            changed[claim] = value;
+            let token = encode(&header, &changed, &key).unwrap();
+            assert!(
+                verified_subject(&token, &keys, "expected-client", &nonce).is_err(),
+                "accepted {claim}"
+            );
+        }
+        let (message, _) = signed.rsplit_once('.').unwrap();
+        let altered = format!("{message}.{}", URL_SAFE_NO_PAD.encode([0; 256]));
+        assert!(verified_subject(&altered, &keys, "expected-client", &nonce).is_err());
+    }
 }

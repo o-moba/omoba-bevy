@@ -1838,6 +1838,13 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
     import socket
     import urllib.request
     preset = market_presets.market(market)
+    # Global has no locked client preset. Probe the same public services as
+    # the regional sign-in check without changing how unified clients build.
+    lobby, account_api, portal = preset.lobby, preset.account_api, preset.portal
+    if market == "global":
+        from check_regional_sign_in import ORIGINS
+        lobby = BETA_LOBBY
+        account_api, portal = ORIGINS["production"][market]
     resolve = resolve or (lambda host: sorted({info[4][0] for info in socket.getaddrinfo(host, None)}))
     def default_fetch(url: str) -> int:
         try:
@@ -1847,18 +1854,18 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
             return error.code
     fetch = fetch or default_fetch
     checks = {}
-    if preset.lobby:
-        host = endpoint_host(preset.lobby)
+    if lobby:
+        host = endpoint_host(lobby)
         try:
             checks["lobby_dns"] = {"host": host, "ok": True, "addresses": resolve(host)}
         except OSError as error:
             checks["lobby_dns"] = {"host": host, "ok": False, "error": type(error).__name__}
         # The pre-game exchange every client sends first (scripts/market_probe.py, which the
         # external probe of ops/probe runs every minute).
-        checks["lobby_udp"] = market_probe.lobby_check(preset.lobby, addresses=checks["lobby_dns"].get("addresses", []),
+        checks["lobby_udp"] = market_probe.lobby_check(lobby, addresses=checks["lobby_dns"].get("addresses", []),
                                                        udp=udp, expected=contract)
-    for name, url in (("account_api", preset.account_api and preset.account_api + "/health/ready"),
-                      ("portal", preset.portal and preset.portal + "/")):
+    for name, url in (("account_api", account_api and account_api + "/health/ready"),
+                      ("portal", portal and portal + "/")):
         if not url:
             continue
         try:
@@ -1866,8 +1873,8 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
             checks[name] = {"url": url, "ok": 200 <= status < 400, "status": status}
         except (OSError, http.client.HTTPException) as error:
             checks[name] = {"url": url, "ok": False, "error": type(error).__name__}
-    if preset.account_api and preset.portal:
-        origins = {"portal": preset.portal, "account_api": preset.account_api}
+    if account_api and portal:
+        origins = {"portal": portal, "account_api": account_api}
         for name, origin, path, expected in PORTAL_ROUTE_CHECKS:
             url = origins[origin] + path
             try:

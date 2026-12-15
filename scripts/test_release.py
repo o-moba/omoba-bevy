@@ -1049,6 +1049,20 @@ class Markets(unittest.TestCase):
         self.assertTrue(up["ready"], up)
         self.assertFalse(release.preflight_report("cn")["ready"])
 
+    def test_global_preflight_checks_public_services_and_rejects_an_unavailable_api(self):
+        answers = {"https://account.omoba.io/health/ready": 200, "https://app.omoba.io/": 200,
+                   "https://app.omoba.io/api/me": 401, "https://app.omoba.io/api/releases": 200,
+                   "https://account.omoba.io/v1/me": 403}
+        def probe():
+            return release.preflight_report("global", udp=LOBBY_UP, resolve=lambda host: [host],
+                                            fetch=answers.__getitem__)
+        up = probe()
+        self.assertTrue(up["ready"], up)
+        self.assertEqual(up["checks"]["lobby_udp"]["endpoint"], release.BETA_LOBBY)
+        self.assertEqual({check["url"] for check in up["checks"].values() if "url" in check}, set(answers))
+        answers["https://account.omoba.io/health/ready"] = 503
+        self.assertFalse(probe()["ready"])
+
     def test_preflight_fails_a_server_that_answers_without_http(self):
         import http.client
 
