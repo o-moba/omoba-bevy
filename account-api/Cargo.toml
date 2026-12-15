@@ -22,7 +22,7 @@ omoba-career-store = { path = "../career-store" }
 
 [dev-dependencies]
 base64 = "0.22"
-rsa = "0.9"
+rsa = "0.10"
 tower = { version = "0.5", features = ["util"] }
 
 [lints]
