@@ -22,8 +22,8 @@ What counts:
 - `completed`: 200 answers that sent the whole file in one response.
 - `requests`: every such GET (resumes and segments included).
 HEAD requests, 304 answers, errors and other paths are not counted. Package names are
-release.py's `artifact_name` for the market (`Omoba-<v>-ru-windows-x64.zip`,
-`omoba-<v>-ru-linux-x64.tar.gz`, `Omoba-<v>-ru-android-universal.apk`, …) under
+release.py's unified and market-specific packages (`Omoba-<v>-ru-windows-x64.zip`,
+`omoba-<v>-ru-linux-x64.tar.gz`, `Omoba-<v>-android-arm64.apk`, …) under
 `<prefix>/v<version>/`.
 """
 from __future__ import annotations
@@ -93,6 +93,7 @@ def count(lines, prefix: str = DEFAULT_PREFIX, label: str = DEFAULT_LABEL,
           since: datetime.date | None = None, until: datetime.date | None = None) -> dict:
     """Totals per platform, per version and per UTC day; no address leaves this function."""
     pattern = package_pattern(label)
+    unified = package_pattern("")  # release.py publish --market ru --reuse-unified-client
     platforms = {platform: {"downloads": 0, "completed": 0, "requests": 0} for platform in PLATFORMS}
     versions, days, seen = {}, {}, set()
     lines_read = unreadable = 0
@@ -118,8 +119,10 @@ def count(lines, prefix: str = DEFAULT_PREFIX, label: str = DEFAULT_LABEL,
         if not path.startswith(prefix + "/"):
             continue
         parts = path[len(prefix) + 1:].split("/")
-        match = pattern.fullmatch(parts[-1]) if len(parts) == 2 else None
-        if match is None or parts[0] != "v" + match["version"]:
+        if len(parts) != 2:
+            continue
+        match = pattern.fullmatch(parts[-1]) or unified.fullmatch(parts[-1])
+        if match is None or match["version"].endswith("-dev") or parts[0] != "v" + match["version"]:
             continue
         platform, version = match["platform"], match["version"]
         totals = platforms[platform]

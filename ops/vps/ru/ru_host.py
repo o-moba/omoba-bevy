@@ -3449,7 +3449,7 @@ def command_downloads(args, run=subprocess.run) -> int:
     host as root, read-only, and prints totals only (no address leaves the host)."""
     target = resolve_target(args, need_ip=True)
     profile = markets_module().market(MARKET)
-    counter = ["count", "--log", DOWNLOAD_LOG, "--prefix", ru_downloads_path(), "--label", profile.label]
+    counter = ["count", "--log", DOWNLOAD_LOG, "--prefix", ru_downloads_path(), f"--label={profile.label}"]
     for flag in ("since", "until"):
         value = getattr(args, flag, None)
         if value is not None:

@@ -1861,7 +1861,7 @@ class MacTargetTest(unittest.TestCase):
             self.assertEqual(command[:9], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "vds-ru",
                                            "python3", "-", "count"])
             self.assertEqual(command[9:], ["--log", ru_host.DOWNLOAD_LOG, "--prefix", ru.downloads_path,
-                                           "--label", ru.label, "--since", "2026-11-01"])
+                                           f"--label={ru.label}", "--since", "2026-11-01"])
             self.assertEqual(kwargs["input"], (ROOT / "ops/vps/ru/ru_downloads.py").read_bytes())
             # Refused before any ssh: a bad day, the production VPS, a host that is not $RU_IP.
             calls.clear()
