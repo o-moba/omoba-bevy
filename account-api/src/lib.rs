@@ -673,21 +673,19 @@ mod schema_tests {
     #[test]
     fn runtime_requires_complete_portal_schema_before_serving_existing_routes() {
         assert!(validate_portal_schema(&PORTAL_SCHEMA).is_ok());
-        for old_or_unknown in [
-            vec![1, 2, 3],
-            vec![1, 2, 3, 4],
-            vec![1, 2, 3, 4, 5],
-            vec![1, 2, 3, 4, 5, 6],
-            vec![1, 2, 3, 4, 5, 6, 7],
-            vec![1, 2, 3, 5, 6, 7, 9],
-            vec![1, 2, 3, 4, 5, 6, 7, 9],
-            vec![1, 2, 3, 4, 5, 6, 7, 9, 10],
-            vec![1, 2, 3, 4, 5, 6, 7, 9, 10, 11],
-            vec![1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13],
-        ] {
-            let error = validate_portal_schema(&old_or_unknown).unwrap_err();
+        let reject = |versions: &[i32]| {
+            let error = validate_portal_schema(versions).unwrap_err();
             assert_eq!(error.0, StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(error.1, "unsupported_portal_schema");
+        };
+        for index in 0..PORTAL_SCHEMA.len() {
+            reject(&PORTAL_SCHEMA[..index]);
+            let mut incomplete = PORTAL_SCHEMA.to_vec();
+            incomplete.remove(index);
+            reject(&incomplete);
         }
+        let mut future = PORTAL_SCHEMA.to_vec();
+        future.push(PORTAL_SCHEMA.last().unwrap() + 1);
+        reject(&future);
     }
 }
