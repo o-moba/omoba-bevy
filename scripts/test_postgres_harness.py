@@ -8,6 +8,14 @@ import postgres_harness as gate
 
 
 class PostgresHarnessTests(unittest.TestCase):
+    def test_registration_uses_the_fixture_edition_only_in_the_api_child(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, OMOBA_GLOBAL_LEGAL_VERSION="hosted"):
+            extra = gate.registration_env(Path("fixture.json"))
+            self.assertEqual(extra["OMOBA_GLOBAL_LEGAL_VERSION"], "1")
+            self.assertEqual(extra["OMOBA_REGISTRATION_JOURNEY_FIXTURE"], "fixture.json")
+            self.assertEqual(os.environ["OMOBA_GLOBAL_LEGAL_VERSION"], "hosted")
+
     def test_explicit_database_selection_cannot_fall_back_from_unsafe_url(self):
         safe = "postgres://postgres@127.0.0.1:5432/omoba_test"
         self.assertEqual(gate.database_url({"OMOBA_TEST_DATABASE_URL": safe}), safe)
