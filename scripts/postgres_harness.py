@@ -56,6 +56,12 @@ def shared_target(env):
     return selected
 
 
+def registration_env(path):
+    # The isolated social_postgres client sends edition 1, just as in postgres_tests.py.
+    # Scope this fixture value to that test process. Never inherit a hosted edition.
+    return {"OMOBA_REGISTRATION_JOURNEY_FIXTURE": str(path), "OMOBA_GLOBAL_LEGAL_VERSION": "1"}
+
+
 def validate_fixture(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size > 65536 or info.st_mode & 0o077:
@@ -205,7 +211,7 @@ def main(argv=None):
         run("registration-api", ["cargo", "test", "--locked", "-p", "omoba-account-api", "--test",
                                  "social_postgres", API_FIXTURE_TEST, "--", "--ignored", "--exact",
                                  "--test-threads=1", "--nocapture"],
-            {"OMOBA_REGISTRATION_JOURNEY_FIXTURE": str(fixture)}, rust_test=True)
+            registration_env(fixture), rust_test=True)
         report["fixture_methods"] = validate_fixture(fixture)
         harness("registration-game", "registration_journey", REGISTRATION_TEST)
         fixture.unlink()
