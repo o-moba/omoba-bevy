@@ -1,18 +1,14 @@
 # Account regions, connection profiles and the OMOBA Dev app
 
-On first launch the unified client asks the RU Account API in its current
-contour for a region suggestion. This anonymous HTTPS call carries no account
-data. The API geolocates the address its trusted ingress writes into `X-Real-IP`
-and replies with only `ru`, `global`, or `null`. The player confirms or changes
-the suggestion before account or lobby traffic. A late reply cannot override
-a manual selection. An unavailable or inconclusive lookup leaves the region
-picker usable. Returning installations restore the authenticated account binding (or a
-single existing regional identity) automatically. Home, Party and phone controls
-show no IP, port, server field or Dev/Local/Custom selector in either contour.
-Settings → Language → Your account region is available outside an active match
-or purchase. The switch preserves both profiles and requires a cold restart. The restart card blocks all
-regional traffic. Desktop Restart starts a new process and exits the old one;
-phones must close and reopen the app.
+Returning installations restore a remembered account region or a single
+existing regional identity. A new unified installation makes one credential-free
+HTTPS request to the configured discovery origin. This service sees the IP.
+The trusted ingress replaces X-Real-IP. The response is ru, global or null.
+Only listed international countries get global. An inconclusive response
+keeps regional services closed and offers a retry. The player can review
+the result and the terms, change the language or stop and request help.
+There is no region selector in the game. Existing pending changes still load
+on restart. A travel or network change never migrates an account.
 
 `shared/src/region.rs` owns the endpoint sets. A process binds exactly once.
 `client/src/account_region.rs` stores bounded, private device metadata in
@@ -55,7 +51,7 @@ player installation.
 A desktop sign-in rehearsal can set `GAME_SERVER_ADDR` to a numeric loopback
 socket and set `OMOBA_ACCOUNT_API_URL` and `OMOBA_PORTAL_ORIGIN` to the loopback
 regional services, with `OMOBA_ALLOW_INSECURE_LOCAL=1`. Use a fresh
-`OMOBA_CLIENT_CONFIG_DIR` and select the region served by those services. The
+`OMOBA_CLIENT_CONFIG_DIR` and a matching client build (locked RU or unified loopback Global). The
 native sign-in menu reads `/api/auth/methods` from that region's portal, which
 checks both the Account API and the portal's provider configuration.
 

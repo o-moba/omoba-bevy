@@ -5,7 +5,6 @@ import argparse
 import json
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 
@@ -45,25 +44,13 @@ def oauth_start(opener, portal, provider, allowed):
             raise ValueError(f"expected an OAuth start response, got HTTP {response.status}")
     except HTTPError as response:
         with response:
+            # This read-only probe must never accept terms for a player.
+            # Provider redirects and PKCE are tested in the portal browser suite.
+            if response.code == 428 and json.loads(response.read(4096)).get("code") == "terms_required":
+                return
             if not allowed and response.code == 404:
                 return
-            if not allowed or response.code != 302:
-                raise ValueError(f"unexpected HTTP {response.code}") from None
-            target = urlsplit(response.headers.get("Location", ""))
-            expected = {"vk": ("id.vk.ru", "/authorize"), "google": ("accounts.google.com", "/o/oauth2/v2/auth")}
-            query = parse_qs(target.query)
-            if target.scheme != "https" or (target.netloc, target.path) != expected[provider]:
-                raise ValueError("unexpected OAuth provider")
-            if query.get("redirect_uri") != [f"{portal}/api/auth/{provider}/callback"]:
-                raise ValueError("unexpected OAuth callback")
-            if (query.get("response_type") != ["code"] or len(query.get("state", [""])[0]) < 32
-                    or query.get("code_challenge_method", [""])[0].lower() != "s256"
-                    or len(query.get("code_challenge", [""])[0]) < 43):
-                raise ValueError("OAuth start is missing state or PKCE")
-            cookies = response.headers.get_all("Set-Cookie") or []
-            if not any(cookie.startswith("__Host-") and {"secure", "httponly", "path=/", "samesite=lax"}
-                       <= {item.strip().lower() for item in cookie.split(";")[1:]} for cookie in cookies):
-                raise ValueError("OAuth start is missing a protected attempt cookie")
+            raise ValueError(f"expected a terms gate before OAuth, received {response.code}") from None
 
 
 class LegalPage(HTMLParser):
@@ -136,7 +123,14 @@ def main():
                     and all(isinstance(method, str) for method in offered) and set(offered) == methods[region]
                     and body.get("email_password", False) is (region == "ru"))
 
+        versions = []
+
         def lists_portal_methods(body, headers):
+            if args.contour == "production":
+                version = body.get("registration_version")
+                if not isinstance(version, str) or not version:
+                    return False
+                versions.append(version)
             expected_hint = "ru" if region == "global" and args.network_region == "ru" else None
             return lists_methods(body, headers) and body.get("suggested_region") == expected_hint
 
@@ -150,8 +144,8 @@ def main():
         if args.contour == "production":
             privacy = probe(f"{portal}/privacy", lambda: legal_page(opener, portal, "privacy"))
             terms = probe(f"{portal}/terms", lambda: legal_page(opener, portal, "terms"))
-            if privacy and terms and privacy != terms:
-                print(f"FAIL {portal} (privacy and terms specify different editions)")
+            if privacy and terms and (privacy != terms or versions != [terms]):
+                print(f"FAIL {portal} (registration and legal pages specify different editions)")
                 all_ok = False
     return 0 if all_ok else 1
 

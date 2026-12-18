@@ -1,8 +1,8 @@
 # Markets and runtime account regions
 
 Default native clients can bind International or RU before regional traffic.
-The account's remembered region restores automatically; first-time users confirm
-an account region and its legal documents. Settings changes require a cold start.
+Existing bindings restore automatically. New installations detect the service
+region before asking the player to review applicable terms.
 See [account regions and profiles](connection-profiles.md) for storage, host policy
 and migration details.
 
@@ -137,8 +137,8 @@ A market's legal table (`shared/src/market.rs` `Market::legal`, `scripts/markets
 | `community_vk`, `community_telegram` | empty until the owner provides them (LR-21) | About, README; hidden while empty |
 | `age_rating` | `12+` (placeholder, LR-07) | card, boot splash, About, README |
 
-The global and CN markets have none of these, so their game shows no card and no
-About page, and their README is unchanged.
+For Global, the client adds links and a version at build time as described in
+[registration](registration.md). CN remains unavailable.
 
 The portal's table (omoba-web `MARKET_LEGAL`) also carries two portal-only URLs:
 `offer` (`omoba.ru/offer`, LR-67) and `delete` (`omoba.ru/delete`, O-15): the public
@@ -150,7 +150,7 @@ deletion request (LR-69).
 **First launch (game).** A market with a `version` shows a card before anything
 else can be used: the documents open in the browser, the age sign and the
 language switch are on it, and **Continue** stays disabled until the player ticks
-«Я принимаю Пользовательское соглашение и Политику конфиденциальности». Until
+«Я принимаю пользовательское соглашение для этого региона». Until
 then the game opens no lobby connection, does not read the release catalog and
 offers no VK sign-in, device link or website pairing (one run condition,
 `client/src/legal.rs` `bound_and_accepted`). The acceptance is stored in the
