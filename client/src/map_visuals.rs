@@ -954,14 +954,17 @@ mod tests {
                 Transform::IDENTITY,
             ))
             .id();
+        // A prop can have its original geometry ready before the shipped
+        // override has loaded. Wait for the configured Calyx instance too.
+        const LANTERN: &str = "environment.glb:lantern / 0001";
+        const CALYX: &str = "map-props/calyx-lantern.glb#Scene0";
         pump(&mut app, |world| {
-            [environment, foliage]
+            let mut props = [environment, foliage]
                 .into_iter()
                 .flat_map(|root| descendants(world, root))
-                .filter_map(|entity| world.get::<MapPropInstance>(entity))
-                .filter(|p| p.geometry_ready)
-                .count()
-                == 942
+                .filter_map(|entity| world.get::<MapPropInstance>(entity));
+            props.clone().filter(|p| p.geometry_ready).count() == 942
+                && props.any(|p| p.key == LANTERN && p.active_model.as_deref() == Some(CALYX))
         });
         let bindings: Vec<_> = [environment, foliage]
             .into_iter()
@@ -988,7 +991,10 @@ mod tests {
             19
         );
         assert!(bindings.iter().all(|p| p.archetype != "bridge"));
-        assert!(bindings.iter().all(|p| p.active_model.is_none()));
+        for prop in &bindings {
+            let expected = (prop.key == LANTERN).then_some(CALYX);
+            assert_eq!(prop.active_model.as_deref(), expected, "{}", prop.key);
+        }
         let unique: HashSet<_> = bindings.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(unique.len(), 942);
     }

@@ -1,9 +1,10 @@
 {
   "legal.card.title": "开始游戏前",
-  "legal.card.body": "请阅读并接受用户条款和隐私说明，才能开始游戏。",
+  "legal.card.beta": "这是测试服。是否参加由您决定。服务可能中断，进度可能重置。",
+  "legal.card.body": "请阅读用户条款和隐私说明。",
   "legal.card.version": "文件版本：{version}",
   "legal.card.language": "语言",
-  "legal.card.accept": "我接受用户条款和隐私说明",
+  "legal.card.accept": "我接受该区域的用户条款",
   "legal.card.continue": "继续",
   "legal.link.terms": "用户条款",
   "legal.link.privacy": "隐私说明",

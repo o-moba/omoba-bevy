@@ -1,4 +1,15 @@
 {
+  "devices.signin.title": "登录或创建账号",
+  "devices.signin.google": "通过 Google 继续",
+  "devices.signin.email": "通过电子邮件继续",
+  "devices.signin.later": "跳过登录",
+  "devices.signin.opened": "请在浏览器中完成登录，然后返回 OMOBA。",
+  "devices.signin.waiting": "正在等待浏览器中的登录完成。",
+  "devices.signin.link_prompt": "将 {name} 关联到游戏资料 {profile}？",
+  "devices.signin.link": "关联登录方式",
+  "devices.signin.linked": "此登录方式已关联到您的游戏资料。",
+  "devices.signin.same_account": "您已在使用此账号游玩。",
+  "devices.signin.provider_changed": "浏览器使用了不同的登录方式。请使用所选方式重试。",
   "devices.title": "使用已有账号",
   "devices.instructions": "在已登录的玩家门户中关联此安装，或使用已保存的恢复码。切换前你会先确认账号。已有进度仍保留在原账号中。",
   "devices.fingerprint": "受信任的门户：{origin}\n新设备指纹：{start}…{end}",
@@ -35,5 +46,16 @@
   "devices.vk.linked": "VK 已关联到此资料。",
   "devices.vk.same_account": "此设备已在使用该账号。",
   "devices.vk.expired": "登录请求已过期。请再次点击“使用 VK ID 登录”。",
-  "devices.vk.this_profile": "此资料"
+  "devices.vk.this_profile": "此资料",
+  "devices.email.login": "通过电子邮件登录",
+  "devices.email.register": "用邮件地址注册",
+  "devices.email.link": "关联邮件地址并保留进度",
+  "devices.email.web": "在网站登录",
+  "devices.email.address": "电子邮件",
+  "devices.email.code": "请输入邮件中的八位验证码",
+  "devices.email.send": "发送验证码",
+  "devices.email.again": "重新开始",
+  "devices.email.invalid": "请检查邮件地址或验证码。",
+  "devices.email.failure": "无法确认，请检查验证码和所选操作，或在网站登录。",
+  "devices.email.more": "其他登录方式"
 }

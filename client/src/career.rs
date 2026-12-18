@@ -42,6 +42,7 @@ pub(crate) enum CareerModal {
     Friends,
     FriendProfile,
     WebLink,
+    SignIn,
     Devices,
     /// Protect progress (LR-18): status, recovery codes, VK ID.
     Protect,
@@ -461,12 +462,14 @@ impl Plugin for CareerPlugin {
             .init_resource::<protection::Worker>()
             .init_resource::<crate::career_identity::CareerIdentity>()
             .add_message::<NicknameChanged>()
+            .add_message::<crate::legal::FirstAccountRegionConfirmed>()
             .add_message::<bevy::input::touch::TouchInput>()
             .add_ui_action::<Action>()
             .add_systems(
                 Update,
                 (
                     web::poll,
+                    devices::load_sign_in_options,
                     devices::poll,
                     protection::poll,
                     bump_gesture_epoch_on_navigation,
@@ -528,6 +531,10 @@ enum Action {
     DevicesOpen,
     DevicesStart,
     DevicesPoll,
+    EmailLogin,
+    EmailRegister,
+    EmailLink,
+    EmailSubmit,
     DevicesRecoveryEdit,
     DevicesRecover,
     DevicesConfirm,
@@ -535,6 +542,7 @@ enum Action {
     DevicesRecoveryStart,
     /// Sign in with VK ID: a device request whose code opens the portal in a browser.
     SocialStart,
+    SignInWith(shared::region::SignInMethod),
     /// Link the waiting VK sign-in to this game profile.
     SocialLink,
     /// Protect progress (LR-18).
@@ -761,12 +769,17 @@ fn actions(
             }
             Action::DevicesOpen
             | Action::DevicesStart
+            | Action::EmailLogin
+            | Action::EmailRegister
+            | Action::EmailLink
+            | Action::EmailSubmit
             | Action::DevicesPoll
             | Action::DevicesRecoveryEdit
             | Action::DevicesRecover
             | Action::DevicesConfirm
             | Action::DevicesRecoveryStart
             | Action::SocialStart
+            | Action::SignInWith(_)
             | Action::SocialLink
             | Action::ProtectOpen
             | Action::ProtectRotate => {}
@@ -955,7 +968,7 @@ fn nickname_input(
             Ime::Preedit { value, .. } => career.preedit = value.clone(),
             Ime::Commit { value, .. } => {
                 let result = if device_input {
-                    devices::append(&mut career.devices.recovery_code, value)
+                    devices::append_input(&mut career.devices, value)
                 } else if web_input {
                     web::append(&mut career.web.code, value)
                 } else if friend_input {
@@ -986,7 +999,7 @@ fn nickname_input(
             {
                 let result = clipboard_text().and_then(|text| {
                     if device_input {
-                        devices::append(&mut career.devices.recovery_code, &text)
+                        devices::append_input(&mut career.devices, &text)
                     } else if web_input {
                         web::append(&mut career.web.code, &text)
                     } else if friend_input {
@@ -1039,7 +1052,7 @@ fn nickname_input(
                     _ => None,
                 }) {
                     let result = if device_input {
-                        devices::append(&mut career.devices.recovery_code, text)
+                        devices::append_input(&mut career.devices, text)
                     } else if web_input {
                         web::append(&mut career.web.code, text)
                     } else if friend_input {
@@ -1871,8 +1884,11 @@ fn profile_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             ..default()
         })
         .with_children(|row| {
+            devices::sign_in_buttons(row, career, false);
             for (key, action, name) in account_links(crate::account_region::features()) {
-                button(row, tr(key), action, name);
+                if action != Action::SocialStart {
+                    button(row, tr(key), action, name);
+                }
             }
         });
 }
@@ -2637,6 +2653,7 @@ fn render(
         career.modal,
         CareerModal::Profile
             | CareerModal::WebLink
+            | CareerModal::SignIn
             | CareerModal::Devices
             | CareerModal::Protect
             | CareerModal::FriendProfile
@@ -2656,7 +2673,7 @@ fn render(
             f32::MAX
         } else {
             match career.modal {
-                CareerModal::WebLink => 420.0,
+                CareerModal::WebLink | CareerModal::SignIn => 420.0,
                 CareerModal::Devices | CareerModal::FriendProfile => 560.0,
                 CareerModal::Profile | CareerModal::Protect => 640.0,
                 _ => f32::MAX,
@@ -2727,6 +2744,9 @@ fn render(
                 ))
                 .with_children(|panel| {
                     panel.spawn(row_node()).with_children(|p| {
+                        if career.modal == CareerModal::SignIn {
+                            return;
+                        }
                         for (title, action, name, selected) in [
                             (
                                 "career.button.profile",
@@ -2835,6 +2855,7 @@ fn render(
                             match career.modal {
                                 CareerModal::Profile => profile_body(body, &career),
                                 CareerModal::WebLink => web::body(body, &career),
+                                CareerModal::SignIn => devices::sign_in_body(body, &career),
                                 CareerModal::Devices => devices::body(body, &career),
                                 CareerModal::Protect => protection::body(body, &career),
                                 CareerModal::Friends => friends_body(body, &career),

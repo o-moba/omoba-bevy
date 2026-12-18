@@ -13,6 +13,7 @@ import markets
 RU = Path(__file__).resolve().parents[1] / "ops" / "vps" / "ru"
 # Signed routes the RU game calls (docs/architecture/system.md, "Account API ingress allowlists").
 RU_NATIVE = ["/v1/auth/pairings/lookup", "/v1/auth/pairings/approve", "/v1/auth/pairings/deny",
+             "/v1/auth/devices/email/send", "/v1/auth/devices/email/verify",
              "/v1/auth/devices/create", "/v1/auth/devices/status", "/v1/auth/devices/recover",
              "/v1/auth/devices/complete", "/v1/auth/devices/recovery-codes", "/v1/auth/social/link"]
 # YooKassa's HTTP notifications (LR-67): the shop's webhook URL is this path on
@@ -71,21 +72,26 @@ class RuTopologyTest(unittest.TestCase):
         self.assertEqual(proxy.group(1), self.portal["PORT"])
         self.assertRegex(proxy.group(2), r"header_up\s+X-Real-IP\s+\{remote_host\}")
 
-    def test_account_ru_serves_only_native_routes_and_health(self):
+    def test_account_ru_serves_only_public_routes(self):
         self.assertTrue(markets.MARKETS["ru"].account_api.endswith("//account.omoba.ru"))
         native = re.search(r"@native\s*\{\s*method POST\s+path ([^\n]+)\s*\}", self.account)
         self.assertIsNotNone(native, self.account)
         self.assertEqual(native.group(1).split(), RU_NATIVE)
+        discovery = re.search(r"@auth_region\s*\{\s*method GET\s+path ([^\n]+)\s*\}", self.account)
+        self.assertIsNotNone(discovery, self.account)
+        self.assertEqual(discovery.group(1).split(), ["/v1/auth/region", "/v1/auth/methods", "/v1/releases"])
         self.assertNotIn("X-Omoba-Portal-Key", self.account)
         self.assertNotIn("PORTAL_KEY", self.account)
         handles = re.findall(r"handle(?: (@\w+))? \{", self.account)
-        self.assertEqual(handles, ["@native", "@yookassa", "@health", ""],
-                         "native, the YooKassa webhook, health, then 403 for the rest")
+        self.assertEqual(handles, ["@auth_region", "@native", "@yookassa", "@health", ""],
+                         "discovery, native, YooKassa webhook, health, then 403 for the rest")
         self.assertRegex(self.account, r'handle \{\s*respond "Forbidden" 403\s*\}')
-        # The Account API keys native limits on the game's address, never on Caddy's.
-        native_proxy = re.search(r"handle @native \{\s*reverse_proxy 127\.0\.0\.1:40550 \{(.*?)\n\s*\}", self.account, re.S)
-        self.assertIsNotNone(native_proxy, self.account)
-        self.assertRegex(native_proxy.group(1), r"header_up\s+X-Real-IP\s+\{remote_host\}")
+        # GeoIP and native limits use the player address supplied by Caddy.
+        for handle in ("@auth_region", "@native"):
+            proxy = re.search(rf"handle {handle} \{{\s*reverse_proxy 127\.0\.0\.1:40550 \{{(.*?)\n\s*\}}",
+                              self.account, re.S)
+            self.assertIsNotNone(proxy, self.account)
+            self.assertRegex(proxy.group(1), r"header_up\s+X-Real-IP\s+\{remote_host\}")
 
     def test_account_ru_passes_only_the_yookassa_webhook_as_its_own_public_handle(self):
         # A POST of exactly the notification path, not a prefix: checkout and the payment

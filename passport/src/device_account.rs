@@ -4,6 +4,7 @@ use shared::device_account::{
     AccountProtection, DeviceAction, DeviceEnrollmentStatus, SignedDeviceEnrollment,
     SignedNativeRecoveryRequest, SignedSocialLink,
 };
+use shared::region::{SignInMethod, SignInOptions};
 
 pub struct DeviceAccountApi {
     inner: WebAccountApi,
@@ -16,6 +17,14 @@ impl DeviceAccountApi {
     }
     pub fn origin(&self) -> &str {
         &self.inner.origin
+    }
+    pub fn sign_in_methods(&self) -> Result<Vec<SignInMethod>, String> {
+        let region = shared::region::active()
+            .ok_or("No account region selected.")?
+            .id;
+        // The portal checks the Account API and its own provider configuration.
+        let body = self.inner.portal_bytes("api/auth/methods", 1024)?;
+        methods_in_region(&body, region)
     }
     pub fn send(&self, proof: &SignedDeviceEnrollment) -> Result<DeviceEnrollmentStatus, String> {
         let now = std::time::SystemTime::now()
@@ -39,6 +48,42 @@ impl DeviceAccountApi {
         self.inner.validate_account_region(reply.account_region)?;
         Ok(reply)
     }
+    /// Only the status proof for this enrollment is used. No portal session
+    /// token or provider credentials are issued to a native game device.
+    pub fn email(
+        &self,
+        proof: &SignedDeviceEnrollment,
+        nonce: &str,
+        intent: &str,
+        terms: &str,
+        input: &str,
+        verify: bool,
+    ) -> Result<DeviceEnrollmentStatus, String> {
+        let region = shared::region::active()
+            .ok_or("Missing account region.")?
+            .id;
+        let (path, key) = if verify {
+            ("v1/auth/devices/email/verify", "code")
+        } else {
+            ("v1/auth/devices/email/send", "email")
+        };
+        let reply: DeviceEnrollmentStatus = self.inner.request(
+            path,
+            serde_json::json!({
+                "proof":proof,"nonce":nonce,"intent":intent,"terms":terms,(key):input
+            }),
+        )?;
+        if reply.account_region != Some(region)
+            || !matches!(
+                (verify, reply.state.as_str()),
+                (false, "sent") | (true, "approved" | "social_pending")
+            )
+        {
+            return Err("Unexpected email confirmation.".into());
+        }
+        Ok(reply)
+    }
+
     /// Link the website sign-in waiting on an enrollment to this game's profile.
     pub fn link_social(&self, proof: &SignedSocialLink) -> Result<DeviceEnrollmentStatus, String> {
         let now = std::time::SystemTime::now()
@@ -79,16 +124,48 @@ impl DeviceAccountApi {
     pub fn sign_in_url(&self, code: &str) -> Result<String, String> {
         sign_in_url(self.origin(), code)
     }
-    /// Start VK's browser flow and return to this specific device enrollment.
+    /// Open the agreement and VK sign-in for this device enrollment.
     pub fn vk_sign_in_url(&self, code: &str) -> Result<String, String> {
-        let return_to = connection_path(code)?;
-        reqwest::Url::parse_with_params(
-            &format!("{}/api/auth/vk/start", self.origin()),
-            [("method", "vkid"), ("returnTo", return_to.as_str())],
-        )
-        .map(String::from)
-        .map_err(|_| "Invalid portal origin.".into())
+        provider_sign_in_url(self.origin(), code, SignInMethod::Vk)
     }
+}
+
+fn methods_in_region(
+    body: &[u8],
+    region: shared::region::RegionId,
+) -> Result<Vec<SignInMethod>, String> {
+    let options: SignInOptions =
+        serde_json::from_slice(body).map_err(|_| "Invalid account sign-in options.")?;
+    let expected = match region {
+        shared::region::RegionId::Ru => shared::market::Market::Ru.legal().version,
+        shared::region::RegionId::Global => {
+            option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty())
+        }
+    };
+    let envelope: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| "Invalid account sign-in options.")?;
+    if options.account_region != Some(region)
+        || expected.is_none()
+        || envelope["registration_version"].as_str() != expected
+    {
+        return Ok(Vec::new());
+    }
+    Ok(options
+        .methods
+        .into_iter()
+        .filter(|method| method.allowed_in(region))
+        .collect())
+}
+
+pub fn provider_sign_in_url(
+    origin: &str,
+    code: &str,
+    method: SignInMethod,
+) -> Result<String, String> {
+    // A fresh system browser has no acceptance cookie. Start on the
+    // regional portal, which asks for agreement before starting OAuth.
+    let url = sign_in_url(origin, code)?;
+    Ok(format!("{url}&method={}", method.key()))
 }
 
 /// `{portal}/connect?code=CODE` for an eight-character enrollment code.
@@ -110,6 +187,66 @@ fn connection_path(code: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_native_picker_only_offers_methods_from_its_regional_portal() {
+        use super::{SignInMethod, methods_in_region};
+        use shared::region::RegionId;
+        let portal = br#"{"account_region":"ru","registration_version":"1","methods":["vk","email","google"]}"#;
+        for old in [
+            br#"{"account_region":"ru","methods":["email"]}"#.as_slice(),
+            br#"{"account_region":"ru","registration_version":"0","methods":["email"]}"#.as_slice(),
+        ] {
+            assert!(methods_in_region(old, RegionId::Ru).unwrap().is_empty());
+        }
+        assert_eq!(
+            methods_in_region(portal, RegionId::Ru).unwrap(),
+            [SignInMethod::Vk, SignInMethod::Email]
+        );
+        assert!(
+            methods_in_region(portal, RegionId::Global)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn global_email_and_google_require_a_matching_compiled_edition() {
+        use super::{SignInMethod, methods_in_region};
+        use shared::region::RegionId;
+        let edition = option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty());
+        let supported = |version| {
+            let body = serde_json::json!({
+                "account_region": "global", "registration_version": version,
+                "methods": ["google", "email", "vk"]
+            });
+            methods_in_region(body.to_string().as_bytes(), RegionId::Global).unwrap()
+        };
+        assert!(supported(None).is_empty());
+        assert!(supported(Some("")).is_empty());
+        if let Some(version) = edition {
+            assert_eq!(
+                supported(Some(version)),
+                [SignInMethod::Google, SignInMethod::Email]
+            );
+        } else {
+            assert!(supported(Some("1")).is_empty());
+        }
+    }
+
+    #[test]
+    fn new_providers_keep_the_enrollment_and_use_the_configured_portal() {
+        use super::{SignInMethod, provider_sign_in_url};
+        let origin = "https://app.omoba.io";
+        assert_eq!(
+            provider_sign_in_url(origin, "ABCD2345", SignInMethod::Google).unwrap(),
+            "https://app.omoba.io/connect?code=ABCD2345&method=google"
+        );
+        assert_eq!(
+            provider_sign_in_url(origin, "ABCD2345", SignInMethod::Email).unwrap(),
+            "https://app.omoba.io/connect?code=ABCD2345&method=email"
+        );
+        assert!(provider_sign_in_url(origin, "ABCD&123", SignInMethod::Email).is_err());
+    }
+    #[test]
     fn vk_redirect_returns_to_the_same_enrollment() {
         let api = super::DeviceAccountApi {
             inner: super::WebAccountApi::new(
@@ -121,7 +258,7 @@ mod tests {
         };
         assert_eq!(
             api.vk_sign_in_url("ABCD2345").unwrap(),
-            "http://127.0.0.1:3000/api/auth/vk/start?method=vkid&returnTo=%2Fconnect%3Fcode%3DABCD2345"
+            "http://127.0.0.1:3000/connect?code=ABCD2345&method=vk"
         );
         assert!(api.vk_sign_in_url("ABCD&123").is_err());
     }

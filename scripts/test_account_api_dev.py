@@ -123,8 +123,8 @@ class Ingress(unittest.TestCase):
     def test_private_header_stripped_and_ip_replaced(self):
         config = api.fragment('a'*64)
         self.assertIn('header X-Omoba-Portal-Key ' + 'a'*64, config)
-        self.assertEqual(config.count('header_up -X-Omoba-Portal-Key'), 2)
-        self.assertEqual(config.count('header_up X-Real-IP {remote_host}'), 2)
+        self.assertEqual(config.count('header_up -X-Omoba-Portal-Key'), 4)
+        self.assertEqual(config.count('header_up X-Real-IP {remote_host}'), 3)
         self.assertIn('respond "Forbidden" 403', config)
         self.assertIn('path /v1/*', config)
         native = config.split('@native {', 1)[1].split('}', 1)[0]
@@ -132,6 +132,13 @@ class Ingress(unittest.TestCase):
         self.assertNotIn('/v1/auth/pairings/create', native)
         self.assertNotIn('/v1/supporter/status', native)
         self.assertNotIn('*', native)
+        discovery = config.split('@discovery {', 1)[1].split('}', 1)[0]
+        self.assertIn('method GET', discovery)
+        self.assertIn('path /v1/auth/region /v1/auth/methods', discovery)
+        forwarded = config.split('@portal_forwarded {', 1)[1].split('}', 1)[0]
+        self.assertIn('header X-Real-IP *', forwarded)
+        self.assertIn('header X-Omoba-Portal-Key ' + 'a'*64, forwarded)
+        self.assertLess(config.index('handle @portal_forwarded'), config.index('handle @portal {'))
         self.assertNotIn('77.246.105.57', config)
         self.assertIn('max_size 64KB', config)
 

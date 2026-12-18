@@ -1,6 +1,7 @@
 -- Run as migration owner using psql -v portal_role=... -v game_role=... -f grants.sql.
 -- Roles must already exist. No passwords, role creation or production defaults here.
 GRANT USAGE ON SCHEMA public TO :"portal_role", :"game_role";
+GRANT SELECT ON career_account_region TO :"portal_role", :"game_role";
 GRANT SELECT ON career_schema_version,career_profiles,career_keys,career_matches,
   career_participants,career_active_profiles,career_friendships,career_presence TO :"portal_role";
 GRANT UPDATE(nickname) ON career_profiles TO :"portal_role";
@@ -19,7 +20,8 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON portal.device_enrollments,portal.recovery_c
   portal.supporter_nonces TO :"portal_role";
 -- Sign in with VK ID (portal schema 7): keyed identity hashes, tickets, game links.
 GRANT SELECT,INSERT,UPDATE,DELETE ON portal.social_identities,portal.social_tickets,
-  portal.social_links TO :"portal_role";
+  portal.social_links,portal.email_sign_in TO :"portal_role";
+GRANT SELECT,INSERT ON portal.email_passwords,portal.registration_terms TO :"portal_role";
 GRANT EXECUTE ON FUNCTION portal.register_social_profile(text,text) TO :"portal_role";
 GRANT SELECT,INSERT ON portal.supporter_events TO :"portal_role";
 GRANT SELECT,INSERT,UPDATE ON portal.supporter_accounts,portal.supporter_grants,

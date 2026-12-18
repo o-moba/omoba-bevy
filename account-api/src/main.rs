@@ -1,6 +1,6 @@
 use omoba_account_api::{
     App, Config, crypto, game_directory::DirectorySource, migrate, moderation,
-    router_with_game_directory,
+    region_discovery::RegionDiscovery, router_with_discovery,
 };
 use omoba_career_store::career_store::CareerStore;
 use std::net::SocketAddr;
@@ -76,6 +76,14 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|e| e.1)?;
+    let discovery = RegionDiscovery::from_env()?;
+    if !local
+        && shared::market::MARKET == shared::market::Market::Global
+        && app.social.has_sign_in()
+        && (!app.config.trust_loopback_proxy || !discovery.configured())
+    {
+        return Err("Hosted international sign-in requires OMOBA_AUTH_GEOIP_DB and an overwriting X-Real-IP ingress with OMOBA_TRUST_LOOPBACK_PROXY=1".into());
+    }
     let billing_worker = app.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
@@ -125,7 +133,7 @@ async fn run() -> Result<(), String> {
     println!("Account API listening on {bind}");
     axum::serve(
         listener,
-        router_with_game_directory(app, directory)
+        router_with_discovery(app, directory, discovery)
             .into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {

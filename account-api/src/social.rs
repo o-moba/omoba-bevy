@@ -22,6 +22,8 @@ const PROVIDER: &str = "vk";
 #[derive(Clone)]
 pub struct SocialConfig {
     vk: Option<VkConfig>,
+    google: Option<crate::oidc::Config>,
+    email: Option<crate::email_sign_in::Config>,
 }
 #[derive(Clone)]
 struct VkConfig {
@@ -54,7 +56,11 @@ fn loopback_origin(raw: &str) -> bool {
 
 impl SocialConfig {
     pub fn disabled() -> Self {
-        Self { vk: None }
+        Self {
+            vk: None,
+            google: None,
+            email: None,
+        }
     }
     /// `OMOBA_VKID_CLIENT_ID` (the VK ID app id) and `OMOBA_SOCIAL_SECRET`
     /// (64 lowercase hex, never rotated: it keys every stored identity) enable
@@ -62,22 +68,33 @@ impl SocialConfig {
     pub fn from_env() -> std::result::Result<Self, &'static str> {
         let var = |key| std::env::var_os(key).map(|v| v.to_string_lossy().into_owned());
         let fixture = var("OMOBA_VKID_LOCAL_FIXTURE_ORIGIN");
-        let (client_id, secret) = match (var("OMOBA_VKID_CLIENT_ID"), var("OMOBA_SOCIAL_SECRET")) {
-            (None, None) if fixture.is_none() => return Ok(Self::disabled()),
-            (Some(client_id), Some(secret)) => (client_id, secret),
-            _ => return Err("Set both OMOBA_VKID_CLIENT_ID and OMOBA_SOCIAL_SECRET"),
-        };
-        if !matches!(shared::market::MARKET, shared::market::Market::Ru)
-            || !shared::market::FEATURES.vk_sign_in
-        {
-            return Err("VK ID requires an OMOBA_MARKET=ru build with vk_sign_in enabled");
+        let google = crate::oidc::Config::from_env()?;
+        let email = crate::email_sign_in::Config::from_env()?;
+        let client_id = var("OMOBA_VKID_CLIENT_ID");
+        if client_id.is_none() && google.is_none() && email.is_none() && fixture.is_none() {
+            return Ok(Self::disabled());
         }
-        let secret = crypto::decode::<32>(&secret)
+        let secret = var("OMOBA_SOCIAL_SECRET")
+            .and_then(|value| crypto::decode::<32>(&value))
             .ok_or("OMOBA_SOCIAL_SECRET must be 32 random bytes in lowercase hex")?;
-        match fixture {
-            Some(origin) => Self::vk_fixture(&client_id, &origin, secret),
-            None => Self::vk(&client_id, VK_ORIGIN, secret),
-        }
+        let mut config = match (client_id, fixture) {
+            (None, None) => Self::disabled(),
+            (None, Some(_)) => return Err("VK fixture requires OMOBA_VKID_CLIENT_ID"),
+            (Some(client_id), fixture) => {
+                if !matches!(shared::market::MARKET, shared::market::Market::Ru)
+                    || !shared::market::FEATURES.vk_sign_in
+                {
+                    return Err("VK ID requires an OMOBA_MARKET=ru build with vk_sign_in enabled");
+                }
+                match fixture {
+                    Some(origin) => Self::vk_fixture(&client_id, &origin, secret)?,
+                    None => Self::vk(&client_id, VK_ORIGIN, secret)?,
+                }
+            }
+        };
+        config.google = google.map(|config| config.with_identity_secret(secret));
+        config.email = email.map(|config| config.with_identity_secret(secret));
+        Ok(config)
     }
     /// Explicit local test seam: a loopback stand-in for id.vk.ru.
     pub fn vk_fixture(
@@ -109,10 +126,55 @@ impl SocialConfig {
                     .build()
                     .map_err(|_| "Cannot initialize the VK ID transport")?,
             }),
+            ..Self::disabled()
         })
     }
     pub fn vk_enabled(&self) -> bool {
         self.vk.is_some()
+    }
+
+    pub fn has_sign_in(&self) -> bool {
+        self.vk.is_some() || self.google.is_some() || self.email.is_some()
+    }
+
+    pub(crate) fn google(&self) -> Option<&crate::oidc::Config> {
+        self.google.as_ref()
+    }
+    pub(crate) fn email(&self) -> Option<&crate::email_sign_in::Config> {
+        self.email.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn email_fixture(email: crate::email_sign_in::Config) -> Self {
+        Self {
+            email: Some(email),
+            ..Self::disabled()
+        }
+    }
+
+    fn enabled(&self, provider: &str) -> bool {
+        match provider {
+            "vk" => self.vk_enabled(),
+            "google" => self.google.is_some(),
+            "email" => self.email.is_some(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn methods(&self) -> shared::region::SignInOptions {
+        use shared::region::{RegionId, SignInMethod, SignInOptions};
+        let account_region = RegionId::from_market(shared::market::MARKET);
+        SignInOptions {
+            account_region,
+            email_password: account_region == Some(RegionId::Ru) && self.email.is_some(),
+            methods: [SignInMethod::Vk, SignInMethod::Google, SignInMethod::Email]
+                .into_iter()
+                .filter(|method| {
+                    account_region.is_some_and(|region| method.allowed_in(region))
+                        && self.enabled(method.key())
+                })
+                .collect(),
+        }
     }
 }
 
@@ -284,31 +346,46 @@ pub async fn vk_sign_in(app: &App, body: &[u8]) -> Result<Value> {
         return Err(invalid());
     }
     let (subject, name) = vk.verify(&p).await?;
+    sign_in_verified(app, PROVIDER, &subject, &p.method, label, &name, p.register).await
+}
+
+pub(crate) async fn sign_in_verified(
+    app: &App,
+    provider: &str,
+    subject: &str,
+    method: &str,
+    label: &str,
+    name: &str,
+    register: bool,
+) -> Result<Value> {
     let current = now();
     let mut tx = app.pool.begin().await?;
     let mut profile: Option<String> = sqlx::query_scalar(
         "INSERT INTO portal.social_identities(provider,subject_hash,method,created_at,last_login_at) VALUES($1,$2,$3,$4,$4)
          ON CONFLICT(provider,subject_hash) DO UPDATE SET last_login_at=$4,method=$3 RETURNING profile_id",
     )
-    .bind(PROVIDER)
-    .bind(&subject)
-    .bind(&p.method)
+    .bind(provider)
+    .bind(subject)
+    .bind(method)
     .bind(current)
     .fetch_one(&mut *tx)
     .await?;
-    if profile.is_none() && p.register {
+    if let Some(version) = crate::terms::version() {
+        crate::terms::record(&mut tx, provider, subject, &version, "portal").await?;
+    }
+    if profile.is_none() && register {
         // The identity UPSERT owns its row lock until commit. Concurrent first
         // sign-ins see the same linked profile, never two fresh profiles.
         profile = Some(
             sqlx::query_scalar("SELECT portal.register_social_profile($1,$2)")
-                .bind(PROVIDER)
-                .bind(&subject)
+                .bind(provider)
+                .bind(subject)
                 .fetch_one(&mut *tx)
                 .await?,
         );
         sqlx::query("DELETE FROM portal.social_tickets WHERE provider=$1 AND subject_hash=$2")
-            .bind(PROVIDER)
-            .bind(&subject)
+            .bind(provider)
+            .bind(subject)
             .execute(&mut *tx)
             .await?;
     }
@@ -317,7 +394,7 @@ pub async fn vk_sign_in(app: &App, body: &[u8]) -> Result<Value> {
         let expiry = current + TICKET_SECONDS;
         sqlx::query("INSERT INTO portal.social_tickets(ticket_hash,provider,subject_hash,display_name,expires_at) VALUES($1,$2,$3,$4,$5)")
             .bind(crypto::mac(&app.config.secret, "social-ticket", &ticket))
-            .bind(PROVIDER).bind(&subject).bind(&name).bind(expiry)
+            .bind(provider).bind(subject).bind(name).bind(expiry)
             .execute(&mut *tx).await?;
         tx.commit().await?;
         return Ok(
@@ -370,38 +447,75 @@ fn ticket_hash(app: &App, ticket: &str) -> Result<String> {
 
 /// `POST /v1/auth/social/ticket` (portal BFF only): what an unlinked ticket names.
 pub async fn ticket(app: &App, body: &[u8]) -> Result<Value> {
-    app.social.vk.as_ref().ok_or_else(not_configured)?;
     let p: Ticket = parse(body)?;
-    let row = sqlx::query("SELECT t.display_name,t.expires_at,i.profile_id IS NOT NULL AS linked FROM portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE t.ticket_hash=$1 AND t.expires_at>$2")
+    let row = sqlx::query("SELECT t.provider,t.display_name,t.expires_at,i.profile_id IS NOT NULL AS linked FROM portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE t.ticket_hash=$1 AND t.expires_at>$2")
         .bind(ticket_hash(app, &p.social_ticket)?).bind(now()).fetch_optional(&app.pool).await?.ok_or_else(forbidden)?;
-    Ok(json!({"display_name":row_text(&row,"display_name")?,
+    let provider = row_text(&row, "provider")?;
+    if !app.social.enabled(&provider) {
+        return Err(forbidden());
+    }
+    Ok(
+        json!({"provider":provider,"display_name":row_text(&row,"display_name")?,
         "expires_at":timestamp(&app.pool,row.try_get("expires_at")?).await?,
-        "linked":row.try_get::<bool,_>("linked")?}))
+        "linked":row.try_get::<bool,_>("linked")?}),
+    )
 }
 
 /// `POST /v1/auth/social/enrollment` (portal BFF only): an unlinked browser
 /// reviews the game's label and key fingerprint before offering its sign-in.
 /// The ticket and enrollment code authorize only this read, never a device key.
 pub async fn enrollment(app: &App, body: &[u8]) -> Result<Value> {
-    app.social.vk.as_ref().ok_or_else(not_configured)?;
     let p: Attach = parse(body)?;
     let code = p.code.trim().to_ascii_uppercase();
     if code.len() != 8 || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(invalid());
     }
-    let row = sqlx::query("SELECT e.enrollment_id,e.public_key,e.label,e.expires_at FROM portal.device_enrollments e,portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE e.code_hash=$1 AND e.expires_at>$3 AND e.state='pending' AND t.ticket_hash=$2 AND t.expires_at>$3 AND i.profile_id IS NULL")
+    let row = sqlx::query("SELECT e.enrollment_id,e.public_key,e.label,e.expires_at,t.provider FROM portal.device_enrollments e,portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE e.code_hash=$1 AND e.expires_at>$3 AND e.state='pending' AND t.ticket_hash=$2 AND t.expires_at>$3 AND i.profile_id IS NULL")
         .bind(crypto::mac(&app.config.secret,"device-code",&code))
         .bind(ticket_hash(app,&p.social_ticket)?).bind(now())
         .fetch_optional(&app.pool).await?.ok_or_else(forbidden)?;
+    if !app.social.enabled(&row_text(&row, "provider")?) {
+        return Err(forbidden());
+    }
     Ok(json!({"enrollment_id":row_text(&row,"enrollment_id")?,
         "public_key":row_text(&row,"public_key")?,"label":row_text(&row,"label")?,
         "expires_at":timestamp(&app.pool,row.try_get("expires_at")?).await?}))
 }
 
+/// A new player who started from the game can explicitly create a profile even
+/// before reaching a lobby. Browser approval and the signed device completion
+/// are still required to attach the enrollment key to that profile.
+pub async fn register_enrollment(app: &App, body: &[u8]) -> Result<Value> {
+    let request: Attach = parse(body)?;
+    enrollment(app, body).await?;
+    let row = sqlx::query("SELECT t.provider,t.subject_hash,t.display_name,i.method FROM portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE t.ticket_hash=$1 AND t.expires_at>$2")
+        .bind(ticket_hash(app, &request.social_ticket)?).bind(now()).fetch_optional(&app.pool).await?.ok_or_else(forbidden)?;
+    let provider = row_text(&row, "provider")?;
+    if !app.social.enabled(&provider) {
+        return Err(forbidden());
+    }
+    let method = row_text(&row, "method")?;
+    let label = match provider.as_str() {
+        "vk" => method_label(&method).ok_or_else(forbidden)?,
+        "google" => "Google",
+        "email" => "Email",
+        _ => return Err(forbidden()),
+    };
+    sign_in_verified(
+        app,
+        &provider,
+        &row_text(&row, "subject_hash")?,
+        &method,
+        label,
+        &row_text(&row, "display_name")?,
+        true,
+    )
+    .await
+}
+
 /// `POST /v1/auth/social/attach` (portal BFF only): offer an unlinked sign-in to
 /// the game enrollment whose code the game opened the browser with.
 pub async fn attach(app: &App, body: &[u8]) -> Result<Value> {
-    app.social.vk.as_ref().ok_or_else(not_configured)?;
     let p: Attach = parse(body)?;
     let code = p.code.trim().to_ascii_uppercase();
     if code.len() != 8 || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -412,6 +526,10 @@ pub async fn attach(app: &App, body: &[u8]) -> Result<Value> {
     let mut tx = app.pool.begin().await?;
     let identity = sqlx::query("SELECT t.provider,t.subject_hash,t.display_name,i.profile_id FROM portal.social_tickets t JOIN portal.social_identities i USING(provider,subject_hash) WHERE t.ticket_hash=$1 AND t.expires_at>$2 FOR UPDATE OF i")
         .bind(&hash).bind(current).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    let provider = row_text(&identity, "provider")?;
+    if !app.social.enabled(&provider) {
+        return Err(forbidden());
+    }
     if identity
         .try_get::<Option<String>, _>("profile_id")?
         .is_some()
@@ -424,17 +542,22 @@ pub async fn attach(app: &App, body: &[u8]) -> Result<Value> {
         .fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
     let enrollment_id = row_text(&enrollment, "enrollment_id")?;
     let subject = row_text(&identity, "subject_hash")?;
-    let existing: Option<String> =
-        sqlx::query_scalar("SELECT subject_hash FROM portal.social_links WHERE enrollment_id=$1")
-            .bind(&enrollment_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let existing: Option<(String, String)> = sqlx::query_as(
+        "SELECT provider,subject_hash FROM portal.social_links WHERE enrollment_id=$1",
+    )
+    .bind(&enrollment_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     match existing {
-        Some(other) if other != subject => return Err(conflict()),
+        Some((other_provider, other_subject))
+            if other_provider != provider || other_subject != subject =>
+        {
+            return Err(conflict());
+        }
         Some(_) => {}
         None => {
             sqlx::query("INSERT INTO portal.social_links(enrollment_id,provider,subject_hash,display_name,created_at) VALUES($1,$2,$3,$4,$5)")
-                .bind(&enrollment_id).bind(PROVIDER).bind(&subject)
+                .bind(&enrollment_id).bind(&provider).bind(&subject)
                 .bind(row_text(&identity,"display_name")?).bind(current)
                 .execute(&mut *tx).await?;
         }
@@ -449,7 +572,6 @@ pub async fn attach(app: &App, body: &[u8]) -> Result<Value> {
 /// `POST /v1/auth/social/link` (native): the game links the sign-in waiting on
 /// its enrollment to the profile of its active key, after the player confirmed.
 pub async fn link(app: &App, body: &[u8]) -> Result<Value> {
-    app.social.vk.as_ref().ok_or_else(not_configured)?;
     let proof: SignedSocialLink = parse(body)?;
     let l = &proof.link;
     l.validate(&app.config.origin, now() as u64)
@@ -467,6 +589,10 @@ pub async fn link(app: &App, body: &[u8]) -> Result<Value> {
         .bind(&l.enrollment_id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
     let social = sqlx::query("SELECT provider,subject_hash,state FROM portal.social_links WHERE enrollment_id=$1 FOR UPDATE")
         .bind(&l.enrollment_id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    let provider = row_text(&social, "provider")?;
+    if !app.social.enabled(&provider) {
+        return Err(forbidden());
+    }
     let profile: String = sqlx::query_scalar(
         "SELECT profile_id FROM career_keys WHERE public_key=$1 AND revoked_at IS NULL",
     )
@@ -488,7 +614,7 @@ pub async fn link(app: &App, body: &[u8]) -> Result<Value> {
     }
     let subject = row_text(&social, "subject_hash")?;
     let linked_to: Option<String> = sqlx::query_scalar("SELECT profile_id FROM portal.social_identities WHERE provider=$1 AND subject_hash=$2 FOR UPDATE")
-        .bind(PROVIDER).bind(&subject).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+        .bind(&provider).bind(&subject).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
     if row_text(&enrollment, "public_key")? != l.enrollment_key {
         return Err(forbidden());
     }
@@ -514,14 +640,14 @@ pub async fn link(app: &App, body: &[u8]) -> Result<Value> {
         "SELECT EXISTS(SELECT 1 FROM portal.social_identities WHERE profile_id=$1 AND provider=$2)",
     )
     .bind(&profile)
-    .bind(PROVIDER)
+    .bind(&provider)
     .fetch_one(&mut *tx)
     .await?;
     if taken {
         return Err(Error(StatusCode::CONFLICT, "profile_already_linked"));
     }
     sqlx::query("UPDATE portal.social_identities SET profile_id=$3,linked_at=$4 WHERE provider=$1 AND subject_hash=$2")
-        .bind(PROVIDER).bind(&subject).bind(&profile).bind(current).execute(&mut *tx).await?;
+        .bind(&provider).bind(&subject).bind(&profile).bind(current).execute(&mut *tx).await?;
     sqlx::query("UPDATE portal.social_links SET state='linked' WHERE enrollment_id=$1")
         .bind(&l.enrollment_id)
         .execute(&mut *tx)
@@ -533,7 +659,7 @@ pub async fn link(app: &App, body: &[u8]) -> Result<Value> {
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM portal.social_tickets WHERE provider=$1 AND subject_hash=$2")
-        .bind(PROVIDER)
+        .bind(&provider)
         .bind(&subject)
         .execute(&mut *tx)
         .await?;
@@ -555,7 +681,7 @@ pub async fn pending(app: &App, enrollment_id: &str) -> Result<Option<Value>> {
     .bind(enrollment_id)
     .fetch_optional(&app.pool)
     .await?;
-    row.map(|row| {
+    row.filter(|row| row.try_get::<&str, _>("provider").is_ok_and(|provider| app.social.enabled(provider))).map(|row| {
         Ok(json!({"provider":row_text(&row,"provider")?,"display_name":row_text(&row,"display_name")?}))
     })
     .transpose()
@@ -617,9 +743,11 @@ pub async fn unlink(app: &App, s: &Session) -> Result<Value> {
 
 /// Bounded expiry cleanup (called from [`App::cleanup`]).
 pub async fn cleanup(app: &App) -> Result<()> {
+    crate::email_sign_in::cleanup(app).await?;
     sqlx::query("DELETE FROM portal.social_tickets WHERE ticket_hash IN (SELECT ticket_hash FROM portal.social_tickets WHERE expires_at<$1 LIMIT 1000)")
         .bind(now()).execute(&app.pool).await?;
-    sqlx::query("DELETE FROM portal.social_identities WHERE (provider,subject_hash) IN (SELECT i.provider,i.subject_hash FROM portal.social_identities i WHERE i.profile_id IS NULL AND i.last_login_at<$1 AND NOT EXISTS(SELECT 1 FROM portal.social_links l WHERE l.provider=i.provider AND l.subject_hash=i.subject_hash) LIMIT 256)")
+    sqlx::query("DELETE FROM portal.social_identities WHERE (provider,subject_hash) IN (SELECT i.provider,i.subject_hash FROM portal.social_identities i WHERE i.profile_id IS NULL AND i.last_login_at<$1 AND NOT EXISTS(SELECT 1 FROM portal.social_links l WHERE l.provider=i.provider AND l.subject_hash=i.subject_hash)
+        AND NOT EXISTS(SELECT 1 FROM portal.email_passwords p WHERE p.provider=i.provider AND p.subject_hash=i.subject_hash) LIMIT 256)")
         .bind(now() - UNLINKED_RETENTION_SECONDS).execute(&app.pool).await?;
     Ok(())
 }

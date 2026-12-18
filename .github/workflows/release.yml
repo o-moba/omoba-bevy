@@ -22,6 +22,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "scripts/release.py"
+      - "scripts/markets.py"
       - "mobile/android/**"
   workflow_dispatch:
     inputs:
@@ -55,6 +56,10 @@ env:
   # server is for production packages; a dev package defaults to the dev lobby.
   RELEASE_SERVER: ${{ github.event.inputs.server || (github.event.inputs.contour != 'dev' && vars.OMOBA_RELEASE_SERVER || '') }}
   RELEASE_REGISTRY: ${{ github.event.inputs.registry }}
+  # Public, reviewed values compiled into the unified production clients.
+  # The packagers strip these settings from dev and locked-market builds.
+  OMOBA_RELEASE_DISCOVERY_ORIGIN: ${{ vars.OMOBA_RELEASE_DISCOVERY_ORIGIN }}
+  OMOBA_RELEASE_GLOBAL_LEGAL_VERSION: ${{ vars.OMOBA_RELEASE_GLOBAL_LEGAL_VERSION }}
 
 jobs:
   desktop:

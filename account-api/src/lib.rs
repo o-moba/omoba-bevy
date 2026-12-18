@@ -5,14 +5,18 @@ pub mod class_builds;
 pub mod crypto;
 pub mod devices;
 pub mod ekza_library;
+mod email_sign_in;
 pub mod game_directory;
 pub mod moderation;
+mod oidc;
 pub mod read;
+pub mod region_discovery;
 pub mod social;
 pub mod supporter;
+mod terms;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes,
     extract::Request,
     extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State, rejection::BytesRejection},
@@ -46,8 +50,9 @@ pub const SOCIAL_REGISTRATION_MIGRATION: &str =
 pub const YOOKASSA_MIGRATION: &str = include_str!("../migrations/009_yookassa_supporter.sql");
 /// Portal schema 11 (LR-47): the leaderboard listing opt-out.
 pub const LEADERBOARD_MIGRATION: &str = include_str!("../migrations/011_leaderboard.sql");
+pub const REGIONAL_SIGN_IN_MIGRATION: &str = include_str!("../migrations/012_regional_sign_in.sql");
 /// Every portal schema version this build serves, in order.
-pub const PORTAL_SCHEMA: [i32; 10] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11];
+pub const PORTAL_SCHEMA: [i32; 13] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14];
 #[derive(Clone)]
 pub struct Config {
     pub origin: String,
@@ -164,7 +169,16 @@ impl App {
             .await?;
         let career = CareerStore::runtime_from_pool(pool.clone())
             .await
-            .map_err(game_error)?;
+            .map_err(|error| {
+                if error == omoba_career_store::career_store::DATABASE_REGION_MISMATCH {
+                    Error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "account_database_region_mismatch",
+                    )
+                } else {
+                    game_error(error)
+                }
+            })?;
         let versions: Vec<i32> =
             sqlx::query_scalar("SELECT version FROM portal.schema_version ORDER BY version")
                 .fetch_all(&pool)
@@ -259,6 +273,9 @@ pub async fn migrate(url: &str) -> std::result::Result<(), String> {
         (9, YOOKASSA_MIGRATION),
         (10, SOCIAL_REGISTRATION_MIGRATION),
         (11, LEADERBOARD_MIGRATION),
+        (12, REGIONAL_SIGN_IN_MIGRATION),
+        (13, include_str!("../migrations/013_email_passwords.sql")),
+        (14, include_str!("../migrations/014_registration_terms.sql")),
     ] {
         let applied: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM portal.schema_version WHERE version=$1)",
@@ -289,14 +306,23 @@ pub fn router(app: App) -> Router {
     router_with_game_directory(app, game_directory::DirectorySource::default())
 }
 pub fn router_with_game_directory(app: App, directory: game_directory::DirectorySource) -> Router {
+    router_with_discovery(app, directory, Default::default())
+}
+pub fn router_with_discovery(
+    app: App,
+    directory: game_directory::DirectorySource,
+    discovery: region_discovery::RegionDiscovery,
+) -> Router {
     Router::new()
         .merge(game_directory::routes(directory))
+        .merge(discovery.clone().routes(app.config.trust_loopback_proxy))
         .route(
             "/health/live",
             get(|| async { Json(json!({"status":"alive"})) }),
         )
         .route("/health/ready", get(ready))
         .route("/v1/{*path}", any(handle))
+        .layer(Extension(discovery))
         .layer(DefaultBodyLimit::max(65536))
         .layer(middleware::from_fn_with_state(app.clone(), observe))
         .with_state(app)
@@ -315,6 +341,10 @@ async fn observe(State(app): State<App>, request: Request, next: Next) -> Respon
     response
         .headers_mut()
         .insert("x-request-id", id.parse().unwrap());
+    response.headers_mut().insert(
+        "x-omoba-account-region",
+        shared::market::MARKET.key().parse().unwrap(),
+    );
     eprintln!(
         "{}",
         json!({"event":"http_request","request_id":id,"method":method,
@@ -329,6 +359,7 @@ async fn ready(State(app): State<App>) -> Result<Json<Value>> {
 }
 async fn handle(
     State(app): State<App>,
+    Extension(discovery): Extension<region_discovery::RegionDiscovery>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(path): Path<String>,
     RawQuery(query): RawQuery,
@@ -344,7 +375,16 @@ async fn handle(
     }
     let result = tokio::time::timeout(
         Duration::from_secs(12),
-        dispatch(&app, &path, query.as_deref(), method, &headers, &body, addr),
+        dispatch(
+            &app,
+            &path,
+            query.as_deref(),
+            method,
+            &headers,
+            &body,
+            addr,
+            &discovery,
+        ),
     )
     .await;
     match result {
@@ -361,38 +401,62 @@ async fn dispatch(
     headers: &HeaderMap,
     body: &[u8],
     addr: SocketAddr,
+    discovery: &region_discovery::RegionDiscovery,
 ) -> Result<Value> {
-    let ip = if app.config.trust_loopback_proxy && addr.ip().is_loopback() {
-        headers
-            .get("x-real-ip")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse::<std::net::IpAddr>().ok())
-            .ok_or_else(invalid)?
-            .to_string()
-    } else {
-        addr.ip().to_string()
-    }; // Only an explicitly configured, overwriting loopback ingress is trusted.
+    if headers
+        .get("x-omoba-account-region")
+        .is_some_and(|region| region != shared::market::MARKET.key())
+    {
+        return Err(Error(StatusCode::CONFLICT, "account_region_mismatch"));
+    }
+    let ip = region_discovery::request_ip(app.config.trust_loopback_proxy, addr, headers)
+        .ok_or_else(invalid)?;
+    let restricted = region_discovery::restricts_new_sign_in(
+        path,
+        || discovery.lookup(ip),
+        discovery.configured(),
+        shared::market::MARKET,
+    );
+    if method == Method::GET && path == "auth/methods" {
+        let mut options = app.social.methods();
+        if restricted {
+            options.methods.clear();
+        }
+        let mut reply = json!(options);
+        reply["registration_version"] = json!(terms::version());
+        return Ok(reply);
+    }
+    if restricted {
+        return Err(forbidden());
+    }
+    let ip = ip.to_string();
     // The game's own account protection (LR-18), signed by its active key. Its own
     // per-IP bucket: one status read per session must not eat enrollment attempts.
     if method == Method::POST && path == "auth/devices/recovery-codes" {
         app.rate(&ip, "recovery-native-ip", 60).await?;
         return devices::native_recovery(app, body).await;
     }
-    if method == Method::POST && path.starts_with("auth/devices/") {
-        app.rate(
-            &ip,
-            if path == "auth/devices/status" {
-                "device-enrollment-status"
-            } else {
-                "device-enrollment"
-            },
-            if path == "auth/devices/status" {
-                120
-            } else {
-                10
-            },
+    if method == Method::POST
+        && matches!(
+            path,
+            "auth/devices/email/send" | "auth/devices/email/verify"
         )
-        .await?;
+    {
+        app.rate(&ip, "device-email", 24).await?;
+        return email_sign_in::native(app, &ip, body, path.ends_with("/send")).await;
+    }
+    if method == Method::POST && path.starts_with("auth/devices/") {
+        // Creating requests, checking them and completing a proved enrollment
+        // have different costs. Sharing a bucket can strand approved devices
+        // when several players start signing in behind the same NAT.
+        let (scope, limit) = match path {
+            "auth/devices/create" => ("device-enrollment", 10),
+            "auth/devices/status" => ("device-enrollment-status", 120),
+            "auth/devices/recover" => ("device-enrollment-recover", 10),
+            "auth/devices/complete" => ("device-enrollment-complete", 30),
+            _ => return Err(forbidden()),
+        };
+        app.rate(&ip, scope, limit).await?;
         return match path {
             "auth/devices/create" => devices::create(app, body).await,
             "auth/devices/status" => devices::status(app, body).await,
@@ -404,11 +468,33 @@ async fn dispatch(
     // Sign in with VK ID. `social/link` is the game's (public ingress); the
     // others are the portal BFF's (internal only, like pairing creation).
     if method == Method::POST && path.starts_with("auth/social/") {
+        // Only the protected portal ingress can reach these provider routes.
+        // Device links consume identities already verified there or by native email.
+        if !matches!(
+            path,
+            "auth/social/link" | "auth/social/ticket" | "auth/social/enrollment"
+        ) && (app.config.origin.starts_with("https://") || headers.contains_key("x-omoba-terms"))
+        {
+            terms::check(headers.get("x-omoba-terms").and_then(|v| v.to_str().ok()))?;
+        }
         app.rate(&ip, "social-sign-in", 30).await?;
         return match path {
             "auth/social/vk" => social::vk_sign_in(app, body).await,
+            "auth/social/google" => oidc::sign_in(app, body).await,
+            "auth/social/email/send" => email_sign_in::send(app, &ip, body).await,
+            "auth/social/email/verify" => email_sign_in::verify(app, &ip, body).await,
+            "auth/social/email/password/send" => {
+                email_sign_in::send_password_code(app, &ip, body).await
+            }
+            "auth/social/email/password/confirm" => {
+                email_sign_in::confirm_password(app, &ip, body).await
+            }
+            "auth/social/email/password/sign-in" => {
+                email_sign_in::password_sign_in(app, &ip, body).await
+            }
             "auth/social/ticket" => social::ticket(app, body).await,
             "auth/social/enrollment" => social::enrollment(app, body).await,
+            "auth/social/register" => social::register_enrollment(app, body).await,
             "auth/social/attach" => social::attach(app, body).await,
             "auth/social/link" => social::link(app, body).await,
             _ => Err(forbidden()),
@@ -607,23 +693,21 @@ mod schema_tests {
     use super::*;
 
     #[test]
-    fn runtime_requires_complete_schema_eleven_before_serving_existing_routes() {
+    fn runtime_requires_complete_portal_schema_before_serving_existing_routes() {
         assert!(validate_portal_schema(&PORTAL_SCHEMA).is_ok());
-        assert!(validate_portal_schema(&[1, 2, 3, 4, 5, 6, 7, 9, 10, 11]).is_ok());
-        for old_or_unknown in [
-            vec![1, 2, 3],
-            vec![1, 2, 3, 4],
-            vec![1, 2, 3, 4, 5],
-            vec![1, 2, 3, 4, 5, 6],
-            vec![1, 2, 3, 4, 5, 6, 7],
-            vec![1, 2, 3, 5, 6, 7, 9],
-            vec![1, 2, 3, 4, 5, 6, 7, 9],
-            vec![1, 2, 3, 4, 5, 6, 7, 9, 10],
-            vec![1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12],
-        ] {
-            let error = validate_portal_schema(&old_or_unknown).unwrap_err();
+        let reject = |versions: &[i32]| {
+            let error = validate_portal_schema(versions).unwrap_err();
             assert_eq!(error.0, StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(error.1, "unsupported_portal_schema");
+        };
+        for index in 0..PORTAL_SCHEMA.len() {
+            reject(&PORTAL_SCHEMA[..index]);
+            let mut incomplete = PORTAL_SCHEMA.to_vec();
+            incomplete.remove(index);
+            reject(&incomplete);
         }
+        let mut future = PORTAL_SCHEMA.to_vec();
+        future.push(PORTAL_SCHEMA.last().unwrap() + 1);
+        reject(&future);
     }
 }

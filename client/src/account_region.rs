@@ -14,7 +14,7 @@ pub(crate) fn switch_pending() -> bool {
     SWITCH_PENDING.load(Ordering::Acquire)
 }
 pub(crate) fn selectable() -> bool {
-    option_env!("OMOBA_MARKET") != Some("ru")
+    option_env!("OMOBA_MARKET") != Some("ru") && !shared::region::rustore_build()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +112,7 @@ pub(crate) fn choose(saved: Option<&Selection>, legacy: &[RegionId]) -> Option<R
 pub(crate) fn install() {
     let file = path();
     let saved = file.as_deref().and_then(read);
-    let locked = if option_env!("OMOBA_MARKET") == Some("ru") {
+    let locked = if !selectable() {
         Some(RegionId::Ru)
     } else {
         None
@@ -128,7 +128,17 @@ pub(crate) fn install() {
             })
             .collect()
     };
-    if let Some(region) = locked.or_else(|| choose(saved.as_ref(), &legacy)) {
+    // A local rehearsal or offline session has no GeoIP service. Never persist
+    // this temporary binding as a player's region.
+    let local = std::env::var("OMOBA_OFFLINE_PRACTICE").as_deref() == Ok("1")
+        || crate::connection_profile::desktop_override("GAME_SERVER_ADDR").is_some_and(|addr| {
+            addr.parse::<std::net::SocketAddr>()
+                .is_ok_and(|a| a.ip().is_loopback())
+        });
+    if let Some(region) = locked
+        .or_else(|| choose(saved.as_ref(), &legacy))
+        .or_else(|| local.then_some(RegionId::Global))
+    {
         if let Err(error) = shared::region::bind(region) {
             eprintln!("Account region: {error}");
         }
@@ -237,52 +247,16 @@ pub(crate) struct ActivateRegion;
 pub(crate) struct AccountRegionPlugin;
 impl Plugin for AccountRegionPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            open_region_settings.after(crate::ui::UiSet::Dispatch),
-        )
-        .add_systems(Update, stop_pending_transport.run_if(switch_pending))
-        .add_systems(Update, sync_region_label)
-        .add_systems(
-            Update,
-            activate
-                .in_set(ActivateRegion)
-                .run_if(on_message::<crate::legal::LegalAccepted>),
-        );
+        app.add_systems(Update, stop_pending_transport.run_if(switch_pending))
+            .add_systems(
+                Update,
+                activate
+                    .in_set(ActivateRegion)
+                    .run_if(on_message::<crate::legal::LegalAccepted>),
+            );
     }
 }
 
-fn open_region_settings(
-    mut actions: MessageReader<crate::ui::Activated<crate::pause_menu::PauseAction>>,
-    mut consent: ResMut<crate::legal::LegalConsent>,
-    session: Res<crate::net::ClientSession>,
-    purchase: Option<Res<crate::supporter::SupporterPlatformState>>,
-) {
-    for event in actions.read() {
-        if event.action == crate::pause_menu::PauseAction::AccountRegion
-            && selectable()
-            && !session.has_committed_join()
-            && !purchase
-                .as_ref()
-                .is_some_and(|p| p.busy || p.pending_receipts)
-        {
-            consent.open_region_choice();
-        }
-    }
-}
-fn sync_region_label(mut labels: Query<&mut Text, With<crate::pause_menu::AccountRegionValue>>) {
-    let key = if shared::region::market() == shared::market::Market::Ru {
-        "region.ru"
-    } else {
-        "region.global"
-    };
-    let label = crate::i18n::tr(key);
-    for mut text in &mut labels {
-        if text.0 != label {
-            text.0 = label.to_owned();
-        }
-    }
-}
 fn stop_pending_transport(world: &mut World) {
     crate::net::stop_for_region_switch(world);
 }

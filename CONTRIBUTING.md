@@ -1,5 +1,7 @@
 # Contributing to Open Moba
 
+We work in English so contributors around the world can participate. Please use English for code comments, documentation, commit messages, issues, pull requests, reviews and release notes. Keep translations and language-specific examples in the language they illustrate.
+
 Help us build the [mission](MISSION.md) through code, playtesting, documentation, art, accessibility or useful tools. Start with the current [features and limitations](docs/features.md) and existing issues; discuss large changes before doing substantial implementation work.
 
 ## Find your part of the world

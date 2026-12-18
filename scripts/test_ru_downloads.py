@@ -123,6 +123,24 @@ class KitTest(unittest.TestCase):
 
 
 class CountTest(unittest.TestCase):
+    def test_unified_and_legacy_downloads_through_host_cli(self):
+        names = [release.artifact_name("0.45.0", target) for target in ru_downloads.PLATFORMS]
+        lines = [entry(package(name)) for name in names]
+        lines += [entry(package(names[0]), status=206), entry(package(WINDOWS)),
+                  entry(package(release.artifact_name("0.45.0", "linux", "dev"), "0.45.0-dev")),
+                  entry(package(names[1], "0.44.0"))]
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "downloads.log")
+            log.write_text("\n".join(lines))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(ru_downloads.main(["count", "--log", str(log), "--prefix", RU.downloads_path,
+                                                    f"--label={RU.label}"]), 0)
+            report = json.loads(out.getvalue())
+        self.assertEqual(report["total_downloads"], 5)
+        self.assertEqual(report["versions"]["0.45.0"], {"macos": 1, "windows": 2, "linux": 1, "android": 1})
+        self.assertEqual(report["platforms"]["macos"], {"downloads": 1, "completed": 1, "requests": 2})
+
     def test_downloads_per_platform_version_and_day_without_addresses(self):
         day = 86_400
         lines = [
