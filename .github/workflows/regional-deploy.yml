@@ -101,8 +101,8 @@ jobs:
             --jq '[.[] | select(.state == "approved" and any(.environments[]; .name == "production-vps")) | .user.id] | first')
           [[ "$reviewer" =~ ^[0-9]+$ ]] || { echo "Missing environment approval"; exit 1; }
           for i in {1..110}; do
-            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status?per_page=100" \
-              --jq ".statuses[] | select(.creator.id == $reviewer and .context == \"vps/$GITHUB_RUN_ID\") | .state")
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" \
+              --jq "[.[] | select(.creator.id == $reviewer and .context == \"vps/$GITHUB_RUN_ID\") | .state] | first")
             case "$state" in
               success) echo "Both regions verified"; exit 0 ;;
               failure|error) echo "Deployment stopped. Inspect the operator host."; exit 1 ;;

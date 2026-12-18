@@ -2,6 +2,7 @@ import hashlib
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -13,7 +14,8 @@ RUN = dict(path=".github/workflows/regional-deploy.yml", id=23, head_sha=SHA, ev
            head_branch=deploy.TAG, status="in_progress", run_attempt=1, head_repository={"full_name": deploy.REPO})
 APPROVED = dict(user={"id": 12}, state="approved", environments=[{"name": "production-vps"}])
 JOBS = {"jobs": [dict(name="deploy", status="in_progress",
-                      steps=[dict(name="Wait for VPS receipt", status="in_progress")])]}
+                      steps=[dict(name="Wait for VPS receipt", status="in_progress",
+                                  started_at=datetime.now(timezone.utc).isoformat())])]}
 
 
 class Deployment(unittest.TestCase):
@@ -37,6 +39,11 @@ class Deployment(unittest.TestCase):
                        dict(path="unrelated.yml")]:
             self.assertFalse(deploy.authorized(dict(RUN, **change), SHA, 12))
         with patch.object(deploy, "api", return_value={"jobs": []}):
+            self.assertFalse(deploy.authorized(RUN, SHA, 12))
+
+    def test_expired_receipt_window_blocks_even_an_approved_run(self):
+        with patch.object(deploy, "api", side_effect=[JOBS, [APPROVED]]), \
+                patch.object(deploy.time, "time", return_value=deploy.time.time() + 3600):
             self.assertFalse(deploy.authorized(RUN, SHA, 12))
 
     def test_review_must_match_authenticated_owner_and_environment(self):
