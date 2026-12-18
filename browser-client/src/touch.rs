@@ -15,7 +15,7 @@ pub struct Controls {
 
 thread_local! {
     static INPUT: Cell<Controls> = Cell::default();
-    static STATS: Cell<[u32; 13]> = Cell::default();
+    static STATS: Cell<[u32; 32]> = Cell::default();
 }
 fn update(f: impl FnOnce(&mut Controls)) {
     let mut value = INPUT.get();
@@ -30,7 +30,7 @@ pub fn take() -> Controls {
     });
     value
 }
-pub fn publish(stats: [u32; 13]) {
+pub fn publish(stats: [u32; 32]) {
     STATS.set(stats);
 }
 
@@ -64,7 +64,7 @@ pub extern "C" fn omoba_touch_target(x: f32, y: f32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn omoba_touch_button(index: u32, pressed: bool) {
     update(|state| {
-        if pressed && index < 16 {
+        if pressed && index < 17 {
             state.taps |= 1 << index;
         }
         if index == 8 {

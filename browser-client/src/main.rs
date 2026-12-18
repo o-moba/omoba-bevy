@@ -475,11 +475,12 @@ fn input(
     for (slot, (key, action)) in [
         (KeyCode::KeyF, shared::utility::UtilityAction::Dash),
         (KeyCode::KeyB, shared::utility::UtilityAction::Recall),
+        (KeyCode::KeyH, shared::utility::UtilityAction::Haste),
     ]
     .into_iter()
     .enumerate()
     {
-        if tapped(4 + slot) || keys.just_pressed(key) {
+        if tapped([4, 5, 16][slot]) || keys.just_pressed(key) {
             let request_id = practice.next_request();
             let direction = (practice.aim - position).normalize_or_zero().into();
             practice.send(ClientPacket::Utility {
@@ -619,7 +620,7 @@ fn hud(
                 panel.display = Display::None;
             }
         }
-        let mut values = [0; 13];
+        let mut values = [0; 32];
         values[..7].copy_from_slice(&[
             green,
             blue,
@@ -655,6 +656,27 @@ fn hud(
                 values[8 + i] = cd.ceil() as u32;
             }
             values[12] = hero.level as u32;
+            values[13] = hero.max_mana as u32;
+            values[14] = hero.utility.dash_remaining_secs.ceil() as u32;
+            values[15] = hero.utility.recall_remaining_secs.ceil() as u32;
+            values[16] = hero.utility.haste_remaining_secs.ceil() as u32;
+            values[17] = hero.gold;
+        }
+        // Map the live positions to the same axes as the 3D camera.
+        let half = shared::map::geometry().bounds.max[0];
+        let axis = |x: f32| ((x / half + 1.) * 500.).clamp(0., 1000.) as u32;
+        for (slot, p) in values[18..]
+            .iter_mut()
+            .zip(players.iter().filter(|p| p.hp > 0.))
+        {
+            let tint = if p.id == *your_id {
+                3
+            } else if p.team == Team::Green {
+                1
+            } else {
+                2
+            };
+            *slot = axis(p.z) | axis(-p.x) << 10 | tint << 20;
         }
         touch::publish(values);
         return;
