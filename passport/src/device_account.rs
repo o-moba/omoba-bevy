@@ -124,7 +124,7 @@ impl DeviceAccountApi {
     pub fn sign_in_url(&self, code: &str) -> Result<String, String> {
         sign_in_url(self.origin(), code)
     }
-    /// Start VK's browser flow and return to this specific device enrollment.
+    /// Open the agreement and VK sign-in for this device enrollment.
     pub fn vk_sign_in_url(&self, code: &str) -> Result<String, String> {
         provider_sign_in_url(self.origin(), code, SignInMethod::Vk)
     }
@@ -162,21 +162,10 @@ pub fn provider_sign_in_url(
     code: &str,
     method: SignInMethod,
 ) -> Result<String, String> {
-    let return_to = connection_path(code)?;
-    let result = match method {
-        SignInMethod::Vk => reqwest::Url::parse_with_params(
-            &format!("{origin}/api/auth/vk/start"),
-            [("method", "vkid"), ("returnTo", return_to.as_str())],
-        ),
-        SignInMethod::Google => reqwest::Url::parse_with_params(
-            &format!("{origin}/api/auth/google/start"),
-            [("returnTo", return_to.as_str())],
-        ),
-        SignInMethod::Email => reqwest::Url::parse(&format!("{origin}{return_to}&method=email")),
-    };
-    result
-        .map(String::from)
-        .map_err(|_| "Invalid portal origin.".into())
+    // A fresh system browser has no acceptance cookie. Start on the
+    // regional portal, which asks for agreement before starting OAuth.
+    let url = sign_in_url(origin, code)?;
+    Ok(format!("{url}&method={}", method.key()))
 }
 
 /// `{portal}/connect?code=CODE` for an eight-character enrollment code.
@@ -225,7 +214,7 @@ mod tests {
         let origin = "https://app.omoba.io";
         assert_eq!(
             provider_sign_in_url(origin, "ABCD2345", SignInMethod::Google).unwrap(),
-            "https://app.omoba.io/api/auth/google/start?returnTo=%2Fconnect%3Fcode%3DABCD2345"
+            "https://app.omoba.io/connect?code=ABCD2345&method=google"
         );
         assert_eq!(
             provider_sign_in_url(origin, "ABCD2345", SignInMethod::Email).unwrap(),
@@ -245,7 +234,7 @@ mod tests {
         };
         assert_eq!(
             api.vk_sign_in_url("ABCD2345").unwrap(),
-            "http://127.0.0.1:3000/api/auth/vk/start?method=vkid&returnTo=%2Fconnect%3Fcode%3DABCD2345"
+            "http://127.0.0.1:3000/connect?code=ABCD2345&method=vk"
         );
         assert!(api.vk_sign_in_url("ABCD&123").is_err());
     }
