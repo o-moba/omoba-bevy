@@ -63,6 +63,7 @@ legal links, age sign, system requirements; no hosting notes). The RU servers co
 a separate server bundle, never from a player package (LR-22):
 
     python3 scripts/release.py build server --market ru     # dist/v<v>-ru/server/omoba-<v>-ru-server-linux-x64.tar.gz
+    python3 scripts/release.py build server --market global # dist/v<v>/server/omoba-<v>-server-linux-x64.tar.gz
 
 It carries the lobby (`omoba-server`) and `omoba-account-api`, built for the market, for
 ops/vps/ru/ru_host.py ship. `build all --market ru` builds it too. See docs/markets.md.
@@ -82,6 +83,7 @@ Connect, and each must be asked for explicitly.
 from __future__ import annotations
 
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -128,7 +130,8 @@ CLIENT_DEFAULT_ENVS = (SERVER_DEFAULT_ENV, REGISTRY_DEFAULT_ENV, PASSPORT_DEFAUL
 # then sets only its Flavor's values; scripts/test_release.py keeps this list in
 # step with the sources.
 BUILD_TIME_ENV_PREFIX = "OMOBA_DEFAULT_"
-BUILD_TIME_ENVS = CLIENT_DEFAULT_ENVS + ("OMOBA_ACCOUNT_API_URL", "OMOBA_PORTAL_ORIGIN", "EKZA_DEV_HTTP_HOST",
+BUILD_TIME_ENVS = CLIENT_DEFAULT_ENVS + ("OMOBA_GLOBAL_LEGAL_VERSION", "OMOBA_REGION_DISCOVERY_ORIGIN",
+                                         "OMOBA_CHANNEL", "OMOBA_ACCOUNT_API_URL", "OMOBA_PORTAL_ORIGIN", "EKZA_DEV_HTTP_HOST",
                                          MARKET_ENV, *FEATURE_ENVS.values())
 
 # Contours. Production: the public beta lobby on the production VPS and the Ekza
@@ -352,7 +355,7 @@ def apply_client_defaults(env: dict, flavor: Flavor) -> dict:
     """Set exactly this build's compiled-in defaults; drop any the shell exported."""
     scrub_build_env(env)
     env.update(flavor.client_defaults())
-    return env
+    return market_presets.registration_defaults(env, flavor.market, flavor.dev)
 
 
 def client_env(flavor: Flavor) -> dict:
@@ -843,7 +846,7 @@ def check_report() -> dict:
 def cargo_release(binaries, env, target=None, command=("cargo", "build")) -> dict[str, Path]:
     args = [*command, "--locked", "--release", "--message-format=json-render-diagnostics"]
     for name in binaries:
-        args += ["-p", name]
+        args += ["-p", name, "--bin", name]
     if target:
         args += ["--target", target]
     print("$ " + " ".join(args), flush=True)
@@ -854,7 +857,8 @@ def cargo_release(binaries, env, target=None, command=("cargo", "build")) -> dic
             event = json.loads(line)
         except ValueError:
             continue
-        if event.get("reason") == "compiler-artifact" and event.get("executable"):
+        if (event.get("reason") == "compiler-artifact" and event.get("executable")
+                and event["target"]["name"] in binaries):
             found[event["target"]["name"]] = Path(event["executable"])
     if process.wait() != 0:
         raise SystemExit("cargo build --release failed")
@@ -1133,7 +1137,7 @@ def linux_release_binaries(flavor: Flavor, packages: tuple[str, ...]) -> dict[st
     target_dir = common / "target/linux-docker"
     image = f"rust:{toolchain}-bookworm"
     env_args = linux_docker_env_args(flavor)
-    cargo_packages = " ".join(f"-p {name}" for name in packages)
+    cargo_packages = " ".join(f"-p {name} --bin {name}" for name in packages)
     mounts = ["-v", f"{ROOT}:/src", "-v", f"{target_dir}:/cache", "-w", "/src"]
     # A successful pull also proves the container can reach apt.
     if subprocess.run(["docker", "pull", "--platform", "linux/amd64", image]).returncode == 0:
@@ -1195,25 +1199,30 @@ def server_dist_dir(out: Path) -> Path:
 def require_server_bundle(flavor: Flavor) -> None:
     if flavor.dev:
         raise SystemExit("the dev lobby is installed from the dev Linux package; there is no dev server bundle")
-    if not MARKETS[flavor.market].server_bundle:
-        raise SystemExit(f"the {flavor.market} market has no servers of its own to bundle "
-                         "(the production lobby is built on its host, ops/vps/README.md)")
+    if flavor.market != "global" and not MARKETS[flavor.market].server_bundle:
+        raise SystemExit(f"the {flavor.market} market has no servers of its own to bundle")
 
 
 def server_readme(version: str, flavor: Flavor) -> str:
     """The operator note in the server bundle: what it is for and where it is installed from."""
     preset = MARKETS[flavor.market]
     features = ", ".join(f"{name} {'on' if value else 'off'}" for name, value in flavor.resolved_features.items())
+    lobby = f" ({preset.lobby})" if preset.lobby else ""
+    api = f" ({preset.account_api})" if preset.account_api else ""
+    if flavor.market == "ru":
+        install = ("Install and update them only with ops/vps/ru/ru_host.py ship --package <this file>\n"
+                   f"(ops/vps/ru/README.md). Players download the game packages from {preset.portal}.")
+    else:
+        install = "Follow ops/vps/README.md to install the international lobby and Account API."
     return f"""OMOBA {version} — {flavor.market.upper()} server bundle
 This is not a game package. It holds the {flavor.market.upper()} market's servers, built with
 OMOBA_MARKET={flavor.market} ({features}):
 
-  omoba-server        lobby and match workers ({preset.lobby})
-  omoba-account-api   Account API ({preset.account_api}); `omoba-account-api migrate`
+  omoba-server        lobby and match workers{lobby}
+  omoba-account-api   Account API{api}; `omoba-account-api migrate`
                       applies the database migrations
 
-Install and update them only with ops/vps/ru/ru_host.py ship --package <this file>
-(ops/vps/ru/README.md). Players download the game packages from {preset.portal}.
+{install}
 
 Licenses and attributions: see the legal/ folder and ATTRIBUTION.md.
 """
@@ -1235,7 +1244,7 @@ def stage_server_bundle(stage: Path, version: str, flavor: Flavor, binaries: dic
 
 
 def build_server_bundle(version: str, out: Path, flavor: Flavor) -> Path:
-    """The market's lobby and Account API for its own host (ops/vps/ru/ru_host.py ship)."""
+    """The market's lobby and Account API for its own host (ops/vps/README.md)."""
     require_server_bundle(flavor)
     binaries = linux_release_binaries(flavor, tuple(SERVER_BUNDLE_BINARIES))
     directory = server_dist_dir(out)
@@ -1661,14 +1670,18 @@ def https_digest(url: str, limit: int = MAX_DOWNLOAD_BYTES) -> tuple[str, int]:
 
 
 def publish_to_host(out: Path, packages: list[Path], version: str, market: str, target: str,
-                    run_command=None, digest=https_digest) -> dict:
+                    run_command=None, digest=https_digest, *, package_market: str | None = None) -> dict:
     """Upload the packages to the market's download host, read each back over HTTPS and record
     the verified links in downloads.json. Packages already verified with the same hash are skipped."""
     receipt_path = out / "downloads.json"
     receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+    package_market = package_market or market
+    if any(entry.get("file") != artifact_name(version, platform, "prod", package_market)
+           for platform, entry in receipt.items() if platform in PLATFORMS):
+        raise SystemExit("The download receipt already lists a different client distribution for this version")
     pending = {}
     for path in packages:
-        target_name = next(t for t in PLATFORMS if artifact_name(version, t, "prod", market) == path.name)
+        target_name = next(t for t in PLATFORMS if artifact_name(version, t, "prod", package_market) == path.name)
         entry = receipt.get(target_name)
         if not (entry and entry.get("sha256") == sha256(path) and entry.get("file") == path.name):
             pending[target_name] = path
@@ -1700,15 +1713,43 @@ def publish_to_host(out: Path, packages: list[Path], version: str, market: str, 
     return receipt
 
 
+def unified_mirrors(source: Path, packages: dict[str, Path]) -> dict:
+    """Use the verified international pins for the exact packages copied to Russia."""
+    receipt_path = source / "ipfs.json"
+    if not receipt_path.is_file():
+        raise SystemExit(f"{receipt_path} is missing: publish the unified global packages first")
+    receipt = json.loads(receipt_path.read_text())
+    mirrors = {}
+    for platform, path in packages.items():
+        entry = receipt.get(platform, {})
+        verified_https(entry, platform)
+        if (entry.get("file") != path.name or entry.get("bytes") != path.stat().st_size
+                or entry["sha256"] != sha256(path)):
+            raise SystemExit(f"{platform}: the local unified package differs from the published global package")
+        mirrors[platform] = entry
+    return mirrors
+
+
 def command_publish(args) -> int:
     """Upload every built package to the market's download host (when it has one) and pin it to
     IPFS, re-download each copy and record the verified links."""
     version = workspace_version()
     contour, market = args.contour, getattr(args, "market", "global")
+    reuse = getattr(args, "reuse_unified_client", False) is True
+    if reuse and (contour != "prod" or market != "ru"):
+        raise SystemExit("--reuse-unified-client requires --market ru in the production contour")
     host = market_presets.market(market).downloads if contour == "prod" else None
     out = dist_path(version, args.out, contour, market)
-    packages = [out / artifact_name(version, target, contour, market) for target in PLATFORMS
-                if (out / artifact_name(version, target, contour, market)).is_file()]
+    if reuse:
+        source = dist_path(version, args.out, contour, "global")
+        unified = {platform: path for platform in CATALOG_PLATFORMS
+                   if (path := source / artifact_name(version, platform)).is_file()}
+        if not unified:
+            raise SystemExit(f"No unified client packages found in {source}")
+        packages = list(unified.values())
+    else:
+        packages = [out / artifact_name(version, target, contour, market) for target in PLATFORMS
+                    if (out / artifact_name(version, target, contour, market)).is_file()]
     destination = getattr(args, "rsync_target", None) or os.environ.get(DOWNLOADS_TARGET_ENV)
     if host:
         destination = rsync_target(destination, market)
@@ -1716,11 +1757,20 @@ def command_publish(args) -> int:
         packages = [path for path in packages if not path.name.endswith(".ipa")]
     if args.dry_run:
         plan = {"dry_run": True, "contour": contour, "market": market, "dist": str(out),
-                "would_pin": [str(path) for path in packages]}
+                "would_pin": [] if reuse else [str(path) for path in packages]}
+        if reuse:
+            plan["reuse_unified_client"] = {"dist": str(source), "verified_pins": str(source / "ipfs.json")}
         if host:
             plan["download_host"] = {"rsync": rsync_command(out / ".downloads" / tag_for(version), destination),
                                      "would_verify": [download_url(market, version, path.name) for path in packages]}
         print(json.dumps(plan, indent=2))
+        return 0
+    if reuse:
+        mirrors = unified_mirrors(source, unified)
+        out = dist_dir(version, args.out, contour, market)
+        published = publish_to_host(out, packages, version, market, destination, package_market="global")
+        print(json.dumps(published, indent=2))
+        (out / "ipfs.json").write_text(json.dumps(mirrors, indent=2) + "\n")
         return 0
     token = os.environ.get("PINATA_JWT")
     if not token:
@@ -1775,8 +1825,8 @@ PORTAL_ROUTE_CHECKS = (
 PORTAL_ROUTE_PROBLEMS = {
     "gated": "a key-gated Account API route answered 403 through the portal: the portal does not reach the "
              "Account API (LR-02; ops/vps/ru/README.md#topology)",
-    "open": "the public Account API name passes a portal route; serve only the native routes and health "
-            "(ops/vps/ru/Caddyfile.ru)",
+    "open": "Keep portal-only Account API routes on loopback. The public origin serves the native, "
+            "discovery, payment notification and health routes in ops/vps/ru/Caddyfile.ru.",
 }
 
 
@@ -1789,6 +1839,13 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
     import socket
     import urllib.request
     preset = market_presets.market(market)
+    # Global has no locked client preset. Probe the same public services as
+    # the regional sign-in check without changing how unified clients build.
+    lobby, account_api, portal = preset.lobby, preset.account_api, preset.portal
+    if market == "global":
+        from check_regional_sign_in import ORIGINS
+        lobby = BETA_LOBBY
+        account_api, portal = ORIGINS["production"][market]
     resolve = resolve or (lambda host: sorted({info[4][0] for info in socket.getaddrinfo(host, None)}))
     def default_fetch(url: str) -> int:
         try:
@@ -1798,18 +1855,18 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
             return error.code
     fetch = fetch or default_fetch
     checks = {}
-    if preset.lobby:
-        host = endpoint_host(preset.lobby)
+    if lobby:
+        host = endpoint_host(lobby)
         try:
             checks["lobby_dns"] = {"host": host, "ok": True, "addresses": resolve(host)}
         except OSError as error:
             checks["lobby_dns"] = {"host": host, "ok": False, "error": type(error).__name__}
         # The pre-game exchange every client sends first (scripts/market_probe.py, which the
         # external probe of ops/probe runs every minute).
-        checks["lobby_udp"] = market_probe.lobby_check(preset.lobby, addresses=checks["lobby_dns"].get("addresses", []),
+        checks["lobby_udp"] = market_probe.lobby_check(lobby, addresses=checks["lobby_dns"].get("addresses", []),
                                                        udp=udp, expected=contract)
-    for name, url in (("account_api", preset.account_api and preset.account_api + "/health/ready"),
-                      ("portal", preset.portal and preset.portal + "/")):
+    for name, url in (("account_api", account_api and account_api + "/health/ready"),
+                      ("portal", portal and portal + "/")):
         if not url:
             continue
         try:
@@ -1817,8 +1874,8 @@ def preflight_report(market: str, resolve=None, fetch=None, udp=None, contract: 
             checks[name] = {"url": url, "ok": 200 <= status < 400, "status": status}
         except (OSError, http.client.HTTPException) as error:
             checks[name] = {"url": url, "ok": False, "error": type(error).__name__}
-    if preset.account_api and preset.portal:
-        origins = {"portal": preset.portal, "account_api": preset.account_api}
+    if account_api and portal:
+        origins = {"portal": portal, "account_api": account_api}
         for name, origin, path, expected in PORTAL_ROUTE_CHECKS:
             url = origins[origin] + path
             try:
@@ -2050,8 +2107,52 @@ def command_verify_downloads(args) -> int:
     preset = market_presets.market(args.market)
     if not preset.portal and not args.catalog:
         raise SystemExit(f"the {args.market} market has no portal; pass --catalog <releases.json>")
+    compare = getattr(args, "unified_with", None)
+    if compare and args.market != "ru":
+        raise SystemExit("--unified-with compares the RU catalog with the international catalog")
+    version = args.version or (workspace_version() if compare else None)
+    if version is not None:
+        try:
+            release_order_key(version)
+        except ValueError as error:
+            raise SystemExit(f"--version: {error}") from None
+
+    digest = cache(https_digest)
+
+    def verify_catalog(market, source):
+        error = None
+        try:
+            catalog = load_catalog(source)
+        except (OSError, ValueError, SystemExit) as exc:
+            catalog = {"releases": []}
+            error = str(exc)
+        if version is not None:
+            catalog = {**catalog, "releases": [entry for entry in catalog["releases"]
+                                               if entry.get("version") == version]}
+        report = downloads_report(market, catalog, source, digest)
+        if error is not None:
+            report["catalog_error"] = error
+        return catalog, report
+
     source = args.catalog or preset.portal + "/api/releases"
-    report = downloads_report(args.market, load_catalog(source), source)
+    catalog, report = verify_catalog(args.market, source)
+    if version is not None:
+        report["version"] = version
+    if compare:
+        international, international_report = verify_catalog("global", compare)
+        global_region = market_presets.market("global").region
+        global_packages = {(entry.get("platform"), entry.get("architecture"), entry.get("version")): entry
+                           for entry in international["releases"] if entry.get("region") == global_region
+                           and entry.get("channel") == CATALOG_CHANNEL}
+        differences = []
+        for entry in catalog["releases"]:
+            key = (entry.get("platform"), entry.get("architecture"), entry.get("version"))
+            match = global_packages.get(key)
+            if not match or any(str(entry.get(field)) != str(match.get(field)) for field in ("sha256", "size_bytes")):
+                differences.append({"platform": key[0], "architecture": key[1], "version": key[2]})
+        report["unified_with"] = {"catalog": compare, "differences": differences,
+                                  "international": international_report}
+        report["ready"] = report["ready"] and international_report["ready"] and not differences
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if report["ready"] else 1
 
@@ -2167,6 +2268,8 @@ def main(argv=None) -> int:
                                                      "mirror) and check host, region, status, SHA-256 and size")
     verify.add_argument("--market", choices=tuple(MARKETS), default="ru")
     verify.add_argument("--catalog", help="releases.json or an https:// URL (default: <portal>/api/releases)")
+    verify.add_argument("--unified-with", help="require identical player packages in this international catalog")
+    verify.add_argument("--version", help="verify this release version (defaults to the workspace version with --unified-with)")
     build = sub.add_parser("build", help="build platform packages into dist/v<version>/")
     build.add_argument("platform", choices=PLATFORMS + (SERVER_TARGET, "all"),
                        help="a player platform, `server` (a market's own servers, LR-22) or all")
@@ -2194,6 +2297,8 @@ def main(argv=None) -> int:
     publish.add_argument("--rsync-target", help="[user@]host:/folder of the market's download host "
                                                 f"(default: ${DOWNLOADS_TARGET_ENV}); markets with one only")
     publish.add_argument("--dry-run", action="store_true", help="list the uploads and pins; contact nothing")
+    publish.add_argument("--reuse-unified-client", action="store_true",
+                         help="for production RU, copy the exact global player packages and reuse their verified pins")
     draft = sub.add_parser("draft", help="create or update a DRAFT GitHub release with dist/ files")
     draft.add_argument("--tag", help="release tag (dev contour: required, v<version>-dev.N)")
     draft.add_argument("--target", help="commit/branch the new tag points at (default: main; dev contour: dev)")

@@ -277,8 +277,7 @@ async fn ready_retention_schema12_upgrade_preserves_live_membership_and_discipli
         .await
         .unwrap();
     assert!(penalty.is_some());
-    sqlx::raw_sql("DROP FUNCTION career_prune_closed_ready(integer); DROP INDEX career_ready_expiry,career_ready_retention; DELETE FROM career_schema_version WHERE version=13;")
-        .execute(&f.store.pool).await.unwrap();
+    revert_to_schema_12(&f).await;
     assert!(
         CareerStore::runtime_from_pool(f.store.pool.clone())
             .await
@@ -783,8 +782,7 @@ async fn ready_ownership_invalid_answers_and_schema_upgrade_preserve_discipline(
         .record_queue_dodge(&"f".repeat(32), &a.profile_id, at)
         .await
         .unwrap();
-    sqlx::raw_sql("DROP FUNCTION career_prune_closed_ready(integer); DROP TABLE career_ready_claims,career_ready_members,career_ready_checks; DELETE FROM career_schema_version WHERE version>=12;")
-        .execute(&f.store.pool).await.unwrap();
+    revert_to_schema_11(&f).await;
     assert!(
         CareerStore::runtime_from_pool(f.store.pool.clone())
             .await

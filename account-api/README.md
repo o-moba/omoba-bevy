@@ -6,7 +6,7 @@ The adapter reuses the game friendship transaction and nickname validation rules
 [OpenAPI 3.1](docs/openapi.json) describes the wire contract. Game core schema is
 version 6 (3 = revocable device keys, 4 = admission limits and profile retention, LR-16,
 5 = sanctions, moderation audit and chat switch, LR-15, 6 = the rating ladder index, LR-47);
-portal schema has its own versions 1–7 and 9–11 (8 is reserved for LR-20 feedback) and never
+portal schema has its own versions 1–7 and 9–12 (8 is reserved for LR-20 feedback) and never
 runs Prisma/Drizzle push.
 
 ## Database and migration
@@ -21,7 +21,7 @@ psql "$MIGRATION_DATABASE_URL" -v portal_role=omoba_portal -v game_role=omoba_ga
 ```
 
 The migration command initializes the game’s existing v1 migration when needed,
-then applies portal v1–v7 and v9–v11 under an advisory lock. Repeated execution is safe. Existing
+then applies portal v1–v7 and v9–v12 under an advisory lock. Repeated execution is safe. Existing
 unknown versions fail closed. Runtime startup verifies versions and performs no DDL.
 For game-only initialization, `cargo run -p server --bin migrate-career --locked` uses
 `OMOBA_DATABASE_URL`. This replaces implicit DDL at game-worker startup.
@@ -122,6 +122,78 @@ nonce), reads the account's protection (`status`: unused codes, linked sign-ins,
 active devices) or issues a new set of codes (`rotate`, the same table and the
 same per-profile limit as `POST /v1/me/recovery-codes`). It needs no portal
 session and no schema change. Tests: `tests/recovery_native_postgres.rs`.
+
+## Regional sign-in (portal schema 12)
+
+Run the Account API migrations and reapply `ops/grants.sql` to the portal role.
+Keep the RU and global Account APIs and portal databases separate. Career schema
+14 records the market of the migration binary. Use the RU binary on the existing
+RU database and the global binary on the international database for the first
+upgrade. Runtime roles can read the marker. Both the lobby and Account API
+refuse a database belonging to another region. The game
+uses the corresponding version of the `omoba-web` portal for a signed device
+enrollment. Its public `GET /v1/auth/methods` discloses only the Account API's
+region, registration edition and enabled sign-in methods. Provider exchanges and email-code routes
+stay behind the protected portal ingress. Expose only `GET /v1/auth/region`
+and `GET /v1/auth/methods` in addition to the existing native endpoints and
+public release catalog. The international host can import
+[`Caddyfile.account-global`](../ops/vps/Caddyfile.account-global). Give Caddy
+and the international portal the same dedicated 64-hex `OMOBA_ACCOUNT_INGRESS_KEY`.
+The API itself binds to loopback. Keep that key separate from provider and
+database credentials. The RU portal and API keep their same-host topology.
+
+For IP-based suggestion, set `OMOBA_AUTH_GEOIP_DB` to a maintained GeoIP2
+Country, GeoLite2 Country or [DB-IP Country Lite](https://db-ip.com/db/lite.php)
+`.mmdb` on the Account API hosts. For DB-IP Country Lite, retain the
+[DB-IP attribution](../ATTRIBUTION.md#ip-geolocation-data) and display its link
+on any web page that uses the results. The process reads the file at
+startup. The public TLS proxy must overwrite `X-Real-IP`, with
+`OMOBA_TRUST_LOOPBACK_PROXY=1` on the API. A portal on another host may forward
+a player address only through its authenticated ingress and from a trusted
+edge. The address itself never appears in the discovery response or application
+logs. Missing country data yields no suggestion. Hosted international sign-in
+requires the database and trusted ingress. The international API offers Google
+and email only to a known non-Russian IP, including a check at verification and
+new profile creation. Existing account sessions retain their account region.
+
+- **Russia / VK ID.** Use the existing VK configuration below.
+- **International / Google.** Register a Google web OAuth client with the exact
+  `<portal-origin>/api/auth/google/callback` redirect. Set `OMOBA_GOOGLE_CLIENT_ID`
+  on the portal and both `OMOBA_GOOGLE_CLIENT_ID` and `OMOBA_GOOGLE_CLIENT_SECRET`
+  on the international Account API. Use distinct dev and production registrations.
+- **Email.** Set `OMOBA_SMTP_HOST`, `OMOBA_SMTP_USER`, `OMOBA_SMTP_PASSWORD` and
+  `OMOBA_SMTP_FROM` on the regional Account API. Set `OMOBA_SMTP_PORT` to override
+  port 587. The transport requires STARTTLS. The API sends an eight-digit code
+  with a five-minute lifetime, five attempts and per-IP and per-address limits.
+  It stores keyed hashes of the address and code, and never stores the plaintext
+  address in the identity database.
+
+Set a stable, different `OMOBA_SOCIAL_SECRET` for each regional database. Keep
+the existing secret on a deployment with linked VK accounts. Changing it makes
+existing provider identities inaccessible. Google identities use Google's
+subject identifier, and email identities use the confirmed address. Linking
+uses signed device enrollment, so signing in via a different provider does not
+automatically merge two accounts. Confirm the Russian email setup and hosting
+policy with the release operator before enabling those credentials publicly.
+
+A player who starts from the game can select **Create a new OMOBA account**
+after the browser verifies their provider. The portal creates the profile in the
+selected region, then asks the player to approve the waiting device. The native
+client still proves the enrollment key before it can join that profile. Players
+who already have progress can instead link the verified method to their active
+game profile. A previously registered website identity goes directly to device
+approval without creating a second profile.
+
+After deploying the API and portal in both regions, run
+`python3 scripts/check_regional_sign_in.py --network-region ru` from a Russian
+network and `python3 scripts/check_regional_sign_in.py --network-region global`
+from another network. These checks cover HTTPS, routing, region identity and the
+advertised methods, OAuth authorization redirects and public legal documents.
+Complete one real sign-in per enabled provider on staging from a website-created
+profile and a fresh game installation. Check that the signed device rejoins the
+same profile after a restart, writes go to the right regional database, and the
+other contour refuses those credentials. The public probes use no test accounts
+and cannot verify the registered callback or email delivery credentials.
 
 ## Sign in and website registration with VK ID (portal schema 10)
 
@@ -377,7 +449,7 @@ these capabilities. Old limited sessions are invalidated by the account upgrade.
 
 Portal migration 004 adds owner-scoped private class preferences; 005 adds the
 separate encrypted Ekza library connection. Startup requires exactly the portal
-schema versions this build serves (`PORTAL_SCHEMA`, 1–7 and 9–11) and runs no DDL, so run
+schema versions this build serves (`PORTAL_SCHEMA`, 1–7 and 9–12) and runs no DDL, so run
 `migrate` first. No new browser authorization scopes are
 added: private named builds use the existing personal-settings consent.
 
@@ -412,3 +484,18 @@ cargo test -p omoba-account-api --test class_builds_postgres --test ekza_library
 The fixture helper does not remove clusters or databases. Stop the API with Ctrl-C
 and stop the dedicated cluster explicitly with PostgreSQL's `pg_ctl` when the
 demo no longer needs it. Keep generated fixture secrets and DB files untracked.
+
+### Automatic first launch
+
+Build unified clients with a reviewed HTTPS origin in
+`OMOBA_REGION_DISCOVERY_ORIGIN` for the one anonymous GET. Without an override,
+the existing Russian discovery endpoint sees the source IP. Do not ship a
+unified release before reviewing routing, TLS termination and log retention.
+Serve only /v1/auth/region at the discovery ingress. Configure the same reviewed
+comma-separated ISO alpha-2 list in `OMOBA_AUTH_GLOBAL_COUNTRIES` on discovery
+and international API hosts. The explicit value `ALL_EXCEPT_RU` enables
+the pinned [non-Russian ISO 3166-1 list](src/global_countries.txt) for
+the worldwide test. Unknown addresses stay blocked. This controls routing,
+not legal eligibility. Empty means no international registrations or
+international suggestions. RU remains separate. Never probe both account
+servers with a player's email. Existing installations retain their binding.

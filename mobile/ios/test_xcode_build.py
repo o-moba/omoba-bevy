@@ -227,7 +227,8 @@ class XcodeBridgeTests(unittest.TestCase):
             for key in shell:
                 self.assertNotIn(key, prod_env)
             info = plistlib.loads((root/'derived/Omoba-Info.plist').read_bytes())
-            self.assertEqual(info['CFBundleDisplayName'], 'Omoba Beta')
+            self.assertEqual((info['CFBundleIdentifier'], info['CFBundleDisplayName'], info['CFBundleName']),
+                             ('space.ekza.omoba.beta', 'OMOBA', 'OMOBA'))
 
     def test_rejects_simulator_and_non_arm64(self):
         for field, value in [('PLATFORM_NAME','iphonesimulator'), ('ARCHS','arm64 x86_64')]:

@@ -31,7 +31,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from contours import ACCOUNT_API_ENV, CONTOURS, MOBILE, PORTAL_ORIGIN_ENV, SERVER_DEFAULT_ENV, compile_defaults
-from markets import MARKET_ENV, MARKETS, market as market_preset
+from markets import MARKET_ENV, MARKETS, market as market_preset, registration_defaults
 from package_licenses import add_legal_notices_to_zip, collect_legal_notices
 
 PRODUCTION_PACKAGE = 'package="space.ekza.omoba.beta"'
@@ -77,21 +77,36 @@ def resource_dir(contour: str = "prod") -> Path:
     return Path(__file__).with_name(MOBILE[contour].android_res)
 
 
-def apk_name(version: str, abi_tag: str, contour: str = "prod", market: str = "global") -> str:
+def apk_name(version: str, abi_tag: str, contour: str = "prod", market: str = "global",
+             channel: str = "direct") -> str:
     """The signed APK; a dev or market APK never overwrites a production one in --output."""
     label = version + market_preset(market).label + ("-dev" if contour == "dev" else "")
-    return f"omoba-{label}-android-{abi_tag}-debug.apk"
+    distribution = "-rustore" if channel == "rustore" else ""
+    return f"omoba-{label}{distribution}-android-{abi_tag}-debug.apk"
 
 
-def contour_env(env: dict, contour: str, server: str | None, market: str = "global") -> dict:
+def distribution_market(contour: str, server: str | None, market: str | None, channel: str) -> str:
+    if channel != "rustore":
+        return market or "global"
+    if contour != "prod" or server is not None or market not in (None, "ru"):
+        raise ValueError("RuStore requires the production Russian market and its standard lobby")
+    return "ru"
+
+
+def contour_env(env: dict, contour: str, server: str | None, market: str = "global",
+                channel: str = "direct") -> dict:
     """Cargo's environment: no compile-time default from the shell, then the
     contour's (production: only --server; dev: its lobby, registry, passport, folder)
     and the market's (OMOBA_MARKET; production: its lobby, Account API and portal).
     Feature overrides (OMOBA_FEATURE_*) come only from scripts/release.py."""
+    market = distribution_market(contour, server, market, channel)
     preset = market_preset(market)
+    env.pop("OMOBA_CHANNEL", None)
+    if channel == "rustore":
+        env["OMOBA_CHANNEL"] = channel
     if env.get(MARKET_ENV, "") not in ("", market if market != "global" else ""):
         raise RuntimeError(f"{MARKET_ENV}={env[MARKET_ENV]} does not match --market {market}")
-    if contour == "dev":
+    if contour == "dev" or channel == "rustore":
         for key in [key for key in env if key.startswith("OMOBA_DEFAULT_") or key == "EKZA_DEV_HTTP_HOST"]:
             del env[key]
     else:
@@ -105,7 +120,13 @@ def contour_env(env: dict, contour: str, server: str | None, market: str = "glob
             env[SERVER_DEFAULT_ENV] = server or preset.lobby
             env.setdefault(ACCOUNT_API_ENV, preset.account_api)
             env.setdefault(PORTAL_ORIGIN_ENV, preset.portal)
-    return env
+            if channel == "rustore":
+                env[ACCOUNT_API_ENV] = preset.account_api
+                env[PORTAL_ORIGIN_ENV] = preset.portal
+                env["OMOBA_FEATURE_SUPPORTER"] = "off"
+                env["OMOBA_FEATURE_VK_SIGN_IN"] = "on"
+                env["OMOBA_FEATURE_EKZA"] = "off"
+    return registration_defaults(env, market, contour == "dev")
 
 
 def run(command, *, env=None):
@@ -136,8 +157,10 @@ def main():
     parser.add_argument("--server", help="optional host:port compiled as the lobby (dev: replaces lobby.dev.omoba.io:4100)")
     parser.add_argument("--contour", choices=CONTOURS, default="prod",
                         help="prod (default, space.ekza.omoba.beta) or dev (the OMOBA Dev app, space.ekza.omoba.dev)")
-    parser.add_argument("--market", choices=tuple(MARKETS), default="global",
+    parser.add_argument("--market", choices=tuple(MARKETS),
                         help="global (default) or a market's own app, e.g. ru (space.ekza.omoba.ru)")
+    parser.add_argument("--channel", choices=("direct", "rustore"), default="direct",
+                        help="RuStore builds use the locked Russian production market")
     parser.add_argument("--version-code", type=int, default=1)
     parser.add_argument("--universal", action="store_true",
                          help="build all supported ABIs (arm64-v8a, armeabi-v7a, x86_64) into one APK "
@@ -146,6 +169,10 @@ def main():
     args = parser.parse_args()
     if args.version_code < 1:
         parser.error("--version-code must be positive")
+    try:
+        args.market = distribution_market(args.contour, args.server, args.market, args.channel)
+    except ValueError as error:
+        parser.error(str(error))
     abis = list(ABIS) if args.universal else [DEFAULT_ABI]
     legal_notices = None if args.check else collect_legal_notices(ROOT)
     sdk = args.sdk.expanduser().resolve() if args.sdk else None
@@ -247,7 +274,7 @@ def main():
             "-C", "link-arg=-Wl,--no-undefined",
             "-C", "link-arg=-lc++abi",
         ])
-        contour_env(env, args.contour, args.server, args.market)
+        contour_env(env, args.contour, args.server, args.market, args.channel)
         run([tools["cargo"], "rustc", "--locked", "-p", "client", "--lib", "--target", rust_target,
              "--crate-type", "cdylib"], env=env)
         library = out / f"cargo/{rust_target}/debug/libclient.so"
@@ -263,7 +290,7 @@ def main():
     manifest = out / "AndroidManifest.xml"
     manifest.write_text(manifest_text)
     unaligned = out / "omoba-unaligned.apk"
-    unsigned = out / "omoba-unsigned.apk"
+    unsigned = out / ("omoba-rustore-unsigned.apk" if args.channel == "rustore" else "omoba-unsigned.apk")
     compiled_resources = out / "compiled-res.zip"
     run([paths["aapt2"], "compile", "--dir", resource_dir(args.contour), "-o", compiled_resources])
     run([paths["aapt2"], "link", "-I", android_jar, "--manifest", manifest,
@@ -284,7 +311,7 @@ def main():
                  "-storepass", "android", "-keypass", "android", "-alias", "androiddebugkey",
                  "-keyalg", "RSA", "-keysize", "2048", "-validity", "3650",
                  "-dname", "CN=Omoba Local Debug,O=Development,C=US"])
-        artifact = out / apk_name(version, abi_tag, args.contour, args.market)
+        artifact = out / apk_name(version, abi_tag, args.contour, args.market, args.channel)
         run([paths["apksigner"], "sign", "--ks", keystore, "--ks-key-alias", "androiddebugkey",
              "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", artifact, unsigned])
         run([paths["apksigner"], "verify", "--verbose", artifact])

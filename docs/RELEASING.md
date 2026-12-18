@@ -45,6 +45,37 @@ release-ru`) go to the RU host first: `make release-ru-publish` uploads them to
 `releases.json` with the status «Открытая бета»; `make release-ru-verify-downloads`
 checks what the RU portal lists ([RU downloads](../ops/vps/ru/README.md#downloads), LR-23).
 
+### One player client for Russia and the international market
+
+Build the production player packages once with `--market global`. Each package
+lets the player choose the account region on first launch. Both portals can
+distribute that same package. Build and deploy the lobby and Account API
+separately for each market using their own PostgreSQL databases.
+
+```sh
+python3 scripts/release.py build linux --market global
+python3 scripts/release.py build server --market ru
+python3 scripts/release.py build server --market global
+python3 scripts/release.py publish --market global
+python3 scripts/release.py publish --market ru --reuse-unified-client --rsync-target vds-ru:/opt/omoba-ru/downloads
+python3 scripts/release.py catalog --market global
+python3 scripts/release.py catalog --market ru
+python3 scripts/release.py verify-downloads --market ru --unified-with https://app.omoba.io/api/releases
+```
+
+The Linux command is an example. Build the platforms announced for the release
+before publishing. The RU upload reads the local global packages, verifies them
+against the international IPFS receipts, reads the RU download back over HTTPS,
+and records the same bytes and checksum in both catalogs. The RU public source
+tag must identify the same source revision as the unified client. Install each
+catalog on its own Account API before running `verify-downloads`. With
+`--unified-with` it checks the workspace release version in both catalogs and
+requires the platforms configured for each market. Use `--version` to check a
+different release explicitly. Steam and app stores use their own
+delivery channels. An existing Android RU APK with a different application ID
+is a separate installation. The existing RU account can be restored by signing
+in to its own region from the universal Android build.
+
 One-time setup on the Mac:
 
 ```sh
@@ -155,6 +186,11 @@ for the owner.
    variable `OMOBA_RELEASE_SERVER` for CI, or leave it empty (the public lobby).
    Production clients have no in-game server selection
    ([connection profiles](connection-profiles.md)).
+   For unified desktop and Android account sign-in, set repository variables
+   `OMOBA_RELEASE_DISCOVERY_ORIGIN` and `OMOBA_RELEASE_GLOBAL_LEGAL_VERSION`.
+   Use the same values in local release builds. Check the [registration rollout](registration.md)
+   before distributing a package. A successful build alone cannot confirm
+   which documents or providers the live services offer.
 4. **Desktop + Android:** push the tag (or run the workflow by hand):
 
    ```sh
@@ -169,8 +205,10 @@ for the owner.
    add the processed build to your tester group.
 6. Optional local extras: `make release-mac` / `make release-ios` and
    `make release-draft` upload local packages into the same draft (`--clobber`).
-7. Review the draft on GitHub, download one package per platform, smoke it,
-   then publish: `gh release edit v0.24.0 --draft=false`.
+7. Preview the draft on GitHub. Write the title, release notes, download instructions
+   and public test results in English. Check generated text and links too.
+   Download and smoke-test one package per platform. When the release is
+   approved, publish it with `gh release edit v0.24.0 --draft=false`.
 
 ## DEV-contour tester builds
 

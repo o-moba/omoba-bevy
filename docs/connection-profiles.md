@@ -1,13 +1,14 @@
 # Account regions, connection profiles and the OMOBA Dev app
 
-The player chooses an account region on first launch, before regional network
-traffic. Returning installations restore the authenticated account binding (or a
-single existing regional identity) automatically. Home, Party and phone controls
-show no IP, port, server field or Dev/Local/Custom selector in either contour.
-Settings → Account region is available outside an active match or purchase; it
-preserves both profiles and requires a cold restart. The restart card blocks all
-regional traffic. Desktop Restart starts a new process and exits the old one;
-phones must close and reopen the app.
+Returning installations restore a remembered account region or a single
+existing regional identity. A new unified installation makes one credential-free
+HTTPS request to the configured discovery origin. This service sees the IP.
+The trusted ingress replaces X-Real-IP. The response is ru, global or null.
+Only listed international countries get global. An inconclusive response
+keeps regional services closed and offers a retry. The player can review
+the result and the terms, change the language or stop and request help.
+There is no region selector in the game. Existing pending changes still load
+on restart. A travel or network change never migrates an account.
 
 `shared/src/region.rs` owns the endpoint sets. A process binds exactly once.
 `client/src/account_region.rs` stores bounded, private device metadata in
@@ -47,6 +48,13 @@ its registry/passport to closed loopback. Existing raw-profile resolver helpers
 remain internal for tooling/tests; saved `connection_profile.json` cannot reroute a
 player installation.
 
+A desktop sign-in rehearsal can set `GAME_SERVER_ADDR` to a numeric loopback
+socket and set `OMOBA_ACCOUNT_API_URL` and `OMOBA_PORTAL_ORIGIN` to the loopback
+regional services, with `OMOBA_ALLOW_INSECURE_LOCAL=1`. Use a fresh
+`OMOBA_CLIENT_CONFIG_DIR` and a matching client build (locked RU or unified loopback Global). The
+native sign-in menu reads `/api/auth/methods` from that region's portal, which
+checks both the Account API and the portal's provider configuration.
+
 `OMOBA_MARKET=ru` remains a locked RU client/server/API packaging option. Default
 clients register the union of regional plugins and gate integrations at runtime.
 Account API device replies include `account_region`; native clients reject a
@@ -59,6 +67,33 @@ Focused QA: a dev-contour native client with `OMOBA_ACCOUNT_REGION_QA=<output>`,
 late identity initialization and a blocked cold switch at 852×393. It writes two
 screenshots and a JSON result. This is a desktop phone preview, not a physical
 phone test.
+
+## First account sign-in
+
+After the region and its documents are confirmed, the client asks that region's
+Account API for the sign-in methods it has configured. Russia offers VK ID and
+email. International offers Google and email. The client also checks the region
+in the response. On a new installation it opens the sign-in prompt when at least
+one method is available. The same buttons are in Profile and Devices. The
+player can dismiss the prompt and play without signing in to a browser account.
+
+The system browser verifies the identity and the game confirms the operation
+with the existing signed device enrollment. A new identity can link to the
+current game profile. An existing identity can restore its own regional
+profile. The account services use separate data stores. Configure the regional
+services and ingress as described in [Account API](../account-api/README.md).
+
+Both player portals link to the other region from the login screen. The
+international portal suggests Russia when its Account API identifies a Russian
+IP and offers no international sign-in methods. A device approval stays in the
+region where the game started it. To switch, select the other region in the game
+and start a new sign-in there.
+
+For a single public app per platform, use the default client market (`global`),
+which contains both account regions. Build the servers, Account API, and portal
+for their own market. `OMOBA_MARKET=ru` on the client is the locked RU package
+and does not expose the region selector. Production and dev remain separate
+contours of the same two-region client.
 
 ## Building and releasing the dev app
 

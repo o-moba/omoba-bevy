@@ -768,18 +768,35 @@ def env_problems(kind: str, text: str, example: str, expected_ip: str | None = N
     if any(token in (text or "").lower() for token in FORBIDDEN_TOKENS):
         problems.append("mentions hosted Supabase or the production project")
     if kind == "account-api":
-        problems += yookassa_problems(values)
+        problems += yookassa_problems(values) + regional_sign_in_problems(values)
     warnings += [f"{key} is not in {ENV_EXAMPLES[kind]}" for key in values
                  if key not in wanted and not optional_setting(kind, key)]
     return problems, warnings
 
 
 def optional_setting(kind: str, key: str) -> bool:
-    """A documented setting an env file may add (README.md, "Admission limits", LR-16;
-    "YooKassa", LR-67)."""
+    """A documented setting an env file may add to the bootstrap defaults."""
     if kind == "account-api":
-        return key in YOOKASSA_KEYS
+        return key in YOOKASSA_KEYS or key in REGIONAL_SIGN_IN_KEYS
     return kind == "lobby" and (key.startswith("OMOBA_LIMIT_") or key == "OMOBA_PROFILE_RETENTION_DAYS")
+
+
+SMTP_KEYS = ("OMOBA_SMTP_HOST", "OMOBA_SMTP_USER", "OMOBA_SMTP_PASSWORD", "OMOBA_SMTP_FROM")
+REGIONAL_SIGN_IN_KEYS = (*SMTP_KEYS, "OMOBA_SMTP_PORT", "OMOBA_AUTH_GEOIP_DB", "OMOBA_AUTH_GLOBAL_COUNTRIES")
+
+
+def regional_sign_in_problems(values: dict) -> list[str]:
+    """Catch incomplete email settings before a restart. Report setting names only."""
+    problems = [f"{key} is still a placeholder" for key in REGIONAL_SIGN_IN_KEYS
+                if PLACEHOLDER in values.get(key, "")]
+    if any(values.get(key) for key in SMTP_KEYS):
+        missing = [key for key in SMTP_KEYS if not values.get(key)]
+        if missing:
+            problems.append("Email sign-in needs " + ", ".join(missing) + " too (all four or none)")
+        port = values.get("OMOBA_SMTP_PORT", "587")
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            problems.append("OMOBA_SMTP_PORT must be a TCP port from 1 to 65535")
+    return problems
 
 
 # The optional YooKassa shop of the Account API (LR-67, README.md "YooKassa"): the first
@@ -2383,6 +2400,51 @@ class Host:
             problems.append(f"{unit_path('portal')} is not installed (bootstrap)")
         return problems
 
+    def ingress_preflight(self, payload: dict) -> dict:
+        self.guard_identity(payload)
+        names = self.payload_names(payload)
+        self.payload_examples(payload)
+        problems, _ = self.env_report(payload)
+        settings, _ = parse_env(self.env_text("account-api") or "")
+        missing = [key for key in (*SMTP_KEYS, "OMOBA_AUTH_GEOIP_DB") if not settings.get(key)]
+        if missing:
+            problems.append("regional sign-in needs " + ", ".join(missing) + " in account-api.env")
+        geoip = settings.get("OMOBA_AUTH_GEOIP_DB")
+        if geoip and (not os.path.isabs(geoip) or not os.path.isfile(self.p(geoip))):
+            problems.append("OMOBA_AUTH_GEOIP_DB must name a Country database file on this host")
+        current = self.read(CADDYFILE)
+        desired = payload.get("caddyfile")
+        current_sha = sha256_file(self.p(CADDYFILE)) if current is not None else None
+        if current is None or not self.active("caddy"):
+            problems.append("Caddy must already serve the RU host (bootstrap or migrate the legacy ingress first)")
+        elif current != desired and current_sha != payload.get("previous_sha256"):
+            problems.append(f"current Caddyfile differs; confirm its SHA-256 {current_sha} before replacing it")
+        if not isinstance(desired, str) or any(not caddy_site(desired, names[key]) for key in ("account_api", "portal")):
+            problems.append("the candidate Caddyfile lacks the RU sites")
+        elif not problems and self.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", "/dev/stdin"],
+                                       input=desired, check=False).returncode:
+            problems.append("caddy adapt refused the candidate RU Caddyfile")
+        return {"ok": not problems, "problems": problems, "caddyfile_sha256": current_sha}
+
+    def activate_ingress(self, payload: dict) -> dict:
+        preflight = self.ingress_preflight(payload)
+        if not preflight["ok"]:
+            raise Refused("; ".join(preflight["problems"]))
+        if not self.portal_answers() or self.fetch("http://%s:%d/health/ready" % ACCOUNT_API_ADDR) != 200:
+            raise Refused("the RU portal and Account API must both answer on loopback before updating Caddy")
+        previous = self.read(CADDYFILE)
+        self.mutating = True
+        try:
+            changed = self.ensure_caddy(payload["caddyfile"])
+        except (OSError, SystemExit):
+            if self.read(CADDYFILE) != previous:
+                self._write(CADDYFILE, previous, 0o644)
+                self.command("systemctl", "reload", "caddy")
+            raise
+        if changed:
+            self._record({"mode": "ingress", "kind": "caddy", "previous_sha256": preflight["caddyfile_sha256"]})
+        return {"status": "DEPLOYED" if changed else "UNCHANGED", "done": changed}
+
     def ship_preflight(self, payload: dict) -> dict:
         kind = payload.get("kind")
         self.guard_identity(payload)
@@ -2394,6 +2456,7 @@ class Host:
             directory = f"{RELEASES}/{release}"
             current = self.current(CURRENT, RELEASES)
             would = [f"{'verify staged' if os.path.isdir(self.p(directory)) else 'stage'} {directory}"]
+            would.append("stop the lobby, recheck match workers, then stop Account API writers")
             if payload.get("grants"):
                 if self.schema_ready():
                     problems += self.backup_blockers(payload)
@@ -2505,11 +2568,12 @@ class Host:
             raise SystemExit(f"systemd-analyze verify {UNIT_FILES[kind]}: {(result.stderr or result.stdout).strip()}")
 
     def server_answers(self, directory: str) -> bool:
-        lobby = unit_name("lobby")
-        pid = self.main_pid(lobby)
-        return self.active(lobby) and self.active(unit_name("account-api")) and pid > 0 and \
-            self.exe(pid) == os.path.realpath(self.p(directory + "/omoba-server")) and \
-            ("0.0.0.0", LOBBY_PORT) in self.listeners("udp") and \
+        for kind, binary in (("lobby", "omoba-server"), ("account-api", "omoba-account-api")):
+            unit = unit_name(kind)
+            pid = self.main_pid(unit)
+            if not self.active(unit) or pid <= 0 or self.exe(pid) != os.path.realpath(self.p(f"{directory}/{binary}")):
+                return False
+        return ("0.0.0.0", LOBBY_PORT) in self.listeners("udp") and \
             self.fetch("http://%s:%d/health/ready" % ACCOUNT_API_ADDR) == 200
 
     def portal_answers(self) -> bool:
@@ -2545,21 +2609,27 @@ class Host:
                 (grants is None or self.schema_ready()):
             return {"status": "UNCHANGED", "mode": mode, "release": release}
         self.guard_no_matches()
+        needs_backup = grants is not None and self.schema_ready()
+        if needs_backup:
+            blockers = self.backup_blockers(payload)
+            if blockers:
+                raise Refused("; ".join(blockers))
+        backup = None
         database = None
-        if grants is not None:
-            backup = None
-            if self.schema_ready():
-                blockers = self.backup_blockers(payload)
-                if blockers:
-                    raise Refused("; ".join(blockers))
-                backup = self.pre_migration_backup(release, bool(payload.get("local_backup_only")))
-            self.migrate(directory, grants)
-            database = {"migrated": True, "backup": backup}
         was_active = {kind: self.active(unit_name(kind)) for kind in SERVER_KINDS}
-        for kind in SERVER_KINDS:
-            if was_active[kind]:
-                self.command("systemctl", "stop", unit_name(kind))
         try:
+            if was_active["lobby"]:
+                self.command("systemctl", "stop", unit_name("lobby"))
+            # The lobby only stops its main process. Recheck so a match created
+            # between the first check and shutdown can finish on the old release.
+            self.guard_no_matches()
+            if was_active["account-api"]:
+                self.command("systemctl", "stop", unit_name("account-api"))
+            if grants is not None:
+                if needs_backup:
+                    backup = self.pre_migration_backup(release, bool(payload.get("local_backup_only")))
+                self.migrate(directory, grants)
+                database = {"migrated": True, "backup": backup}
             self._point(CURRENT, f"releases/{release}")
             for kind in changed:
                 self._write(unit_path(kind), units[kind], 0o644)
@@ -2574,7 +2644,9 @@ class Host:
                                  "(/health/ready) did not come up")
         except BaseException as error:
             rolled = self._rollback_server(previous, old_units, changed, was_active)
-            raise SystemExit(f"{mode} of {release} failed ({error}); {rolled}") from error
+            dump = (backup or {}).get("rollback_dump")
+            recovery = f"; pre-migration rollback dump: {dump}" if dump else ""
+            raise SystemExit(f"{mode} of {release} failed ({error}); {rolled}{recovery}") from error
         record = {"mode": mode, "kind": "server", "release": release, "previous": previous,
                   "sha256": files["omoba-server"], "account_api_sha256": files["omoba-account-api"],
                   "units_changed": changed, "database": database}
@@ -2599,7 +2671,9 @@ class Host:
         for kind in SERVER_KINDS:
             if was_active[kind]:
                 self.run(["systemctl", "start", unit_name(kind)], check=False)
-        return f"ROLLED_BACK to {previous}"
+        if all(was_active.values()) and self._wait(lambda: self.server_answers(f"{RELEASES}/{previous}"), 20):
+            return f"ROLLED_BACK to {previous}"
+        return f"restored the release pointer to {previous}, but the previous services did not become ready"
 
     def _install_portal_release(self, payload: dict, release: str) -> None:
         directory = f"{PORTAL_RELEASES}/{release}"
@@ -2774,7 +2848,7 @@ def decode_payload(raw: str) -> dict:
     return json.loads(data)
 
 
-REMOTE_MODES = ("status", "preflight", "bootstrap", "stage", "activate", "rollback", "boot-id")
+REMOTE_MODES = ("status", "preflight", "bootstrap", "stage", "activate", "rollback", "ingress", "boot-id")
 
 
 def remote_main(argv: list) -> int:
@@ -2791,7 +2865,12 @@ def remote_main(argv: list) -> int:
     elif mode == "status":
         result = host.status(payload)
     elif mode == "preflight":
-        result = host.bootstrap_preflight(payload) if payload.get("kind") == "bootstrap" else host.ship_preflight(payload)
+        if payload.get("kind") == "bootstrap":
+            result = host.bootstrap_preflight(payload)
+        elif payload.get("kind") == "ingress":
+            result = host.ingress_preflight(payload)
+        else:
+            result = host.ship_preflight(payload)
     else:
         import fcntl
         with open(host.p(LOCK), "a") as lock:
@@ -2805,6 +2884,8 @@ def remote_main(argv: list) -> int:
                 result = host.stage(payload)
             elif mode == "rollback":
                 result = host.rollback(payload)
+            elif mode == "ingress":
+                result = host.activate_ingress(payload)
             elif payload.get("kind") == "portal":
                 result = host.activate_portal(payload)
             else:
@@ -3056,8 +3137,15 @@ def base_payload(target: dict, files: dict) -> dict:
             "backup_kit_z": files["backup_kit_z"], "monitor_kit_z": files["monitor_kit_z"]}
 
 
+DEPLOY_SSH_OPTIONS = [
+    "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+    "-o", "UpdateHostKeys=no", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
+    "-o", "PermitLocalCommand=no", "-o", "ControlPath=none",
+]
+
+
 def ssh_remote(alias: str, mode: str, payload: dict | None = None, check: bool = True):
-    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, "python3", "-", "remote", mode]
+    command = ["ssh", *DEPLOY_SSH_OPTIONS, alias, "python3", "-", "remote", mode]
     if payload is not None:
         command.append(encode_payload(payload))
     result = subprocess.run(command, input=Path(__file__).read_bytes(), capture_output=True)
@@ -3073,7 +3161,7 @@ def upload(alias: str, targets, allowed: dict) -> None:
         source = allowed.get(target)
         if source is None:
             raise Refused(f"the host asked for an unexpected upload {target!r}")
-        subprocess.run(["scp", "-q", "-o", "BatchMode=yes", str(source), f"{alias}:{target}"], check=True)
+        subprocess.run(["scp", "-q", *DEPLOY_SSH_OPTIONS, str(source), f"{alias}:{target}"], check=True)
 
 
 def source_revision(explicit: str | None, version: str) -> str:
@@ -3232,6 +3320,21 @@ def command_ship(args) -> int:
     return plan_or_run(args, target, payload, plan, apply)
 
 
+def command_ingress(args) -> int:
+    if args.previous_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.previous_sha256):
+        raise Refused("--previous-sha256 must be a lowercase SHA-256")
+    target = resolve_target(args, need_ip=args.check or args.apply)
+    payload = {**base_payload(target, kit()), "kind": "ingress", "previous_sha256": args.previous_sha256}
+    plan = {"steps": ["check the active RU Caddy installation and sign-in dependencies",
+                      "validate and reload the RU Caddy configuration after the two app services answer"]}
+
+    def apply():
+        print(ssh_remote(target["alias"], "ingress", payload))
+        return 0
+
+    return plan_or_run(args, target, payload, plan, apply)
+
+
 def command_portal_bundle(args) -> int:
     """Pack an omoba-web standalone build (already built with the RU env) for ship-portal."""
     web = Path(args.web).resolve()
@@ -3353,7 +3456,7 @@ def command_downloads(args, run=subprocess.run) -> int:
     host as root, read-only, and prints totals only (no address leaves the host)."""
     target = resolve_target(args, need_ip=True)
     profile = markets_module().market(MARKET)
-    counter = ["count", "--log", DOWNLOAD_LOG, "--prefix", ru_downloads_path(), "--label", profile.label]
+    counter = ["count", "--log", DOWNLOAD_LOG, "--prefix", ru_downloads_path(), f"--label={profile.label}"]
     for flag in ("since", "until"):
         value = getattr(args, flag, None)
         if value is not None:
@@ -3458,6 +3561,8 @@ def main(argv=None) -> int:
     rollback.add_argument("--kind", required=True, choices=("server", "portal"))
     rollback.add_argument("--release", required=True)
     status = sub.add_parser("status", help="read-only check of the whole RU host")
+    ingress = sub.add_parser("ingress", help="update only the existing RU Caddy ingress")
+    ingress.add_argument("--previous-sha256", help="the expected SHA-256 if the existing Caddyfile will change")
     reboot = sub.add_parser("reboot-check", help="reboot the RU host and verify everything comes back")
     reboot.add_argument("--apply", action="store_true", help="really reboot (default: status and plan only)")
     reboot.add_argument("--boot-timeout", type=int, default=600)
@@ -3472,18 +3577,19 @@ def main(argv=None) -> int:
                                                  "the download path (read-only; totals only)")
     downloads.add_argument("--since", help="first UTC day counted, YYYY-MM-DD")
     downloads.add_argument("--until", help="last UTC day counted, YYYY-MM-DD")
-    for command in (bootstrap, ship, portal, rollback, status, reboot, escrow, downloads):
+    for command in (bootstrap, ship, portal, rollback, ingress, status, reboot, escrow, downloads):
         command.add_argument("--host", help=f"ssh alias of the RU VPS (default: ${HOST_ENV} or {DEFAULT_HOST})")
         command.add_argument("--ip", help=f"RU VPS IPv4 the alias must connect to (default: ${IP_ENV})")
         command.add_argument("--behind-nat", action="store_true",
                              help="the RU address is the provider's NAT, not on a local interface")
-    for command in (bootstrap, ship, portal, rollback):
+    for command in (bootstrap, ship, portal, rollback, ingress):
         mode = command.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="run the read-only host preflight only")
         mode.add_argument("--apply", action="store_true", help="change the host")
     args = parser.parse_args(argv)
     return {"bootstrap": command_bootstrap, "ship": command_ship, "portal-bundle": command_portal_bundle,
-            "ship-portal": command_ship_portal, "rollback": command_rollback, "status": command_status,
+            "ship-portal": command_ship_portal, "rollback": command_rollback, "ingress": command_ingress,
+            "status": command_status,
             "reboot-check": command_reboot_check, "names": command_names,
             "escrow": command_escrow, "downloads": command_downloads}[args.command](args)
 

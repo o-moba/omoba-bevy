@@ -1,0 +1,30 @@
+# International Account API. Supply private runtime settings through the env file.
+[Unit]
+Description=OMOBA international Account API
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=omoba-account
+Group=omoba-account
+EnvironmentFile=/opt/omoba/account-api.env
+ExecStart=/opt/omoba/current/omoba-account-api
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -363,7 +363,7 @@ async fn runtime_roles_can_play_and_read_but_cannot_roll_over_or_archive() {
         CREATE ROLE {game_role} NOLOGIN;
         CREATE ROLE {portal_role} NOLOGIN;
         GRANT USAGE ON SCHEMA {schema} TO {game_role},{portal_role};
-        GRANT SELECT ON career_schema_version,career_profiles TO {game_role},{portal_role};
+        GRANT SELECT ON career_schema_version,career_account_region,career_profiles TO {game_role},{portal_role};
         GRANT SELECT,INSERT,UPDATE,DELETE ON career_profiles,career_matches,career_participants,career_active_profiles,career_friendships,career_presence TO {game_role};
         GRANT SELECT,INSERT(public_key,profile_id) ON career_keys TO {game_role};
         GRANT SELECT,INSERT ON career_abandon_events TO {game_role};
@@ -474,6 +474,8 @@ async fn runtime_roles_can_play_and_read_but_cannot_roll_over_or_archive() {
             );
         }
         for sql in [
+            "UPDATE career_account_region SET region='global' WHERE false",
+            "DELETE FROM career_account_region WHERE false",
             "UPDATE career_ranked_seasons SET closed_at_ms=ends_at_ms WHERE false",
             "INSERT INTO career_ranked_archives(season_id,profile_id,rating,rated_matches,wins,losses,completed_matches) SELECT 1,repeat('f',64),1000,1,0,1,1 WHERE false",
             "INSERT INTO career_ranked_closures(season_id,next_season_id,closed_at_ms,archived_profiles,awarded_badges) SELECT 1,2,0,0,0 WHERE false",

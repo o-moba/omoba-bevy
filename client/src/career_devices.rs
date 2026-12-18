@@ -14,6 +14,7 @@ use omoba_passport::device_account::DeviceAccountApi;
 use shared::device_account::{
     DeviceAction, DeviceEnrollment, DeviceEnrollmentStatus, SignedDeviceEnrollment,
 };
+use shared::region::SignInMethod;
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -36,13 +37,18 @@ pub(super) fn vk_button_visible(features: shared::market::Features) -> bool {
 pub(super) struct DeviceState {
     pub enrollment: Option<DeviceEnrollment>,
     pub status: Option<DeviceEnrollmentStatus>,
+    // The local input buffer is cleared after submission, closing or switching modes.
     pub recovery_code: String,
+    email_intent: Option<&'static str>,
+    email_nonce: String,
     pub focused: bool,
     pub busy: bool,
     pub message: Option<String>,
     pub restart_required: bool,
     /// This request is a VK sign-in (`Action::SocialStart`).
     pub social: bool,
+    method: Option<SignInMethod>,
+    methods: Option<Vec<SignInMethod>>,
     /// The portal page was opened (or offered) for the request's code.
     pub browser_opened: bool,
     /// This request was started by «Enter a recovery code» (LR-18): it asks
@@ -58,12 +64,99 @@ pub(super) struct Worker {
     next_poll: Option<Instant>,
     retry: Option<SignedDeviceEnrollment>,
     retry_attempts: u8,
+    options_started: bool,
+    open_sign_in_on_first_launch: bool,
+    options: Option<Mutex<mpsc::Receiver<Option<Vec<SignInMethod>>>>>,
+}
+
+pub(super) fn load_sign_in_options(
+    mut first_launch: MessageReader<crate::legal::FirstAccountRegionConfirmed>,
+    mut career: ResMut<CareerClient>,
+    mut worker: ResMut<Worker>,
+    session: Res<crate::net::ClientSession>,
+) {
+    if cfg!(test)
+        || std::env::var("OMOBA_OFFLINE_PRACTICE").as_deref() == Ok("1")
+        || crate::connection_profile::desktop_override("GAME_SERVER_ADDR").is_some_and(|addr| {
+            !omoba_passport::web_account::local_account_rehearsal()
+                || !addr
+                    .parse::<std::net::SocketAddr>()
+                    .is_ok_and(|addr| addr.ip().is_loopback())
+        })
+    {
+        return;
+    }
+    if first_launch.read().count() > 0 {
+        worker.open_sign_in_on_first_launch = true;
+    }
+    if !worker.options_started {
+        let (send, receive) = mpsc::channel();
+        worker.options_started = true;
+        worker.options = Some(Mutex::new(receive));
+        std::thread::spawn(move || {
+            let _ = send.send(
+                DeviceAccountApi::from_env()
+                    .and_then(|api| api.sign_in_methods())
+                    .ok(),
+            );
+        });
+    }
+    let Some(result) = worker
+        .options
+        .as_ref()
+        .and_then(|receive| receive.lock().ok().map(|r| r.try_recv()))
+    else {
+        return;
+    };
+    let methods = match result {
+        Ok(methods) => methods,
+        Err(mpsc::TryRecvError::Disconnected) => None,
+        Err(mpsc::TryRecvError::Empty) => return,
+    };
+    worker.options = None;
+    if std::mem::take(&mut worker.open_sign_in_on_first_launch)
+        && methods.as_ref().is_some_and(|methods| !methods.is_empty())
+        && !session.has_committed_join()
+        && career.modal == CareerModal::Closed
+    {
+        career.modal = CareerModal::SignIn;
+    }
+    career.devices.methods = methods;
+}
+
+pub(super) fn allows_sign_in(state: &DeviceState, method: SignInMethod) -> bool {
+    state.methods.as_ref().map_or_else(
+        || method == SignInMethod::Vk && vk_button_visible(crate::account_region::features()),
+        |methods| methods.contains(&method),
+    )
 }
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
+pub(super) fn append_input(state: &mut DeviceState, text: &str) -> Result<(), &'static str> {
+    if state.email_intent.is_none() {
+        return append(&mut state.recovery_code, text);
+    }
+    let code = state.status.as_ref().is_some_and(|s| s.state == "sent");
+    let value = text.trim();
+    if state.busy
+        || state.recovery_code.len() + value.len() > if code { 8 } else { 254 }
+        || !value.bytes().all(|c| {
+            if code {
+                c.is_ascii_digit()
+            } else {
+                c.is_ascii_graphic()
+            }
+        })
+    {
+        return Err(tr("devices.email.invalid"));
+    }
+    state.recovery_code.push_str(value);
+    Ok(())
+}
+
 pub(super) fn append(code: &mut String, text: &str) -> Result<(), &'static str> {
     let normalized = text.trim().to_ascii_lowercase().replace([' ', '-'], "");
     if !normalized.bytes().all(|b| b.is_ascii_hexdigit()) || code.len() + normalized.len() > 64 {
@@ -122,10 +215,25 @@ pub(super) fn act(
     identity: &CareerIdentity,
     worker: &mut Worker,
 ) {
+    let intent = match action {
+        Action::EmailLogin => Some("login"),
+        Action::EmailRegister => Some("register"),
+        Action::EmailLink => Some("link"),
+        _ => None,
+    };
+    let method = match action {
+        Action::EmailLogin | Action::EmailRegister | Action::EmailLink => Some(SignInMethod::Email),
+        Action::SocialStart => Some(SignInMethod::Vk),
+        Action::SignInWith(method) => Some(*method),
+        _ => None,
+    };
+    if (career.devices.methods.is_some() || matches!(action, Action::SignInWith(_)))
+        && method.is_some_and(|method| !allows_sign_in(&career.devices, method))
+    {
+        return;
+    }
     if matches!(action, Action::DevicesOpen)
-        || matches!(action, Action::SocialStart)
-            && !career.devices.busy
-            && !career.devices.restart_required
+        || method.is_some() && !career.devices.busy && !career.devices.restart_required
     {
         career.modal = CareerModal::Devices;
         career.nickname_focused = false;
@@ -133,6 +241,8 @@ pub(super) fn act(
         career.web.focused = false;
         career.preedit.clear();
         if matches!(action, Action::DevicesOpen) {
+            // A deploy or a transient error can change which providers the portal offers.
+            worker.options_started = worker.options.is_some();
             return;
         }
     }
@@ -160,7 +270,53 @@ pub(super) fn act(
             return Ok(());
         }
         match action {
-            Action::DevicesStart | Action::DevicesRecoveryStart | Action::SocialStart => {
+            Action::EmailSubmit => {
+                let state = &mut career.devices;
+                let intent = state.email_intent.ok_or(tr("devices.error.start_first"))?;
+                let version = crate::legal::bound_region()
+                    .legal
+                    .version
+                    .ok_or(tr("devices.error.start_first"))?;
+                let e = state
+                    .enrollment
+                    .as_ref()
+                    .ok_or(tr("devices.error.start_first"))?;
+                let verify = match state.status.as_ref().map(|s| s.state.as_str()) {
+                    Some("sent") => true,
+                    Some("pending") => false,
+                    _ => return Err(tr("devices.error.start_first").into()),
+                };
+                if (verify && state.recovery_code.len() != 8)
+                    || (!verify && !state.recovery_code.contains('@'))
+                {
+                    return Err(tr("devices.email.invalid").into());
+                }
+                let proof = sign(worker, e, DeviceAction::Status, None, None)?;
+                if !verify {
+                    let mut random = [0; 32];
+                    getrandom::fill(&mut random).map_err(|_| tr("devices.error.randomness"))?;
+                    state.email_nonce = hex(&random);
+                }
+                let nonce = state.email_nonce.clone();
+                let input = std::mem::take(&mut state.recovery_code);
+                state.focused = false;
+                worker.retry = None;
+                worker.next_poll = None;
+                let (tx, rx) = mpsc::sync_channel(1);
+                worker.pending = Some(Mutex::new(rx));
+                std::thread::spawn(move || {
+                    let _ = tx.send(DeviceAccountApi::from_env().and_then(|api| {
+                        api.email(&proof, &nonce, intent, version, &input, verify)
+                    }));
+                });
+            }
+            Action::EmailLogin
+            | Action::EmailRegister
+            | Action::EmailLink
+            | Action::DevicesStart
+            | Action::DevicesRecoveryStart
+            | Action::SocialStart
+            | Action::SignInWith(_) => {
                 let api = DeviceAccountApi::from_env()?;
                 let directory = identity.enrollment_directory()?;
                 let mut key = load_or_create_key(&directory)?;
@@ -199,7 +355,10 @@ pub(super) fn act(
                 career.devices.status = None;
                 career.devices.focused = false;
                 career.devices.recovery_code.clear();
-                career.devices.social = matches!(action, Action::SocialStart);
+                career.devices.social = method.is_some();
+                career.devices.method = method;
+                career.devices.email_intent = intent;
+                career.devices.email_nonce.clear();
                 career.devices.recovery_entry = matches!(action, Action::DevicesRecoveryStart);
                 career.devices.browser_opened = false;
                 worker.next_poll = None;
@@ -217,6 +376,16 @@ pub(super) fn act(
                     != Some("social_pending")
                 {
                     return Err(tr("devices.error.start_first").into());
+                }
+                if let Some(method) = career.devices.method
+                    && career
+                        .devices
+                        .status
+                        .as_ref()
+                        .and_then(|status| status.social.as_ref())
+                        .is_none_or(|pending| pending.provider != method.key())
+                {
+                    return Err(tr("devices.signin.provider_changed").into());
                 }
                 let api = DeviceAccountApi::from_env()?;
                 let proof = identity.sign_social_link(e, api.origin(), now())?;
@@ -318,7 +487,7 @@ pub(super) fn poll(
                 // The account is protected now: Profile and Home read it again.
                 career.protection.status = None;
                 career.protection.wanted = true;
-                finish_social(&mut career, &mut worker, tr("devices.vk.linked").into())
+                finish_social(&mut career, &mut worker, tr("devices.signin.linked").into())
             }
             Ok(_) => career.devices.message = Some(tr("devices.error.stopped").into()),
             Err(error) => career.devices.message = Some(error),
@@ -347,7 +516,8 @@ pub(super) fn poll(
             match social_next(&career.devices, &status, own_account) {
                 SocialNext::OpenBrowser => {
                     career.devices.browser_opened = true;
-                    career.devices.message = open_sign_in(status.code.as_deref());
+                    career.devices.message =
+                        open_sign_in(status.code.as_deref(), career.devices.method);
                     worker.next_poll = Some(Instant::now() + SOCIAL_POLL);
                 }
                 SocialNext::Wait => worker.next_poll = Some(Instant::now() + SOCIAL_POLL),
@@ -355,11 +525,19 @@ pub(super) fn poll(
                     finish_social(
                         &mut career,
                         &mut worker,
-                        tr("devices.vk.same_account").into(),
+                        tr("devices.signin.same_account").into(),
                     );
                     return;
                 }
                 SocialNext::Stop => worker.next_poll = None,
+            }
+            if career.devices.email_intent.is_some() {
+                career.devices.focused = matches!(status.state.as_str(), "sent" | "pending")
+                    && career.modal == CareerModal::Devices;
+                if !matches!(status.state.as_str(), "sent" | "pending") {
+                    career.devices.email_intent = None;
+                    career.devices.email_nonce.clear();
+                }
             }
             career.devices.status = Some(status);
             if activating.is_some() {
@@ -379,7 +557,13 @@ pub(super) fn poll(
             }
         }
         Err(error) => {
-            career.devices.message = Some(error);
+            career.devices.message = Some(
+                if career.devices.email_intent.is_some() && worker.retry.is_none() {
+                    tr("devices.email.failure").to_owned()
+                } else {
+                    error
+                },
+            );
             if worker.retry.is_some()
                 && enrollment_live(&career.devices, now())
                 && worker.retry_attempts < AUTOMATIC_RETRIES
@@ -421,7 +605,7 @@ fn social_next(
     status: &DeviceEnrollmentStatus,
     own_account: Option<&str>,
 ) -> SocialNext {
-    if !state.social {
+    if !state.social || (state.email_intent.is_some() && status.state == "pending") {
         return SocialNext::Stop;
     }
     match status.state.as_str() {
@@ -437,17 +621,21 @@ fn social_next(
 }
 /// Open the portal's sign-in page; the modal always shows its address too
 /// (phones without a browser bridge open it by hand).
-fn open_sign_in(code: Option<&str>) -> Option<String> {
-    let url = DeviceAccountApi::from_env().and_then(|api| {
-        if cfg!(target_os = "android") {
+fn open_sign_in(code: Option<&str>, method: Option<SignInMethod>) -> Option<String> {
+    let url = DeviceAccountApi::from_env().and_then(|api| match method {
+        Some(SignInMethod::Vk) | None if cfg!(target_os = "android") => {
             api.vk_sign_in_url(code.unwrap_or(""))
-        } else {
-            api.sign_in_url(code.unwrap_or(""))
         }
+        Some(method) => omoba_passport::device_account::provider_sign_in_url(
+            api.origin(),
+            code.unwrap_or(""),
+            method,
+        ),
+        None => api.sign_in_url(code.unwrap_or("")),
     });
     match url {
         Ok(url) if crate::platform::open_external_url(&url).is_ok() => {
-            Some(tr("devices.vk.opened").to_owned())
+            Some(tr("devices.signin.opened").to_owned())
         }
         Ok(_) => Some(tr("account.browser.failed").to_owned()),
         Err(error) => Some(error),
@@ -457,12 +645,108 @@ fn finish_social(career: &mut CareerClient, worker: &mut Worker, message: String
     career.devices.enrollment = None;
     career.devices.status = None;
     career.devices.social = false;
+    career.devices.method = None;
+    career.devices.email_intent = None;
+    career.devices.email_nonce.clear();
     career.devices.browser_opened = false;
     career.devices.message = Some(message);
     worker.next_poll = None;
     worker.activating = None;
     worker.retry = None;
     worker.retry_attempts = 0;
+}
+
+pub(super) fn sign_in_buttons(
+    parent: &mut ChildSpawnerCommands,
+    career: &CareerClient,
+    device: bool,
+) {
+    if allows_sign_in(&career.devices, SignInMethod::Email)
+        && crate::legal::bound_region().legal.version.is_some()
+    {
+        button(
+            parent,
+            tr("devices.email.login"),
+            Action::EmailLogin,
+            "EmailLogin",
+        );
+        if career.view.profile.is_some() {
+            button(
+                parent,
+                tr("devices.email.link"),
+                Action::EmailLink,
+                "EmailLink",
+            );
+        } else {
+            button(
+                parent,
+                tr("devices.email.register"),
+                Action::EmailRegister,
+                "EmailRegister",
+            );
+        }
+    }
+    if career.modal == CareerModal::SignIn
+        && crate::legal::bound_region().legal.version.is_some()
+        && allows_sign_in(&career.devices, SignInMethod::Email)
+    {
+        button(
+            parent,
+            tr("devices.email.more"),
+            Action::DevicesOpen,
+            "MoreSignInOptions",
+        );
+        return;
+    }
+    for (method, title, action, profile_name, device_name) in [
+        (
+            SignInMethod::Vk,
+            "devices.button.vk",
+            Action::SocialStart,
+            "CareerVkSignIn",
+            "DeviceVkSignIn",
+        ),
+        (
+            SignInMethod::Google,
+            "devices.signin.google",
+            Action::SignInWith(SignInMethod::Google),
+            "CareerGoogleSignIn",
+            "DeviceGoogleSignIn",
+        ),
+        (
+            SignInMethod::Email,
+            "devices.email.web",
+            Action::SignInWith(SignInMethod::Email),
+            "CareerEmailSignIn",
+            "DeviceEmailSignIn",
+        ),
+    ] {
+        if allows_sign_in(&career.devices, method) {
+            button(
+                parent,
+                tr(title),
+                action,
+                if device { device_name } else { profile_name },
+            );
+        }
+    }
+}
+
+pub(super) fn sign_in_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
+    label(
+        parent,
+        tr("devices.signin.title"),
+        22.,
+        ui::GOLD,
+        "SignInTitle",
+    );
+    sign_in_buttons(parent, career, true);
+    button(
+        parent,
+        tr("devices.signin.later"),
+        Action::Close,
+        "SignInLater",
+    );
 }
 /// Re-check browser sign-in or replay a failed enrollment operation. Every replay
 /// keeps the original proof/key and stops at expiry or the automatic retry limit.
@@ -497,6 +781,84 @@ fn request_tick(
 }
 pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     let state = &career.devices;
+    if let Some(intent) = state.email_intent
+        && state
+            .status
+            .as_ref()
+            .is_some_and(|s| matches!(s.state.as_str(), "pending" | "sent"))
+    {
+        let code = state.status.as_ref().is_some_and(|s| s.state == "sent");
+        let title = match intent {
+            "link" => "devices.email.link",
+            "register" => "devices.email.register",
+            _ => "devices.email.login",
+        };
+        label(parent, tr(title), 22., ui::GOLD, "DeviceTitle");
+        label(
+            parent,
+            tr(if code {
+                "devices.email.code"
+            } else {
+                "devices.email.address"
+            }),
+            16.,
+            ui::IVORY,
+            "DeviceEmailPrompt",
+        );
+        if state.busy {
+            label(parent, tr("devices.busy"), 15., ui::MUTED, "DeviceBusy");
+        } else {
+            button(
+                parent,
+                &recovery_field(state),
+                Action::DevicesRecoveryEdit,
+                "DeviceRecoveryField",
+            );
+            button(
+                parent,
+                tr(if code {
+                    "devices.button.confirm"
+                } else {
+                    "devices.email.send"
+                }),
+                Action::EmailSubmit,
+                "EmailSubmit",
+            );
+            if code {
+                button(
+                    parent,
+                    tr("devices.email.again"),
+                    match intent {
+                        "link" => Action::EmailLink,
+                        "register" => Action::EmailRegister,
+                        _ => Action::EmailLogin,
+                    },
+                    "EmailAgain",
+                );
+            }
+            button(
+                parent,
+                tr("devices.email.web"),
+                Action::SignInWith(SignInMethod::Email),
+                "EmailWeb",
+            );
+        }
+        label(
+            parent,
+            state.message.clone().unwrap_or_default(),
+            15.,
+            ui::GOLD,
+            "DeviceMessage",
+        );
+        label(
+            parent,
+            career.form_error.clone().unwrap_or_default(),
+            15.,
+            ui::GOLD,
+            "DeviceInputError",
+        );
+        return;
+    }
     label(parent, tr("devices.title"), 26., ui::GOLD, "DeviceTitle");
     label(
         parent,
@@ -525,14 +887,21 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
         if state.social && status.state == "pending" {
             label(
                 parent,
-                tr("devices.vk.waiting"),
+                tr("devices.signin.waiting"),
                 16.,
                 ui::IVORY,
                 "DeviceVkWaiting",
             );
             if let Some(code) = &status.code {
                 let url = state.enrollment.as_ref().and_then(|e| {
-                    omoba_passport::device_account::sign_in_url(&e.origin, code).ok()
+                    if let Some(method) = state.method {
+                        omoba_passport::device_account::provider_sign_in_url(
+                            &e.origin, code, method,
+                        )
+                        .ok()
+                    } else {
+                        omoba_passport::device_account::sign_in_url(&e.origin, code).ok()
+                    }
                 });
                 if let Some(url) = url {
                     label(
@@ -572,7 +941,14 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             label(
                 parent,
                 trf(
-                    "devices.vk.link_prompt",
+                    if state
+                        .method
+                        .is_some_and(|method| method != SignInMethod::Vk)
+                    {
+                        "devices.signin.link_prompt"
+                    } else {
+                        "devices.vk.link_prompt"
+                    },
                     &[("name", &name), ("profile", &profile)],
                 ),
                 18.,
@@ -582,7 +958,16 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             if !state.busy {
                 button(
                     parent,
-                    tr("devices.button.vk_link"),
+                    tr(
+                        if state
+                            .method
+                            .is_some_and(|method| method != SignInMethod::Vk)
+                        {
+                            "devices.signin.link"
+                        } else {
+                            "devices.button.vk_link"
+                        },
+                    ),
                     Action::SocialLink,
                     "DeviceVkLink",
                 );
@@ -686,14 +1071,7 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     // Three equal ways in (LR-68 rules): the website (VK ID) where the region
     // signs in with it, a saved recovery code, another device.
     if !state.busy && !state.restart_required {
-        if vk_button_visible(crate::account_region::features()) {
-            button(
-                parent,
-                tr("devices.button.vk"),
-                Action::SocialStart,
-                "DeviceVkSignIn",
-            );
-        }
+        sign_in_buttons(parent, career, true);
         button(
             parent,
             tr("protect.button.enter_code"),
@@ -726,6 +1104,22 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     );
 }
 pub(super) fn recovery_field(state: &DeviceState) -> String {
+    if state.email_intent.is_some() {
+        let value = if state.status.as_ref().is_some_and(|s| s.state == "sent") {
+            "*".repeat(state.recovery_code.len())
+        } else {
+            state
+                .recovery_code
+                .chars()
+                .rev()
+                .take(32)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect()
+        };
+        return format!("{}{}", value, if state.focused { " |" } else { " …" });
+    }
     let value = if state.recovery_code.is_empty() {
         tr("devices.recovery.empty").to_owned()
     } else {
@@ -744,6 +1138,27 @@ pub(super) fn recovery_field(state: &DeviceState) -> String {
 #[cfg(test)]
 mod social_tests {
     use super::*;
+
+    #[test]
+    fn native_email_preserves_address_and_masks_codes_without_opening_a_browser() {
+        let mut state = DeviceState {
+            email_intent: Some("login"),
+            social: true,
+            ..default()
+        };
+        let pending = status("pending", Some("12345678"), None);
+        assert_eq!(social_next(&state, &pending, None), SocialNext::Stop);
+        state.status = Some(pending);
+        append_input(&mut state, "Some.One+dev@Example.com").unwrap();
+        assert_eq!(state.recovery_code, "Some.One+dev@Example.com");
+        assert!(append_input(&mut state, "a@b.c c@d.e").is_err());
+        state.status = Some(status("sent", None, None));
+        state.recovery_code.clear();
+        assert!(append_input(&mut state, "abcd").is_err());
+        append_input(&mut state, "01234567").unwrap();
+        assert!(append_input(&mut state, "9").is_err());
+        assert!(!recovery_field(&state).contains("01234567"));
+    }
 
     fn status(state: &str, code: Option<&str>, profile: Option<&str>) -> DeviceEnrollmentStatus {
         DeviceEnrollmentStatus {

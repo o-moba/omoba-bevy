@@ -183,6 +183,9 @@ class FakeSystem:
         if name == "sshd":
             return self.sshd(args[1:])
         if name == "caddy":
+            if args[1] == "adapt":
+                assert args[2:] == ["--adapter", "caddyfile", "--config", "/dev/stdin"], args
+                return (0, "{}\n")
             if args[1] == "version":
                 return 0, "v2.6.2 h1:abc=\n"
             assert args[1:4] == ["validate", "--adapter", "caddyfile"], args
@@ -311,8 +314,9 @@ class FakeSystem:
         state = self.unit(unit)
         if unit in self.fail_start:
             return 1, "", "start failed"
-        if unit == "omoba-lobby-ru":
-            binary = self.p("/opt/omoba-ru/current/omoba-server")
+        if unit in SERVER_SERVICES:
+            name = "omoba-server" if unit == "omoba-lobby-ru" else "omoba-account-api"
+            binary = self.p(f"/opt/omoba-ru/current/{name}")
             if not os.path.isfile(binary):
                 return 1, "", "exec failed"
             pid = self.next_pid
@@ -320,11 +324,10 @@ class FakeSystem:
             os.makedirs(self.p(f"/proc/{pid}"), exist_ok=True)
             os.symlink(os.path.realpath(binary), self.p(f"/proc/{pid}/exe"))
             state["MainPID"] = str(pid)
-            self.udp.add(("0.0.0.0", 4000))
-        elif unit == "omoba-account-api-ru":
-            if not os.path.isfile(self.p("/opt/omoba-ru/current/omoba-account-api")):
-                return 1, "", "exec failed"
-            self.tcp.add(("127.0.0.1", 40550))
+            if unit == "omoba-lobby-ru":
+                self.udp.add(("0.0.0.0", 4000))
+            else:
+                self.tcp.add(("127.0.0.1", 40550))
         elif unit == "omoba-portal-ru":
             if not os.path.isfile(self.p("/opt/omoba-ru/portal/current/server.js")):
                 return 1, "", "exec failed"
@@ -970,6 +973,21 @@ To                         Action      From
         problems = ru_host.env_problems("account-api", good + "OMOBA_YOOKASSA_NEW_CHARGES=1\n", example, RU_IP)[0]
         self.assertTrue(any("all three or none" in problem for problem in problems), problems)
 
+    def test_regional_sign_in_env_supports_a_staged_ru_upgrade(self):
+        example = KIT["examples"]["account-api"]
+        good = ru_host.fill_env(example, ru_host.placeholder_fill(ru_host.parse_env(example)[0], RU_IP, VK_ID))
+        self.assertEqual(ru_host.env_problems("account-api", good, example, RU_IP), ([], []))
+        regional = good + ("OMOBA_AUTH_GEOIP_DB=/opt/omoba-ru/GeoIP2-Country.mmdb\n"
+                           "OMOBA_SMTP_HOST=smtp.example.test\nOMOBA_SMTP_USER=mailer\n"
+                           "OMOBA_SMTP_PASSWORD=private-fixture\nOMOBA_SMTP_FROM=sender@example.test\n"
+                           "OMOBA_SMTP_PORT=587\n")
+        self.assertEqual(ru_host.env_problems("account-api", regional, example, RU_IP), ([], []))
+        broken = regional.replace("OMOBA_SMTP_PASSWORD=private-fixture\n", "").replace("PORT=587", "PORT=70000")
+        problems, warnings = ru_host.env_problems("account-api", broken, example, RU_IP)
+        self.assertEqual(warnings, [])
+        self.assertEqual(problems, ["Email sign-in needs OMOBA_SMTP_PASSWORD too (all four or none)",
+                                    "OMOBA_SMTP_PORT must be a TCP port from 1 to 65535"])
+
     def test_postgres_must_be_16_with_icu_on_loopback(self):
         good = {"version": 160004, "icu": True, "listen": "localhost", "port": 5432, "database_owner": None}
         self.assertEqual(ru_host.postgres_problems(good), [])
@@ -1375,7 +1393,14 @@ class ShipTest(HostCase):
     def test_an_update_backs_the_database_up_first(self):
         self.ship()
         newer = self.server_payload(version="0.45.1", revision="def5678", server=elf(b"omoba-server ru 2"))
+        start = len(self.fake.calls)
         result, _ = self.ship(newer, server=elf(b"omoba-server ru 2"))
+        calls = self.fake.calls[start:]
+        backup_call = next(i for i, call in enumerate(calls) if "--reason" in call and "pre-migration" in call)
+        migration_call = next(i for i, call in enumerate(calls) if call[-1] == "migrate")
+        for unit in SERVER_SERVICES:
+            self.assertLess(calls.index(["systemctl", "stop", unit]), backup_call)
+        self.assertLess(backup_call, migration_call)
         self.assertEqual(result["previous"], "0.45.0-ru-abc1234")
         self.assertEqual(self.fake.backup_runs, [["0.45.1-ru-def5678"]], "encrypted, off-host, before migrating")
         self.assertEqual(len(self.fake.dumps), 1)
@@ -1407,6 +1432,7 @@ class ShipTest(HostCase):
             self.ship(newer, server=elf(b"omoba-server ru 2"))
         self.assertIn("the pre-migration backup failed, nothing was migrated", str(failed.exception))
         self.assertIn("Connection refused", str(failed.exception))
+        self.assertIn("ROLLED_BACK", str(failed.exception))
         self.assertEqual(len(self.fake.migrations), migrations)
         self.assertEqual(os.readlink(self.fake.p(ru_host.CURRENT)), "releases/0.45.0-ru-abc1234")
         # Before launch, without storage: only the plain rollback dump, on request.
@@ -1447,14 +1473,47 @@ class ShipTest(HostCase):
         HostCase.setUp(self)
         self.fresh().bootstrap(self.payload(kind="bootstrap", vkid=None))
 
-    def test_a_failed_start_rolls_back(self):
+    def test_a_worker_started_before_lobby_shutdown_prevents_backup_and_migration(self):
+        self.ship()
+        newer = self.server_payload(version="0.45.1", revision="def5678")
+        workers = self.fake.extra_workers
+        stop = self.fake.systemctl
+
+        def finish_shutdown(args):
+            if args == ["stop", "omoba-lobby-ru"] and not workers:
+                workers.append(8100)
+            return stop(args)
+
+        with mock.patch.object(self.fake, "systemctl", side_effect=finish_shutdown):
+            with self.assertRaisesRegex(SystemExit, "match workers are running"):
+                self.ship(newer)
+        self.assertEqual(len(self.fake.migrations), 1)
+        self.assertEqual(self.fake.backup_runs, [])
+        self.assertEqual(os.readlink(self.fake.p(ru_host.CURRENT)), "releases/0.45.0-ru-abc1234")
+        self.assertTrue(self.fake.unit("omoba-lobby-ru")["active"])
+
+    def test_a_failed_start_reports_when_the_previous_services_do_not_recover(self):
         self.ship()
         self.fake.fail_start.add("omoba-lobby-ru")
         newer = self.server_payload(version="0.45.1", revision="def5678", server=elf(b"omoba-server ru 2"))
         with self.assertRaises(SystemExit) as failed:
             self.ship(newer, server=elf(b"omoba-server ru 2"))
-        self.assertIn("ROLLED_BACK to 0.45.0-ru-abc1234", str(failed.exception))
+        self.assertIn("restored the release pointer to 0.45.0-ru-abc1234", str(failed.exception))
+        self.assertIn("previous services did not become ready", str(failed.exception))
+        self.assertIn(self.fake.dumps[-1], str(failed.exception))
+        self.assertNotIn("ROLLED_BACK", str(failed.exception))
         self.assertEqual(os.readlink(self.fake.p(ru_host.CURRENT)), "releases/0.45.0-ru-abc1234")
+
+    def test_readiness_checks_the_running_account_api_binary(self):
+        self.ship()
+        release = f"{ru_host.RELEASES}/0.45.0-ru-abc1234"
+        self.assertTrue(self.fresh().server_answers(release))
+        pid = self.fake.unit("omoba-account-api-ru")["MainPID"]
+        executable = Path(self.fake.p(f"/proc/{pid}/exe"))
+        executable.unlink()
+        executable.symlink_to(self.fake.p(f"{ru_host.RELEASES}/old/omoba-account-api"))
+        self.assertEqual(self.fake.fetch("http://127.0.0.1:40550/health/ready"), 200)
+        self.assertFalse(self.fresh().server_answers(release))
 
     def test_a_failed_first_install_is_left_stopped_and_disabled(self):
         self.fake.fail_start.add("omoba-account-api-ru")
@@ -1518,6 +1577,31 @@ class PortalAndRebootTest(HostCase):
                          "readable by omoba-portal-ru")
         self.assertIn("omoba-portal-ru", self.fake.enabled)
         self.assertEqual(self.fresh().activate_portal(payload)["status"], "UNCHANGED")
+
+    def test_ingress_update_requires_sign_in_settings_and_the_reviewed_previous_config(self):
+        desired = KIT["caddyfile"]
+        previous = desired.replace("/v1/auth/region", "/v1/auth/legacy-region")
+        self.fake.write(ru_host.CADDYFILE, previous)
+        payload = self.payload(kind="ingress", caddyfile=desired)
+        report = self.fresh().ingress_preflight(payload)
+        self.assertIn("OMOBA_SMTP_HOST", " ".join(report["problems"]))
+        current_hash = hashlib.sha256(previous.encode()).hexdigest()
+        self.assertEqual(report["caddyfile_sha256"], current_hash)
+        self.assertFalse(report["ok"])
+        self.fake.write("/opt/omoba-ru/country.mmdb", "fixture")
+        with open(self.fake.p(ru_host.ENV_PATHS["account-api"]), "a") as account_env:
+            account_env.write("\nOMOBA_SMTP_HOST=smtp.example.test\nOMOBA_SMTP_USER=example\n"
+                              "OMOBA_SMTP_PASSWORD=example\nOMOBA_SMTP_FROM=game@example.test\n"
+                              "OMOBA_AUTH_GEOIP_DB=/opt/omoba-ru/country.mmdb\n")
+        self.assertFalse(self.fresh().ingress_preflight(payload)["ok"])
+        payload["previous_sha256"] = current_hash
+        self.assertTrue(self.fresh().ingress_preflight(payload)["ok"])
+        with self.assertRaisesRegex(SystemExit, "must both answer"):
+            self.fresh().activate_ingress(payload)
+        self.ship()
+        self.ship_portal(portal_bundle(self.work.name))
+        self.assertEqual(self.fresh().activate_ingress(payload)["status"], "DEPLOYED")
+        self.assertEqual(self.fresh().activate_ingress(payload)["status"], "UNCHANGED")
 
     def test_a_bundle_for_another_market_or_with_env_files_is_refused(self):
         cases = {"not built with OMOBA_MARKET=ru": {"market": "global (ekza on, supporter on, vk_sign_in off)"},
@@ -1777,7 +1861,7 @@ class MacTargetTest(unittest.TestCase):
             self.assertEqual(command[:9], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "vds-ru",
                                            "python3", "-", "count"])
             self.assertEqual(command[9:], ["--log", ru_host.DOWNLOAD_LOG, "--prefix", ru.downloads_path,
-                                           "--label", ru.label, "--since", "2026-11-01"])
+                                           f"--label={ru.label}", "--since", "2026-11-01"])
             self.assertEqual(kwargs["input"], (ROOT / "ops/vps/ru/ru_downloads.py").read_bytes())
             # Refused before any ssh: a bad day, the production VPS, a host that is not $RU_IP.
             calls.clear()

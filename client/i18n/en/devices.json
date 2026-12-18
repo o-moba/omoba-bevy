@@ -1,4 +1,15 @@
 {
+  "devices.signin.title": "Sign in or create an account",
+  "devices.signin.google": "Continue with Google",
+  "devices.signin.email": "Continue with email",
+  "devices.signin.later": "Continue without signing in",
+  "devices.signin.opened": "Finish signing in in your browser, then return to OMOBA.",
+  "devices.signin.waiting": "Waiting for you to finish signing in in the browser.",
+  "devices.signin.link_prompt": "Link {name} to the game profile {profile}?",
+  "devices.signin.link": "Link sign-in",
+  "devices.signin.linked": "This sign-in method is linked to your game profile.",
+  "devices.signin.same_account": "You are already playing on this account.",
+  "devices.signin.provider_changed": "The browser used a different sign-in method. Start again with the method you selected.",
   "devices.title": "Use an existing account",
   "devices.instructions": "Link this installation from your signed-in player portal, or use a saved recovery code. You will review the account before switching. Existing progress stays in its original account.",
   "devices.fingerprint": "Trusted portal: {origin}\nNew device fingerprint: {start}…{end}",
@@ -35,5 +46,16 @@
   "devices.vk.linked": "VK is linked to this profile.",
   "devices.vk.same_account": "This device already plays as this account.",
   "devices.vk.expired": "The sign-in request expired. Press «Sign in with VK ID» again.",
-  "devices.vk.this_profile": "this profile"
+  "devices.vk.this_profile": "this profile",
+  "devices.email.login": "Sign in with email",
+  "devices.email.register": "Create an account with email",
+  "devices.email.link": "Link email to this profile",
+  "devices.email.web": "Sign in on the website",
+  "devices.email.address": "Email address",
+  "devices.email.code": "Enter the 8 digits from your email",
+  "devices.email.send": "Send code",
+  "devices.email.again": "Start again",
+  "devices.email.invalid": "Check the address or code.",
+  "devices.email.failure": "Could not confirm. Check the code and selected action or sign in on the website.",
+  "devices.email.more": "Other sign-in options"
 }

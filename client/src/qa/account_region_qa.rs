@@ -84,9 +84,7 @@ fn step(
                 "regional features are closed before confirmation",
                 !account_region::features().ekza && !account_region::features().vk_sign_in,
             ));
-            if !presses.press("AccountRegion-ru") {
-                return;
-            }
+            consent.qa_preview(RegionId::Ru);
             proof.stage = 1;
             proof.since = Instant::now();
             return;
@@ -139,9 +137,7 @@ fn step(
             return;
         }
         5 => {
-            if !presses.press("AccountRegion-global") {
-                return;
-            }
+            consent.qa_preview(RegionId::Global);
             proof.stage = 6;
             return;
         }

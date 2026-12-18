@@ -106,9 +106,7 @@ class Market:
 
     @property
     def server_bundle(self) -> bool:
-        """Whether the market runs its own servers (lobby and Account API, ops/vps/ru): they ship
-        as a separate server bundle (`release.py build server`, LR-22), never inside a player
-        package."""
+        """Whether `build all` also produces a separately shipped server bundle."""
         return self.account_api is not None
 
     @property
@@ -141,7 +139,7 @@ MARKETS = {
                              privacy="https://omoba.ru/privacy",
                              terms="https://omoba.ru/terms",
                              source="https://github.com/o-moba/omoba-bevy/tree/v{version}-ru",
-                             support_email="prostosobolev@gmail.com",
+                             support_email="wotori@list.ru",
                              age_rating="12+"),
                  player_readme="ru"),
     "cn": Market("cn", {"ekza": False, "supporter": False, "vk_sign_in": False}, "zh-Hans", "cn",
@@ -201,3 +199,23 @@ def config_dir(market_key: str, contour_suffix: str | None) -> str:
     if contour_suffix:
         parts.append(contour_suffix)
     return "-".join(parts)
+
+
+def registration_defaults(env: dict, market_key: str, dev: bool) -> dict:
+    """Only explicit release inputs may set public unified-client routing."""
+    import re
+    env.pop("OMOBA_GLOBAL_LEGAL_VERSION", None)
+    env.pop("OMOBA_REGION_DISCOVERY_ORIGIN", None)
+    if market_key != "global" or dev:
+        return env
+    edition = env.get("OMOBA_RELEASE_GLOBAL_LEGAL_VERSION")
+    origin = env.get("OMOBA_RELEASE_DISCOVERY_ORIGIN")
+    if edition:
+        if ".." in edition or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,31}", edition):
+            raise ValueError("Invalid OMOBA_RELEASE_GLOBAL_LEGAL_VERSION")
+        env["OMOBA_GLOBAL_LEGAL_VERSION"] = edition
+    if origin:
+        if not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.omoba\.(?:io|ru)", origin):
+            raise ValueError("Expected an OMOBA HTTPS discovery origin")
+        env["OMOBA_REGION_DISCOVERY_ORIGIN"] = origin
+    return env

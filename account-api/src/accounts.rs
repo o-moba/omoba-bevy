@@ -141,8 +141,18 @@ pub async fn search(app: &App, s: &Session, raw: Option<&str>) -> Result<Value> 
             .replace('%', "\\%")
             .replace('_', "\\_")
     );
-    let rows=sqlx::query("SELECT p.profile_id,p.nickname FROM career_profiles p JOIN portal.profile_settings s USING(profile_id) WHERE s.public_profile_enabled AND s.discoverable AND p.nickname ILIKE $1 ESCAPE '\' ORDER BY lower(p.nickname),p.profile_id LIMIT 20")
-        .bind(prefix).fetch_all(&app.pool).await?;
+    // Use the same Unicode rules as exact handle lookup even on a C-locale
+    // database. The escaped prefix must also match literal underscores.
+    let rows = sqlx::query(
+        r#"SELECT p.profile_id, p.nickname
+           FROM career_profiles p JOIN portal.profile_settings s USING (profile_id)
+           WHERE s.public_profile_enabled AND s.discoverable
+             AND p.nickname COLLATE "und-x-icu" ILIKE $1 ESCAPE E'\\'
+           ORDER BY lower(p.nickname COLLATE "und-x-icu"), p.profile_id LIMIT 20"#,
+    )
+    .bind(prefix)
+    .fetch_all(&app.pool)
+    .await?;
     let mut players = Vec::new();
     for row in rows {
         players.push(json!({"profile_id":row_text(&row,"profile_id")?,"nickname":row_text(&row,"nickname")?}));

@@ -1,4 +1,15 @@
 {
+  "devices.signin.title": "Войти или создать аккаунт",
+  "devices.signin.google": "Продолжить через Google",
+  "devices.signin.email": "Продолжить по почте",
+  "devices.signin.later": "Продолжить без входа",
+  "devices.signin.opened": "Завершите вход в браузере и вернитесь в OMOBA.",
+  "devices.signin.waiting": "Ожидаем завершения входа в браузере.",
+  "devices.signin.link_prompt": "Привязать {name} к игровому профилю {profile}?",
+  "devices.signin.link": "Привязать способ входа",
+  "devices.signin.linked": "Способ входа привязан к игровому профилю.",
+  "devices.signin.same_account": "Вы уже играете под этой учётной записью.",
+  "devices.signin.provider_changed": "В браузере использован другой способ входа. Начните заново с выбранным способом.",
   "devices.title": "Использовать существующий аккаунт",
   "devices.instructions": "Привяжите это устройство через портал игрока, где вы уже вошли в аккаунт, или используйте сохранённый код восстановления. Перед переключением вы сможете проверить аккаунт. Текущий прогресс останется в исходном аккаунте.",
   "devices.fingerprint": "Доверенный портал: {origin}\nОтпечаток нового устройства: {start}…{end}",
@@ -35,5 +46,16 @@
   "devices.vk.linked": "VK привязан к этому профилю.",
   "devices.vk.same_account": "Это устройство уже играет за этот аккаунт.",
   "devices.vk.expired": "Запрос входа истёк. Нажмите «Войти через VK ID» ещё раз.",
-  "devices.vk.this_profile": "этот профиль"
+  "devices.vk.this_profile": "этот профиль",
+  "devices.email.login": "Войти по почте",
+  "devices.email.register": "Создать аккаунт по почте",
+  "devices.email.link": "Привязать почту к текущему профилю",
+  "devices.email.web": "Войти на сайте",
+  "devices.email.address": "Электронная почта",
+  "devices.email.code": "Введите 8 цифр из письма",
+  "devices.email.send": "Получить код",
+  "devices.email.again": "Начать заново",
+  "devices.email.invalid": "Проверьте адрес или код.",
+  "devices.email.failure": "Не удалось подтвердить вход. Проверьте код и выбранное действие или войдите на сайте.",
+  "devices.email.more": "Другие способы входа"
 }

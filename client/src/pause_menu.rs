@@ -296,8 +296,6 @@ struct SettingsServerAddrLabel;
 /// The Language row's value (the active language's native name).
 #[derive(Component)]
 struct LanguageValue;
-#[derive(Component)]
-pub(crate) struct AccountRegionValue;
 
 #[derive(Component)]
 struct PauseMenuPanel;
@@ -346,7 +344,6 @@ pub(crate) enum PauseAction {
     OpenPractice,
     /// Switch to the next shipped language.
     CycleLanguage,
-    AccountRegion,
     ToggleReduceMotion,
     ToggleBeginnerTips,
     ToggleFpsReadout,
@@ -1321,24 +1318,6 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                                     PauseAction::CycleLanguage,
                                     "PauseMenuLanguage",
                                 );
-                                if crate::account_region::selectable() {
-                                    widgets::toggle_row(
-                                        settings,
-                                        Localized::new("region.title"),
-                                        crate::i18n::tr(
-                                            if shared::region::market()
-                                                == shared::market::Market::Ru
-                                            {
-                                                "region.ru"
-                                            } else {
-                                                "region.global"
-                                            },
-                                        ),
-                                        AccountRegionValue,
-                                        PauseAction::AccountRegion,
-                                        "PauseMenuAccountRegionRow",
-                                    );
-                                }
                             });
                             settings_group(settings, SettingsTab::Sound, |settings| {
                                 section_title(
@@ -3166,17 +3145,21 @@ mod tests {
     }
 
     /// LR-06: Settings has an About tab and page exactly where the region
-    /// has legal links (RU); a global build's Settings are unchanged.
+    /// has legal links, including a configured international edition.
     #[test]
     fn about_is_in_settings_only_where_the_region_has_legal_links() {
         let mut app = App::new();
         app.add_systems(Startup, setup_pause_menu_ui);
         app.update();
         let shown = crate::legal::about_shown();
-        assert_eq!(
-            shown,
-            matches!(shared::region::market(), shared::market::Market::Ru)
-        );
+        let expected = match shared::region::market() {
+            shared::market::Market::Ru => true,
+            shared::market::Market::Global => {
+                option_env!("OMOBA_GLOBAL_LEGAL_VERSION").is_some_and(|v| !v.is_empty())
+            }
+            shared::market::Market::Cn => false,
+        };
+        assert_eq!(shown, expected);
         assert_eq!(
             harness::find(app.world_mut(), "SettingsTabAbout").is_some(),
             shown

@@ -2,7 +2,7 @@
 
 `career_store.rs` uses these PostgreSQL migrations with SQLx dynamic queries. It
 does not use the older SQLite prototype. `connect` applies career schema versions
-1–13 transactionally under a migration advisory lock, upgrades supported earlier
+1–14 transactionally under a migration advisory lock, upgrades supported earlier
 versions, and rejects unknown versions. Since 0.20.0-rc.1, use `migrate-career` (or Account API `migrate`)
 explicitly as the migration owner. The game worker uses `connect_runtime` and
 requires no DDL permissions; startup rejects missing/unknown versions. See
@@ -14,6 +14,10 @@ CareerStore runtime SQLx pools are bounded to one connection when
 They configure statement and lock timeouts plus `synchronous_commit = on`.
 The optional Account API pool and administrative connections need their own budget. Infrastructure backups,
 replication, credentials, TLS policy and disaster recovery remain deployment work.
+
+Schema 14 records the migration binary's account market. Use the binary for the
+existing database's market when upgrading. Runtime roles can read the marker
+and a process using a different market cannot open the store.
 
 ## Current ready-receipt maintenance (schema13)
 
