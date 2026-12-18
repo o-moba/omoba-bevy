@@ -209,6 +209,30 @@ mod tests {
     }
 
     #[test]
+    fn global_email_and_google_require_a_matching_compiled_edition() {
+        use super::{SignInMethod, methods_in_region};
+        use shared::region::RegionId;
+        let edition = option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty());
+        let supported = |version| {
+            let body = serde_json::json!({
+                "account_region": "global", "registration_version": version,
+                "methods": ["google", "email", "vk"]
+            });
+            methods_in_region(body.to_string().as_bytes(), RegionId::Global).unwrap()
+        };
+        assert!(supported(None).is_empty());
+        assert!(supported(Some("")).is_empty());
+        if let Some(version) = edition {
+            assert_eq!(
+                supported(Some(version)),
+                [SignInMethod::Google, SignInMethod::Email]
+            );
+        } else {
+            assert!(supported(Some("1")).is_empty());
+        }
+    }
+
+    #[test]
     fn new_providers_keep_the_enrollment_and_use_the_configured_portal() {
         use super::{SignInMethod, provider_sign_in_url};
         let origin = "https://app.omoba.io";

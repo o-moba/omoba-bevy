@@ -1,5 +1,5 @@
 {
-  "region.suggested": "根据 IP 自动检测区域。如有错误，请勿继续并联系客服。",
+  "region.suggested": "已根据 IP 地址检测区域。出行或使用 VPN 可能影响结果。如果该区域不适用于您的常住地，请重新检测或联系客服。",
   "region.title": "账户地区",
   "region.ru": "RU",
   "region.global": "Global",
