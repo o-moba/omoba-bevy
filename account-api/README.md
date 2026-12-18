@@ -493,6 +493,9 @@ the existing Russian discovery endpoint sees the source IP. Do not ship a
 unified release before reviewing routing, TLS termination and log retention.
 Serve only /v1/auth/region at the discovery ingress. Configure the same reviewed
 comma-separated ISO alpha-2 list in `OMOBA_AUTH_GLOBAL_COUNTRIES` on discovery
-and international API hosts. Empty means no international registrations or
+and international API hosts. The explicit value `ALL_EXCEPT_RU` enables
+the pinned [non-Russian ISO 3166-1 list](src/global_countries.txt) for
+the worldwide test. Unknown addresses stay blocked. This controls routing,
+not legal eligibility. Empty means no international registrations or
 international suggestions. RU remains separate. Never probe both account
 servers with a player's email. Existing installations retain their binding.

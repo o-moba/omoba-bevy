@@ -13,7 +13,13 @@
    with the API stopped. Older binaries reject schema 14. Coordinate rollback
    with a tested database restore and a write freeze. Preserve acceptance records.
 4. Configure the GeoIP database and identical `OMOBA_AUTH_GLOBAL_COUNTRIES`
-   on discovery and international hosts. Publish the exact Caddy allowlists
+   on discovery and international hosts. For the worldwide test, set it to
+   `ALL_EXCEPT_RU` after reviewing the [international list](../account-api/src/global_countries.txt).
+   This routes recognized non-Russian ISO country codes to Global, including
+   CN. It does not create a separate Chinese server or distribution channel.
+   Unknown IPs and unlisted codes stay blocked. A comma-separated subset
+   such as `DE,FR,US` restricts enrollment for a staged rollout.
+   Publish the exact Caddy allowlists
    and deploy the API and matching portal before distributing clients.
 5. For unified production packages, supply `OMOBA_RELEASE_DISCOVERY_ORIGIN`
    (reviewed OMOBA HTTPS ingress) and `OMOBA_RELEASE_GLOBAL_LEGAL_VERSION`
