@@ -43,8 +43,22 @@ pub(crate) fn bound_region() -> Region {
     let market = shared::region::market();
     Region {
         id: market.key(),
-        legal: market.legal(),
+        legal: documents(market),
     }
+}
+
+fn documents(market: shared::market::Market) -> Legal {
+    if market == shared::market::Market::Global
+        && let Some(version) = option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty())
+    {
+        return Legal {
+            version: Some(version),
+            terms: Some("https://app.omoba.io/terms"),
+            privacy: Some("https://app.omoba.io/privacy"),
+            ..Legal::NONE
+        };
+    }
+    market.legal()
 }
 
 /// The age sign of this game's region (`12+`), for the boot splash.
@@ -112,6 +126,10 @@ impl LegalConsent {
             crate::platform::settings_directory().map(|directory| directory.join(ACCEPTANCE_FILE)),
         );
         consent.choosing_region = !crate::account_region::bound();
+        if consent.choosing_region {
+            consent.region.legal = Legal::NONE;
+            consent.accepted = None;
+        }
         consent
     }
 
@@ -233,7 +251,7 @@ impl LegalConsent {
     }
 
     fn preview_region(&mut self, id: crate::account_region::RegionId) {
-        let legal = id.market().legal();
+        let legal = documents(id.market());
         self.region = Region {
             id: id.key(),
             legal,

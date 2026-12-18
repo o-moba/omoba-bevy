@@ -37,7 +37,10 @@ pub(super) fn vk_button_visible(features: shared::market::Features) -> bool {
 pub(super) struct DeviceState {
     pub enrollment: Option<DeviceEnrollment>,
     pub status: Option<DeviceEnrollmentStatus>,
+    // The local input buffer is cleared after submission, closing or switching modes.
     pub recovery_code: String,
+    email_intent: Option<&'static str>,
+    email_nonce: String,
     pub focused: bool,
     pub busy: bool,
     pub message: Option<String>,
@@ -132,6 +135,28 @@ fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
+pub(super) fn append_input(state: &mut DeviceState, text: &str) -> Result<(), &'static str> {
+    if state.email_intent.is_none() {
+        return append(&mut state.recovery_code, text);
+    }
+    let code = state.status.as_ref().is_some_and(|s| s.state == "sent");
+    let value = text.trim();
+    if state.busy
+        || state.recovery_code.len() + value.len() > if code { 8 } else { 254 }
+        || !value.bytes().all(|c| {
+            if code {
+                c.is_ascii_digit()
+            } else {
+                c.is_ascii_graphic()
+            }
+        })
+    {
+        return Err(tr("devices.email.invalid"));
+    }
+    state.recovery_code.push_str(value);
+    Ok(())
+}
+
 pub(super) fn append(code: &mut String, text: &str) -> Result<(), &'static str> {
     let normalized = text.trim().to_ascii_lowercase().replace([' ', '-'], "");
     if !normalized.bytes().all(|b| b.is_ascii_hexdigit()) || code.len() + normalized.len() > 64 {
@@ -190,7 +215,14 @@ pub(super) fn act(
     identity: &CareerIdentity,
     worker: &mut Worker,
 ) {
+    let intent = match action {
+        Action::EmailLogin => Some("login"),
+        Action::EmailRegister => Some("register"),
+        Action::EmailLink => Some("link"),
+        _ => None,
+    };
     let method = match action {
+        Action::EmailLogin | Action::EmailRegister | Action::EmailLink => Some(SignInMethod::Email),
         Action::SocialStart => Some(SignInMethod::Vk),
         Action::SignInWith(method) => Some(*method),
         _ => None,
@@ -238,7 +270,50 @@ pub(super) fn act(
             return Ok(());
         }
         match action {
-            Action::DevicesStart
+            Action::EmailSubmit => {
+                let state = &mut career.devices;
+                let intent = state.email_intent.ok_or(tr("devices.error.start_first"))?;
+                let version = crate::legal::bound_region()
+                    .legal
+                    .version
+                    .ok_or(tr("devices.error.start_first"))?;
+                let e = state
+                    .enrollment
+                    .as_ref()
+                    .ok_or(tr("devices.error.start_first"))?;
+                let verify = match state.status.as_ref().map(|s| s.state.as_str()) {
+                    Some("sent") => true,
+                    Some("pending") => false,
+                    _ => return Err(tr("devices.error.start_first").into()),
+                };
+                if (verify && state.recovery_code.len() != 8)
+                    || (!verify && !state.recovery_code.contains('@'))
+                {
+                    return Err(tr("devices.email.invalid").into());
+                }
+                let proof = sign(worker, e, DeviceAction::Status, None, None)?;
+                if !verify {
+                    let mut random = [0; 32];
+                    getrandom::fill(&mut random).map_err(|_| tr("devices.error.randomness"))?;
+                    state.email_nonce = hex(&random);
+                }
+                let nonce = state.email_nonce.clone();
+                let input = std::mem::take(&mut state.recovery_code);
+                state.focused = false;
+                worker.retry = None;
+                worker.next_poll = None;
+                let (tx, rx) = mpsc::sync_channel(1);
+                worker.pending = Some(Mutex::new(rx));
+                std::thread::spawn(move || {
+                    let _ = tx.send(DeviceAccountApi::from_env().and_then(|api| {
+                        api.email(&proof, &nonce, intent, version, &input, verify)
+                    }));
+                });
+            }
+            Action::EmailLogin
+            | Action::EmailRegister
+            | Action::EmailLink
+            | Action::DevicesStart
             | Action::DevicesRecoveryStart
             | Action::SocialStart
             | Action::SignInWith(_) => {
@@ -282,6 +357,8 @@ pub(super) fn act(
                 career.devices.recovery_code.clear();
                 career.devices.social = method.is_some();
                 career.devices.method = method;
+                career.devices.email_intent = intent;
+                career.devices.email_nonce.clear();
                 career.devices.recovery_entry = matches!(action, Action::DevicesRecoveryStart);
                 career.devices.browser_opened = false;
                 worker.next_poll = None;
@@ -454,6 +531,14 @@ pub(super) fn poll(
                 }
                 SocialNext::Stop => worker.next_poll = None,
             }
+            if career.devices.email_intent.is_some() {
+                career.devices.focused = matches!(status.state.as_str(), "sent" | "pending")
+                    && career.modal == CareerModal::Devices;
+                if !matches!(status.state.as_str(), "sent" | "pending") {
+                    career.devices.email_intent = None;
+                    career.devices.email_nonce.clear();
+                }
+            }
             career.devices.status = Some(status);
             if activating.is_some() {
                 let result = career
@@ -472,7 +557,13 @@ pub(super) fn poll(
             }
         }
         Err(error) => {
-            career.devices.message = Some(error);
+            career.devices.message = Some(
+                if career.devices.email_intent.is_some() && worker.retry.is_none() {
+                    tr("devices.email.failure").to_owned()
+                } else {
+                    error
+                },
+            );
             if worker.retry.is_some()
                 && enrollment_live(&career.devices, now())
                 && worker.retry_attempts < AUTOMATIC_RETRIES
@@ -514,7 +605,7 @@ fn social_next(
     status: &DeviceEnrollmentStatus,
     own_account: Option<&str>,
 ) -> SocialNext {
-    if !state.social {
+    if !state.social || (state.email_intent.is_some() && status.state == "pending") {
         return SocialNext::Stop;
     }
     match status.state.as_str() {
@@ -555,6 +646,8 @@ fn finish_social(career: &mut CareerClient, worker: &mut Worker, message: String
     career.devices.status = None;
     career.devices.social = false;
     career.devices.method = None;
+    career.devices.email_intent = None;
+    career.devices.email_nonce.clear();
     career.devices.browser_opened = false;
     career.devices.message = Some(message);
     worker.next_poll = None;
@@ -568,6 +661,43 @@ pub(super) fn sign_in_buttons(
     career: &CareerClient,
     device: bool,
 ) {
+    if allows_sign_in(&career.devices, SignInMethod::Email)
+        && crate::legal::bound_region().legal.version.is_some()
+    {
+        button(
+            parent,
+            tr("devices.email.login"),
+            Action::EmailLogin,
+            "EmailLogin",
+        );
+        if career.view.profile.is_some() {
+            button(
+                parent,
+                tr("devices.email.link"),
+                Action::EmailLink,
+                "EmailLink",
+            );
+        } else {
+            button(
+                parent,
+                tr("devices.email.register"),
+                Action::EmailRegister,
+                "EmailRegister",
+            );
+        }
+    }
+    if career.modal == CareerModal::SignIn
+        && crate::legal::bound_region().legal.version.is_some()
+        && allows_sign_in(&career.devices, SignInMethod::Email)
+    {
+        button(
+            parent,
+            tr("devices.email.more"),
+            Action::DevicesOpen,
+            "MoreSignInOptions",
+        );
+        return;
+    }
     for (method, title, action, profile_name, device_name) in [
         (
             SignInMethod::Vk,
@@ -585,7 +715,7 @@ pub(super) fn sign_in_buttons(
         ),
         (
             SignInMethod::Email,
-            "devices.signin.email",
+            "devices.email.web",
             Action::SignInWith(SignInMethod::Email),
             "CareerEmailSignIn",
             "DeviceEmailSignIn",
@@ -651,6 +781,84 @@ fn request_tick(
 }
 pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     let state = &career.devices;
+    if let Some(intent) = state.email_intent
+        && state
+            .status
+            .as_ref()
+            .is_some_and(|s| matches!(s.state.as_str(), "pending" | "sent"))
+    {
+        let code = state.status.as_ref().is_some_and(|s| s.state == "sent");
+        let title = match intent {
+            "link" => "devices.email.link",
+            "register" => "devices.email.register",
+            _ => "devices.email.login",
+        };
+        label(parent, tr(title), 22., ui::GOLD, "DeviceTitle");
+        label(
+            parent,
+            tr(if code {
+                "devices.email.code"
+            } else {
+                "devices.email.address"
+            }),
+            16.,
+            ui::IVORY,
+            "DeviceEmailPrompt",
+        );
+        if state.busy {
+            label(parent, tr("devices.busy"), 15., ui::MUTED, "DeviceBusy");
+        } else {
+            button(
+                parent,
+                &recovery_field(state),
+                Action::DevicesRecoveryEdit,
+                "DeviceRecoveryField",
+            );
+            button(
+                parent,
+                tr(if code {
+                    "devices.button.confirm"
+                } else {
+                    "devices.email.send"
+                }),
+                Action::EmailSubmit,
+                "EmailSubmit",
+            );
+            if code {
+                button(
+                    parent,
+                    tr("devices.email.again"),
+                    match intent {
+                        "link" => Action::EmailLink,
+                        "register" => Action::EmailRegister,
+                        _ => Action::EmailLogin,
+                    },
+                    "EmailAgain",
+                );
+            }
+            button(
+                parent,
+                tr("devices.email.web"),
+                Action::SignInWith(SignInMethod::Email),
+                "EmailWeb",
+            );
+        }
+        label(
+            parent,
+            state.message.clone().unwrap_or_default(),
+            15.,
+            ui::GOLD,
+            "DeviceMessage",
+        );
+        label(
+            parent,
+            career.form_error.clone().unwrap_or_default(),
+            15.,
+            ui::GOLD,
+            "DeviceInputError",
+        );
+        return;
+    }
     label(parent, tr("devices.title"), 26., ui::GOLD, "DeviceTitle");
     label(
         parent,
@@ -896,6 +1104,22 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     );
 }
 pub(super) fn recovery_field(state: &DeviceState) -> String {
+    if state.email_intent.is_some() {
+        let value = if state.status.as_ref().is_some_and(|s| s.state == "sent") {
+            "*".repeat(state.recovery_code.len())
+        } else {
+            state
+                .recovery_code
+                .chars()
+                .rev()
+                .take(32)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect()
+        };
+        return format!("{}{}", value, if state.focused { " |" } else { " …" });
+    }
     let value = if state.recovery_code.is_empty() {
         tr("devices.recovery.empty").to_owned()
     } else {
@@ -914,6 +1138,27 @@ pub(super) fn recovery_field(state: &DeviceState) -> String {
 #[cfg(test)]
 mod social_tests {
     use super::*;
+
+    #[test]
+    fn native_email_preserves_address_and_masks_codes_without_opening_a_browser() {
+        let mut state = DeviceState {
+            email_intent: Some("login"),
+            social: true,
+            ..default()
+        };
+        let pending = status("pending", Some("12345678"), None);
+        assert_eq!(social_next(&state, &pending, None), SocialNext::Stop);
+        state.status = Some(pending);
+        append_input(&mut state, "Some.One+dev@Example.com").unwrap();
+        assert_eq!(state.recovery_code, "Some.One+dev@Example.com");
+        assert!(append_input(&mut state, "a@b.c c@d.e").is_err());
+        state.status = Some(status("sent", None, None));
+        state.recovery_code.clear();
+        assert!(append_input(&mut state, "abcd").is_err());
+        append_input(&mut state, "01234567").unwrap();
+        assert!(append_input(&mut state, "9").is_err());
+        assert!(!recovery_field(&state).contains("01234567"));
+    }
 
     fn status(state: &str, code: Option<&str>, profile: Option<&str>) -> DeviceEnrollmentStatus {
         DeviceEnrollmentStatus {

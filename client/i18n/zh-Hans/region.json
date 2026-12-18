@@ -4,7 +4,7 @@
   "region.ru": "RU",
   "region.global": "Global",
   "region.separate_accounts": "不同地区拥有独立的账户、好友和进度。服务器将自动选择。",
-  "region.ru.description": "俄罗斯 · omoba.ru 账号。",
+  "region.ru.description": "RU · omoba.ru 账号。",
   "region.global.description": "Global 服务器和 omoba.io 账户。",
   "region.error.save": "无法保存账户地区。请检查应用的设置存储权限后重试。",
   "region.restart.title": "重新启动以切换账户",
@@ -12,6 +12,6 @@
   "region.restart.button": "重新启动 OMOBA",
   "region.cancel": "保留当前账户",
   "region.detecting": "正在检测服务区域…",
-  "region.failed": "无法检测区域。请检查网络或 VPN。如问题仍然存在，请联系客服。",
+  "region.failed": "无法检测区域。请检查网络或 VPN。如果仍无法检测，请联系客服。",
   "region.retry": "重新检测区域"
 }

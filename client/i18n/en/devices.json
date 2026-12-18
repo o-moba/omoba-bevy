@@ -46,5 +46,16 @@
   "devices.vk.linked": "VK is linked to this profile.",
   "devices.vk.same_account": "This device already plays as this account.",
   "devices.vk.expired": "The sign-in request expired. Press «Sign in with VK ID» again.",
-  "devices.vk.this_profile": "this profile"
+  "devices.vk.this_profile": "this profile",
+  "devices.email.login": "Sign in with email",
+  "devices.email.register": "Create an account with email",
+  "devices.email.link": "Link email to this profile",
+  "devices.email.web": "Sign in on the website",
+  "devices.email.address": "Email address",
+  "devices.email.code": "Enter the 8 digits from your email",
+  "devices.email.send": "Send code",
+  "devices.email.again": "Start again",
+  "devices.email.invalid": "Check the address or code.",
+  "devices.email.failure": "Could not confirm. Check the code and selected action or sign in on the website.",
+  "devices.email.more": "Other sign-in options"
 }

@@ -46,5 +46,16 @@
   "devices.vk.linked": "VK привязан к этому профилю.",
   "devices.vk.same_account": "Это устройство уже играет за этот аккаунт.",
   "devices.vk.expired": "Запрос входа истёк. Нажмите «Войти через VK ID» ещё раз.",
-  "devices.vk.this_profile": "этот профиль"
+  "devices.vk.this_profile": "этот профиль",
+  "devices.email.login": "Войти по почте",
+  "devices.email.register": "Создать аккаунт по почте",
+  "devices.email.link": "Привязать почту к текущему профилю",
+  "devices.email.web": "Войти на сайте",
+  "devices.email.address": "Электронная почта",
+  "devices.email.code": "Введите 8 цифр из письма",
+  "devices.email.send": "Получить код",
+  "devices.email.again": "Начать заново",
+  "devices.email.invalid": "Проверьте адрес или код.",
+  "devices.email.failure": "Не удалось подтвердить вход. Проверьте код и выбранное действие или войдите на сайте.",
+  "devices.email.more": "Другие способы входа"
 }

@@ -48,6 +48,42 @@ impl DeviceAccountApi {
         self.inner.validate_account_region(reply.account_region)?;
         Ok(reply)
     }
+    /// Only the status proof for this enrollment is used. No portal session
+    /// token or provider credentials are issued to a native game device.
+    pub fn email(
+        &self,
+        proof: &SignedDeviceEnrollment,
+        nonce: &str,
+        intent: &str,
+        terms: &str,
+        input: &str,
+        verify: bool,
+    ) -> Result<DeviceEnrollmentStatus, String> {
+        let region = shared::region::active()
+            .ok_or("Missing account region.")?
+            .id;
+        let (path, key) = if verify {
+            ("v1/auth/devices/email/verify", "code")
+        } else {
+            ("v1/auth/devices/email/send", "email")
+        };
+        let reply: DeviceEnrollmentStatus = self.inner.request(
+            path,
+            serde_json::json!({
+                "proof":proof,"nonce":nonce,"intent":intent,"terms":terms,(key):input
+            }),
+        )?;
+        if reply.account_region != Some(region)
+            || !matches!(
+                (verify, reply.state.as_str()),
+                (false, "sent") | (true, "approved" | "social_pending")
+            )
+        {
+            return Err("Unexpected email confirmation.".into());
+        }
+        Ok(reply)
+    }
+
     /// Link the website sign-in waiting on an enrollment to this game's profile.
     pub fn link_social(&self, proof: &SignedSocialLink) -> Result<DeviceEnrollmentStatus, String> {
         let now = std::time::SystemTime::now()
@@ -100,7 +136,18 @@ fn methods_in_region(
 ) -> Result<Vec<SignInMethod>, String> {
     let options: SignInOptions =
         serde_json::from_slice(body).map_err(|_| "Invalid account sign-in options.")?;
-    if options.account_region != Some(region) {
+    let expected = match region {
+        shared::region::RegionId::Ru => shared::market::Market::Ru.legal().version,
+        shared::region::RegionId::Global => {
+            option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty())
+        }
+    };
+    let envelope: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| "Invalid account sign-in options.")?;
+    if options.account_region != Some(region)
+        || expected.is_none()
+        || envelope["registration_version"].as_str() != expected
+    {
         return Ok(Vec::new());
     }
     Ok(options
@@ -154,7 +201,13 @@ mod tests {
     fn the_native_picker_only_offers_methods_from_its_regional_portal() {
         use super::{SignInMethod, methods_in_region};
         use shared::region::RegionId;
-        let portal = br#"{"account_region":"ru","methods":["vk","email","google"]}"#;
+        let portal = br#"{"account_region":"ru","registration_version":"1","methods":["vk","email","google"]}"#;
+        for old in [
+            br#"{"account_region":"ru","methods":["email"]}"#.as_slice(),
+            br#"{"account_region":"ru","registration_version":"0","methods":["email"]}"#.as_slice(),
+        ] {
+            assert!(methods_in_region(old, RegionId::Ru).unwrap().is_empty());
+        }
         assert_eq!(
             methods_in_region(portal, RegionId::Ru).unwrap(),
             [SignInMethod::Vk, SignInMethod::Email]
