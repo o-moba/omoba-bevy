@@ -531,6 +531,10 @@ enum Action {
     DevicesOpen,
     DevicesStart,
     DevicesPoll,
+    EmailLogin,
+    EmailRegister,
+    EmailLink,
+    EmailSubmit,
     DevicesRecoveryEdit,
     DevicesRecover,
     DevicesConfirm,
@@ -765,6 +769,10 @@ fn actions(
             }
             Action::DevicesOpen
             | Action::DevicesStart
+            | Action::EmailLogin
+            | Action::EmailRegister
+            | Action::EmailLink
+            | Action::EmailSubmit
             | Action::DevicesPoll
             | Action::DevicesRecoveryEdit
             | Action::DevicesRecover
@@ -960,7 +968,7 @@ fn nickname_input(
             Ime::Preedit { value, .. } => career.preedit = value.clone(),
             Ime::Commit { value, .. } => {
                 let result = if device_input {
-                    devices::append(&mut career.devices.recovery_code, value)
+                    devices::append_input(&mut career.devices, value)
                 } else if web_input {
                     web::append(&mut career.web.code, value)
                 } else if friend_input {
@@ -991,7 +999,7 @@ fn nickname_input(
             {
                 let result = clipboard_text().and_then(|text| {
                     if device_input {
-                        devices::append(&mut career.devices.recovery_code, &text)
+                        devices::append_input(&mut career.devices, &text)
                     } else if web_input {
                         web::append(&mut career.web.code, &text)
                     } else if friend_input {
@@ -1044,7 +1052,7 @@ fn nickname_input(
                     _ => None,
                 }) {
                     let result = if device_input {
-                        devices::append(&mut career.devices.recovery_code, text)
+                        devices::append_input(&mut career.devices, text)
                     } else if web_input {
                         web::append(&mut career.web.code, text)
                     } else if friend_input {

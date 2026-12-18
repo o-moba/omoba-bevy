@@ -199,3 +199,23 @@ def config_dir(market_key: str, contour_suffix: str | None) -> str:
     if contour_suffix:
         parts.append(contour_suffix)
     return "-".join(parts)
+
+
+def registration_defaults(env: dict, market_key: str, dev: bool) -> dict:
+    """Only explicit release inputs may set public unified-client routing."""
+    import re
+    env.pop("OMOBA_GLOBAL_LEGAL_VERSION", None)
+    env.pop("OMOBA_REGION_DISCOVERY_ORIGIN", None)
+    if market_key != "global" or dev:
+        return env
+    edition = env.get("OMOBA_RELEASE_GLOBAL_LEGAL_VERSION")
+    origin = env.get("OMOBA_RELEASE_DISCOVERY_ORIGIN")
+    if edition:
+        if ".." in edition or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,31}", edition):
+            raise ValueError("Invalid OMOBA_RELEASE_GLOBAL_LEGAL_VERSION")
+        env["OMOBA_GLOBAL_LEGAL_VERSION"] = edition
+    if origin:
+        if not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.omoba\.(?:io|ru)", origin):
+            raise ValueError("Expected an OMOBA HTTPS discovery origin")
+        env["OMOBA_REGION_DISCOVERY_ORIGIN"] = origin
+    return env

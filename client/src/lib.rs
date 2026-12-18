@@ -125,7 +125,7 @@ pub fn main() {
         eprintln!("Combat Test: {error}");
         return;
     }
-    if account_region::bound() {
+    if account_region::bound() && legal::LegalConsent::load().accepted() {
         passport::initialize();
     }
     // Headless model size analyzer (prints a bind-pose height table and exits).
@@ -160,7 +160,7 @@ pub fn main() {
             ),
         );
     }
-    if account_region::bound() {
+    if account_region::bound() && legal::LegalConsent::load().accepted() {
         passport::initialize_store();
         passport::poll_account();
     }

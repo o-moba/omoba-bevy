@@ -31,7 +31,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from contours import ACCOUNT_API_ENV, CONTOURS, MOBILE, PORTAL_ORIGIN_ENV, SERVER_DEFAULT_ENV, compile_defaults
-from markets import MARKET_ENV, MARKETS, market as market_preset
+from markets import MARKET_ENV, MARKETS, market as market_preset, registration_defaults
 from package_licenses import add_legal_notices_to_zip, collect_legal_notices
 
 PRODUCTION_PACKAGE = 'package="space.ekza.omoba.beta"'
@@ -126,7 +126,7 @@ def contour_env(env: dict, contour: str, server: str | None, market: str = "glob
                 env["OMOBA_FEATURE_SUPPORTER"] = "off"
                 env["OMOBA_FEATURE_VK_SIGN_IN"] = "on"
                 env["OMOBA_FEATURE_EKZA"] = "off"
-    return env
+    return registration_defaults(env, market, contour == "dev")
 
 
 def run(command, *, env=None):

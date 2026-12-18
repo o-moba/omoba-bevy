@@ -1,9 +1,9 @@
 {
   "legal.card.title": "Before you play",
-  "legal.card.body": "To play OMOBA, read and accept the User Agreement and the Privacy Policy.",
+  "legal.card.body": "Review the User Agreement and Privacy Policy.",
   "legal.card.version": "Documents version: {version}",
   "legal.card.language": "Language",
-  "legal.card.accept": "I accept the User Agreement and the Privacy Policy",
+  "legal.card.accept": "I accept the User Agreement for this region",
   "legal.card.continue": "Continue",
   "legal.link.terms": "User Agreement",
   "legal.link.privacy": "Privacy Policy",

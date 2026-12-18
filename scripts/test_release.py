@@ -631,6 +631,19 @@ exec "$DIR/Omoba.app/Contents/MacOS/server"
         self.assertIn("market.storage_suffix()", platform)
         self.assertIn('"omoba-bevy".to_owned()', platform)
 
+    def test_registration_settings_are_explicit_and_never_leak_to_other_markets(self):
+        opts = {"OMOBA_RELEASE_GLOBAL_LEGAL_VERSION": "1", "OMOBA_RELEASE_DISCOVERY_ORIGIN": "https://region.omoba.io"}
+        env = release.apply_client_defaults(opts.copy(), release.PROD)
+        self.assertEqual(env["OMOBA_GLOBAL_LEGAL_VERSION"], "1")
+        self.assertEqual(env["OMOBA_REGION_DISCOVERY_ORIGIN"], "https://region.omoba.io")
+        for key, dev in [("ru", False), ("global", True)]:
+            clean = release.market_presets.registration_defaults(env.copy(), key, dev)
+            self.assertNotIn("OMOBA_GLOBAL_LEGAL_VERSION", clean)
+            self.assertNotIn("OMOBA_REGION_DISCOVERY_ORIGIN", clean)
+        for origin in ("https://region.omoba.io.example.com", "http://region.omoba.io", "https://evil.example/"):
+            with self.assertRaises(ValueError):
+                release.apply_client_defaults({"OMOBA_RELEASE_DISCOVERY_ORIGIN": origin}, release.PROD)
+
     def test_every_compile_time_setting_in_the_sources_is_scrubbed(self):
         import re
         import subprocess

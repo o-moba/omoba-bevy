@@ -130,7 +130,8 @@ CLIENT_DEFAULT_ENVS = (SERVER_DEFAULT_ENV, REGISTRY_DEFAULT_ENV, PASSPORT_DEFAUL
 # then sets only its Flavor's values; scripts/test_release.py keeps this list in
 # step with the sources.
 BUILD_TIME_ENV_PREFIX = "OMOBA_DEFAULT_"
-BUILD_TIME_ENVS = CLIENT_DEFAULT_ENVS + ("OMOBA_CHANNEL", "OMOBA_ACCOUNT_API_URL", "OMOBA_PORTAL_ORIGIN", "EKZA_DEV_HTTP_HOST",
+BUILD_TIME_ENVS = CLIENT_DEFAULT_ENVS + ("OMOBA_GLOBAL_LEGAL_VERSION", "OMOBA_REGION_DISCOVERY_ORIGIN",
+                                         "OMOBA_CHANNEL", "OMOBA_ACCOUNT_API_URL", "OMOBA_PORTAL_ORIGIN", "EKZA_DEV_HTTP_HOST",
                                          MARKET_ENV, *FEATURE_ENVS.values())
 
 # Contours. Production: the public beta lobby on the production VPS and the Ekza
@@ -354,7 +355,7 @@ def apply_client_defaults(env: dict, flavor: Flavor) -> dict:
     """Set exactly this build's compiled-in defaults; drop any the shell exported."""
     scrub_build_env(env)
     env.update(flavor.client_defaults())
-    return env
+    return market_presets.registration_defaults(env, flavor.market, flavor.dev)
 
 
 def client_env(flavor: Flavor) -> dict:
