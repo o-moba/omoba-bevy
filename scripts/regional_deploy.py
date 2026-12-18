@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import release
@@ -57,6 +58,14 @@ def validate(sha, ref):
             "A successful main CI run is required")
 
 
+def receipt_open(step):
+    if step["name"] != "Wait for VPS receipt" or step["status"] != "in_progress":
+        return False
+    # Leave time for the operator to report a failure before the job times out.
+    started = datetime.fromisoformat(step["started_at"]).timestamp()
+    return -60 <= time.time() - started < DEADLINE
+
+
 def authorized(run, sha, reviewer):
     if not (run["path"] == ".github/workflows/" + WORKFLOW and run["event"] in ("release", "workflow_dispatch")
             and run["head_sha"] == sha and run["head_branch"] == TAG and run["run_attempt"] == 1
@@ -64,8 +73,7 @@ def authorized(run, sha, reviewer):
         return False
     path = f"actions/runs/{run['id']}"
     if not any(job["name"] == "deploy" and job["status"] == "in_progress"
-               and any(step["name"] == "Wait for VPS receipt" and step["status"] == "in_progress"
-                       for step in job["steps"]) for job in api(path + "/jobs")["jobs"]):
+               and any(receipt_open(step) for step in job["steps"]) for job in api(path + "/jobs")["jobs"]):
         return False
     return any(review["state"] == "approved" and review["user"]["id"] == reviewer
                and any(env["name"] == ENVIRONMENT for env in review["environments"])
@@ -206,7 +214,7 @@ def watch(network):
         for run in runs:
             if authorized(run, sha, reviewer):
                 require(not git("status", "--porcelain") and git("rev-parse", "HEAD") == sha, "Checkout changed")
-                process(run["id"], sha, reviewer, network, deadline)
+                process(run["id"], sha, reviewer, network, time.monotonic() + DEADLINE)
                 print("Both regions verified")
                 return
         time.sleep(20)
