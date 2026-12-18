@@ -133,7 +133,7 @@ A market's legal table (`shared/src/market.rs` `Market::legal`, `scripts/markets
 | `version` | `1` (the Russian texts, edition 1, published 2026-11-05 (owner-approved, without counsel review), LR-04) | first-launch card |
 | `privacy`, `terms` | `https://omoba.ru/privacy`, `https://omoba.ru/terms` | card, Settings → About, package README |
 | `source` | `https://github.com/o-moba/omoba-bevy/tree/v{version}-ru` | About, README (`{version}` is the release) |
-| `support_email` | `prostosobolev@gmail.com` (provided by the owner, LR-21) | About, README |
+| `support_email` | `wotori@list.ru` (provided by the owner, LR-21) | About, README |
 | `community_vk`, `community_telegram` | empty until the owner provides them (LR-21) | About, README; hidden while empty |
 | `age_rating` | `12+` (placeholder, LR-07) | card, boot splash, About, README |
 

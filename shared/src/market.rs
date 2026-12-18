@@ -220,7 +220,7 @@ impl Market {
                 terms: Some("https://omoba.ru/terms"),
                 source: Some("https://github.com/o-moba/omoba-bevy/tree/v{version}-ru"),
                 // Provided by the owner (LR-21); the communities are not yet.
-                support_email: Some("prostosobolev@gmail.com"),
+                support_email: Some("wotori@list.ru"),
                 community_vk: None,
                 community_telegram: None,
                 // Placeholder the owner confirms with counsel (LR-07).
@@ -585,7 +585,7 @@ mod tests {
         // until provided (LR-21).
         assert_eq!(
             (ru.support_email, ru.community_vk, ru.community_telegram),
-            (Some("prostosobolev@gmail.com"), None, None)
+            (Some("wotori@list.ru"), None, None)
         );
     }
 

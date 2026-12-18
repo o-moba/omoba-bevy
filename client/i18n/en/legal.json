@@ -1,5 +1,6 @@
 {
   "legal.card.title": "Before you play",
+  "legal.card.beta": "Joining the international test is voluntary. The server may go offline and test progress may be reset.",
   "legal.card.body": "Review the User Agreement and Privacy Policy.",
   "legal.card.version": "Documents version: {version}",
   "legal.card.language": "Language",
