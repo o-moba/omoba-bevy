@@ -13,6 +13,7 @@ ring = "=0.17.14"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio-rustls", "json"] }
 tokio = { version = "1.49.0", features = ["rt-multi-thread", "time", "sync", "macros", "net", "signal"] }
+ekza-bevy-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ed25519-dalek = "2.2.0"

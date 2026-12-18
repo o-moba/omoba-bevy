@@ -9,6 +9,7 @@ assets/
 !client/assets/
 client/assets/*
 !client/assets/avatars/
+!client/assets/faces/
 !client/assets/bosses/
 !client/assets/minions/
 !client/assets/config/
@@ -51,6 +52,7 @@ docs/*
 !docs/ARCHITECTURE.md
 !docs/features.md
 !docs/hero-code-map.md
+!docs/animated-faces.md
 !docs/controller.md
 !docs/party.md
 !docs/RELEASING.md

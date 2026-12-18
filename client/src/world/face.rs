@@ -94,6 +94,25 @@ fn sync_face_materials(
             }
             continue;
         };
+        // Frame changes reuse the per-surface copy. Concealment keeps a
+        // separate faded material that must follow the same animation.
+        if let Some(previous) = &mut surface.0
+            && previous.personalized == *underlying
+            && previous.image != image.id()
+        {
+            if let Some(mut mat) = materials.get_mut(underlying) {
+                mat.base_color_texture = Some(image.clone());
+            } else {
+                continue;
+            }
+            if binding.0 != *underlying
+                && let Some(mut faded) = materials.get_mut(&binding.0)
+            {
+                faded.base_color_texture = Some(image.clone());
+            }
+            previous.image = image.id();
+            continue;
+        }
         if let Some(previous) = &surface.0
             && previous.image == image.id()
         {
@@ -202,6 +221,22 @@ mod tests {
             .insert(MeshMaterial3d(source.clone()));
         app.update();
         assert_eq!(current(&app, face), personalized);
+        let next = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
+        app.world_mut().resource_mut::<LocalFacePortrait>().0 = Some(next.clone());
+        app.update();
+        assert_eq!(current(&app, face), personalized);
+        assert_eq!(
+            app.world()
+                .resource::<Assets<StandardMaterial>>()
+                .get(&personalized)
+                .unwrap()
+                .base_color_texture
+                .as_ref(),
+            Some(&next)
+        );
         app.world_mut().resource_mut::<LocalFacePortrait>().0 = None;
         app.update();
         assert_eq!(current(&app, face), source);

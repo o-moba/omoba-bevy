@@ -21,6 +21,16 @@ async fn run() -> Result<(), String> {
     }
     // Operator commands (LR-15): player lookup, sanctions, chat switch.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "faces") {
+        let pool = sqlx::PgPool::connect(&url)
+            .await
+            .map_err(|_| "Cannot connect review database")?;
+        print!(
+            "{}",
+            omoba_account_api::face_submissions::review(&pool, &args[1..]).await?
+        );
+        return Ok(());
+    }
     if args
         .first()
         .is_some_and(|first| moderation::COMMANDS.contains(&first.as_str()))

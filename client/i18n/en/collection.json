@@ -51,6 +51,8 @@
   "collection.weapon_download_ready": "Selected weapon is ready.",
   "collection.weapon_not_available": "Selected weapon is unavailable. Refresh Studio or choose another item.",
   "collection.face.tab": "Face",
+  "collection.face.import": "Import animation…",
+  "collection.face.invalid_loop": "Choose a valid Ekza face JSON file up to 16 KB.",
   "collection.face.title": "Hero face",
   "collection.face.profile": "Profile picture",
   "collection.face.pick": "Choose image…",
