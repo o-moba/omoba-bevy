@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from html.parser import HTMLParser
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -113,15 +114,18 @@ def main():
             result = action()
             print(f"PASS {label}")
             return result
-        except (URLError, OSError, ValueError) as error:
-            print(f"FAIL {label} ({error})")
+        except HTTPError as error:
+            print(f"FAIL {label} (HTTP {error.code})")
+            all_ok = False
+        except (HTTPException, URLError, OSError, ValueError) as error:
+            print(f"FAIL {label} ({type(error).__name__})")
             all_ok = False
 
     def check(url, validate):
         def verify():
             value, headers = get_json(opener, url)
             if not validate(value, headers):
-                raise ValueError(f"unexpected response {value!r}")
+                raise ValueError("unexpected response fields or regional configuration")
         probe(url, verify)
 
     if args.client_config:
@@ -168,7 +172,7 @@ def main():
                 versions["client"] = (markets.market("ru").legal.version if region == "ru"
                                       else client["OMOBA_GLOBAL_LEGAL_VERSION"])
             if not terms or any(version != terms for version in versions.values()):
-                print(f"FAIL {portal} (check registration editions {versions!r})")
+                print(f"FAIL {portal} (missing or inconsistent registration editions)")
                 all_ok = False
     return 0 if all_ok else 1
 
