@@ -14,7 +14,27 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-pub struct RegionDiscovery(Option<Arc<Reader<Vec<u8>>>>);
+pub struct RegionDiscovery {
+    reader: Option<Arc<Reader<Vec<u8>>>>,
+    countries: Arc<Vec<String>>,
+}
+
+fn countries(value: &str) -> Result<Vec<String>, String> {
+    let mut list = Vec::new();
+    if value.is_empty() {
+        return Ok(list);
+    }
+    for country in value.split(',').map(str::trim) {
+        if region_for_country(country) != Some(RegionId::Global) || country == "CN" {
+            return Err(
+                "Invalid OMOBA_AUTH_GLOBAL_COUNTRIES: expected supported non-RU country codes"
+                    .into(),
+            );
+        }
+        list.push(country.to_owned());
+    }
+    Ok(list)
+}
 
 impl RegionDiscovery {
     pub fn from_env() -> Result<Self, String> {
@@ -32,19 +52,25 @@ impl RegionDiscovery {
                     .into(),
             );
         }
-        Ok(Self(Some(Arc::new(db))))
+        Ok(Self {
+            reader: Some(Arc::new(db)),
+            countries: Arc::new(countries(
+                &std::env::var("OMOBA_AUTH_GLOBAL_COUNTRIES").unwrap_or_default(),
+            )?),
+        })
     }
 
     pub fn configured(&self) -> bool {
-        self.0.is_some()
+        self.reader.is_some()
     }
 
     pub(crate) fn lookup(&self, ip: IpAddr) -> Option<RegionId> {
-        let lookup = self.0.as_ref()?.lookup(ip.to_canonical()).ok()?;
+        let lookup = self.reader.as_ref()?.lookup(ip.to_canonical()).ok()?;
         let country = lookup
             .decode_path::<&str>(&path!["country", "iso_code"])
             .ok()??;
         region_for_country(country)
+            .filter(|r| *r == RegionId::Ru || self.countries.iter().any(|c| c == country))
     }
 
     pub(crate) fn routes(self, trust_loopback_proxy: bool) -> Router<crate::App> {
@@ -70,6 +96,8 @@ pub(crate) fn restricts_new_sign_in(
         && matches!(
             path,
             "auth/methods"
+                | "auth/devices/email/send"
+                | "auth/devices/email/verify"
                 | "auth/social/google"
                 | "auth/social/email/send"
                 | "auth/social/email/verify"
@@ -105,6 +133,15 @@ fn region_for_country(country: &str) -> Option<RegionId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn international_list_is_explicit() {
+        assert_eq!(countries("DE, FR,US").unwrap(), ["DE", "FR", "US"]);
+        assert!(countries("").unwrap().is_empty());
+        for v in ["RU", "XX", "CN", "*", "DE,", "de"] {
+            assert!(countries(v).is_err());
+        }
+    }
 
     #[test]
     fn region_is_suggested_only_for_a_known_country() {

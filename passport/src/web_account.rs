@@ -18,7 +18,10 @@ pub fn discover_region() -> Option<shared::region::RegionId> {
     }
     let contour = option_env!("OMOBA_DEFAULT_CONFIG_DIR_SUFFIX");
     let endpoints = shared::region::RegionId::Ru.profile().endpoints(contour);
-    let base = trusted_url(&endpoints.account_api, false).ok()?;
+    // A release may point this single credential-free request at a
+    // dedicated regional ingress. Never retry against another jurisdiction.
+    let origin = option_env!("OMOBA_REGION_DISCOVERY_ORIGIN").unwrap_or(&endpoints.account_api);
+    let base = trusted_url(origin, false).ok()?;
     let client = Client::builder()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(2))
