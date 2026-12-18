@@ -103,36 +103,89 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   function text(el, value) {
     if (el.textContent !== value) el.textContent = value;
   }
+  const mini = el("radar").getContext("2d");
+  function radar() {
+    mini.fillStyle = "#092526";
+    mini.fillRect(0, 0, 232, 232);
+    mini.strokeStyle = "#20505c";
+    mini.lineWidth = 18;
+    mini.beginPath();
+    mini.moveTo(0, 0);
+    mini.lineTo(232, 232);
+    mini.stroke();
+    mini.strokeStyle = "#82744a";
+    mini.lineWidth = 6;
+    mini.strokeRect(25, 25, 182, 182);
+    mini.beginPath();
+    mini.moveTo(25, 207);
+    mini.lineTo(207, 25);
+    mini.stroke();
+    for (let i = 18; i < 32; i++) {
+      const dot = stat(i);
+      if (!dot) continue;
+      const x = (dot & 1023) * 0.232,
+        y = ((dot >> 10) & 1023) * 0.232,
+        team = dot >> 20;
+      mini.beginPath();
+      mini.arc(x, y, team === 3 ? 10 : 6, 0, Math.PI * 2);
+      mini.fillStyle = ["", "#52f6b6", "#77baff", "#ffe194"][team];
+      mini.fill();
+      mini.lineWidth = 2;
+      mini.strokeStyle = "#081d23";
+      mini.stroke();
+    }
+  }
+  let previous = -1;
+  function skin(id) {
+    const row = id < 2 ? id : id - 2;
+    const rows = id < 2 ? 2 : 9;
+    el("portrait").style.backgroundImage =
+      "url(./assets/hud/" + classes[id].toLowerCase() + ".jpg)";
+    buttons.slice(0, 4).forEach((b, i) => {
+      const ability = window.omobaSkills[id][i];
+      b.style.backgroundImage =
+        "url(./assets/hud/" + (id < 2 ? "standard" : "roster") + "-skills.png)";
+      b.style.backgroundSize = "400% " + rows * 100 + "%";
+      b.style.backgroundPosition =
+        (i * 100) / 3 + "% " + (row * 100) / (rows - 1) + "%";
+      b.setAttribute("aria-label", ability.name);
+      b.dataset.cost = String(ability.cost);
+    });
+  }
   setInterval(() => {
-    const t = stat(2),
+    const id = stat(3),
+      t = stat(2),
       state = stat(4);
-    const line = ["", "Paused", "Victory", "Defeat"][state] || classes[stat(3)];
+    if (previous !== id) {
+      skin(id);
+      previous = id;
+    }
+    radar();
+    text(el("level"), String(stat(12)));
+    for (const [name, k, m] of [
+      ["health", 5, 6],
+      ["mana", 7, 13],
+    ]) {
+      el(name).style.setProperty(
+        "--fill",
+        (100 * stat(k)) / Math.max(1, stat(m)) + "%",
+      );
+    }
+    text(el("health").firstElementChild, stat(5) + " / " + stat(6));
+    text(el("score").firstElementChild, stat(0) + " : " + stat(1));
     text(
-      el("score"),
-      line +
-        "   ·   " +
-        stat(0) +
-        " – " +
-        stat(1) +
-        "   ·   " +
-        Math.floor(t / 60) +
-        ":" +
-        String(t % 60).padStart(2, "0") +
-        "\nLv " +
-        stat(12) +
-        "   HP " +
-        stat(5) +
-        "/" +
-        stat(6) +
-        "   MP " +
-        stat(7),
+      el("score").lastElementChild,
+      ["", "Paused", "Victory", "Defeat"][state] ||
+        Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"),
     );
     text(el("pause"), state === 1 ? "▶" : "Ⅱ");
     el("pause").setAttribute("aria-label", state === 1 ? "Resume" : "Pause");
-    buttons.slice(0, 4).forEach((b, i) => {
-      const cd = stat(i + 8);
-      text(b, cd ? cd + "s" : "QWER"[i]);
+    for (const b of buttons) {
+      const idx = Number(b.dataset.key);
+      const slot = idx < 4 ? idx + 8 : { 4: 14, 5: 15, 16: 16 }[idx];
+      const cd = slot ? stat(slot) : 0;
+      text(b, cd ? String(cd) : "");
       b.classList.toggle("cooling", cd > 0);
-    });
+    }
   }, 100);
 });

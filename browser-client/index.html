@@ -30,17 +30,23 @@
   <canvas id="game" tabindex="0" aria-label="OMOBA local bot practice. Arrow keys or right-click to move, Q W E R for skills, Space to attack, F to dash, B to recall, Escape to pause, N to restart."></canvas>
   <section id="controls" hidden aria-label="Touch controls">
     <div id="field"></div>
+    <canvas id="radar" width="232" height="232" aria-label="Minimap"></canvas>
+    <div id="vitals"><div id="portrait"><b id="level"></b></div>
+      <div><div id="health"><span></span></div><div id="mana"></div></div>
+    </div>
     <div id="toolbar">
       <button id="menu" aria-label="Practice menu"><svg width="19" height="15" viewBox="0 0 19 15" aria-hidden="true"><path d="M0 1h19M0 7.5h19M0 14h19" stroke="currentColor" stroke-width="2"/></svg></button>
-      <output id="score"></output>
+
       <button id="pause" aria-label="Pause">Ⅱ</button>
     </div>
+    <div id="score"><b></b><time></time></div>
     <div id="stick" aria-label="Move"><div></div></div>
     <div id="actions">
-      <button data-key="0">Q</button><button data-key="1">W</button>
-      <button data-key="2">E</button><button data-key="3">R</button>
-      <button data-key="5">Base</button><button data-key="4">Dash</button>
-      <button data-key="8">Attack</button>
+      <button data-key="0"></button><button data-key="1"></button>
+      <button data-key="2"></button><button data-key="3"></button>
+      <button data-key="5" aria-label="Recall"></button><button data-key="4" aria-label="Dash"></button>
+      <button data-key="16" aria-label="Haste"></button>
+      <button data-key="8" aria-label="Attack"></button>
     </div>
     <div id="sheet" hidden><div>
       <b>OMOBA · BOT PRACTICE</b>
@@ -48,9 +54,10 @@
       <select id="hero" aria-label="Class for new match"></select>
       <button id="start">New match</button>
       <p id="install">iPhone · In Safari, tap Share → Add to Home Screen → Open as Web App.</p>
-      <button id="close">Resume</button> <a href="/">Leave game</a>
+      <button id="close">Resume</button> <a href="/">Leave game</a> <a href="./assets/hud/icons.md" target="_blank" rel="noopener">Credits</a>
     </div></div>
   </section>
+  <script src="./assets/hud/skills.js"></script>
   <script src="./handheld/touch.js"></script>
   <script>
     const canvas=document.getElementById('game');

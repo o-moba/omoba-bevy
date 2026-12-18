@@ -28,6 +28,23 @@ for category,pattern in [('verdant','*.glb'),('avatars','set01-*.glb')]:
   if source.name!='set01-cherry.glb': shutil.copy2(source,target/source.name)
 shutil.copy2('client/assets/verdant/surroundings.png',assets/'verdant/surroundings.png')
 shutil.copy2('client/assets/verdant/LICENSE.md',assets/'verdant/LICENSE.md')
+import json
+hud=assets/'hud'
+hud.mkdir(exist_ok=True)
+for name in ['standard-skills.png','roster-skills.png','LICENSE.md']:
+ shutil.copy2(Path('client/assets/ui/skills')/name,hud/name)
+for name in ['attack','dash','haste','recall','gold']:
+ shutil.copy2(Path('client/assets/ui/verdant/icons/hud')/f'{name}@2x.png',hud/f'{name}.png')
+shutil.copy2('client/assets/ui/verdant/icons/LICENSES.md',hud/'icons.md')
+skills=json.loads(Path('shared/assets/catalog/skills.json').read_text())['skills']
+index=[]
+for hero in ['dawnweaver','wildspark','cinderforge','edgeweaver','stormfist','veilstalker','emberveil']:
+ shutil.copy2(Path('client/assets/avatars')/f'set01-{hero}.jpg',hud/f'{hero}.jpg')
+ row=len(index)
+ kit=skills[4*row:4*row+4]
+ assert [a['slot'] for a in kit]==['q','w','e','r']
+ index.append([{'name':a['name'],'cost':a['mana_cost']} for a in kit])
+(hud/'skills.js').write_text('window.omobaSkills='+json.dumps(index)+';\n')
 shutil.copy2('ATTRIBUTION.md',assets/'ATTRIBUTION.md')
 shutil.copy2('LICENSE',assets/'LICENSE')
 (assets/'LICENSE.txt').write_text('OMOBA 3D practice and common authority: AGPL-3.0-only. Shared types: MPL-2.0. Verdant: CC-BY-4.0, Open Moba contributors. Original Set 01 models retain their embedded terms. See ATTRIBUTION.md. Source: https://github.com/o-moba/omoba-bevy\n')
