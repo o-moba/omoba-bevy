@@ -21,7 +21,7 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON portal.device_enrollments,portal.recovery_c
 -- Sign in with VK ID (portal schema 7): keyed identity hashes, tickets, game links.
 GRANT SELECT,INSERT,UPDATE,DELETE ON portal.social_identities,portal.social_tickets,
   portal.social_links,portal.email_sign_in TO :"portal_role";
-GRANT SELECT,INSERT ON portal.email_passwords TO :"portal_role";
+GRANT SELECT,INSERT ON portal.email_passwords,portal.registration_terms TO :"portal_role";
 GRANT EXECUTE ON FUNCTION portal.register_social_profile(text,text) TO :"portal_role";
 GRANT SELECT,INSERT ON portal.supporter_events TO :"portal_role";
 GRANT SELECT,INSERT,UPDATE ON portal.supporter_accounts,portal.supporter_grants,

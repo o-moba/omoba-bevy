@@ -737,6 +737,9 @@ async fn http_from(
     use axum::body::{Body, to_bytes};
     use tower::ServiceExt;
     let mut request = axum::http::Request::builder().method(method).uri(path);
+    if path.starts_with("/v1/auth/social/") && body.get("omit_terms").is_none() {
+        request = request.header("x-omoba-terms", "1");
+    }
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
@@ -763,6 +766,15 @@ async fn social_routes_are_served_over_http_and_unlink_needs_a_session() {
         .await
         .unwrap();
     let user = vk_user();
+    let (status, _) = http(
+        &app,
+        "POST",
+        "/v1/auth/social/vk",
+        None,
+        json!({"omit_terms":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
     let (status, first) = http(
         &app,
         "POST",
