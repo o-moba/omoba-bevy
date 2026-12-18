@@ -3137,8 +3137,15 @@ def base_payload(target: dict, files: dict) -> dict:
             "backup_kit_z": files["backup_kit_z"], "monitor_kit_z": files["monitor_kit_z"]}
 
 
+DEPLOY_SSH_OPTIONS = [
+    "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+    "-o", "UpdateHostKeys=no", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
+    "-o", "PermitLocalCommand=no", "-o", "ControlPath=none",
+]
+
+
 def ssh_remote(alias: str, mode: str, payload: dict | None = None, check: bool = True):
-    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, "python3", "-", "remote", mode]
+    command = ["ssh", *DEPLOY_SSH_OPTIONS, alias, "python3", "-", "remote", mode]
     if payload is not None:
         command.append(encode_payload(payload))
     result = subprocess.run(command, input=Path(__file__).read_bytes(), capture_output=True)
@@ -3154,7 +3161,7 @@ def upload(alias: str, targets, allowed: dict) -> None:
         source = allowed.get(target)
         if source is None:
             raise Refused(f"the host asked for an unexpected upload {target!r}")
-        subprocess.run(["scp", "-q", "-o", "BatchMode=yes", str(source), f"{alias}:{target}"], check=True)
+        subprocess.run(["scp", "-q", *DEPLOY_SSH_OPTIONS, str(source), f"{alias}:{target}"], check=True)
 
 
 def source_revision(explicit: str | None, version: str) -> str:
