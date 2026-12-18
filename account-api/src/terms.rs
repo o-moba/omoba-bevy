@@ -4,7 +4,7 @@ use sqlx::{Postgres, Transaction};
 
 pub(crate) fn version() -> Option<String> {
     let v = match shared::market::MARKET {
-        shared::market::Market::Ru => "1".to_string(),
+        shared::market::Market::Ru => shared::market::MARKET.legal().version?.to_owned(),
         shared::market::Market::Global => std::env::var("OMOBA_GLOBAL_LEGAL_VERSION").ok()?,
         _ => return None,
     };

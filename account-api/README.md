@@ -133,7 +133,7 @@ upgrade. Runtime roles can read the marker. Both the lobby and Account API
 refuse a database belonging to another region. The game
 uses the corresponding version of the `omoba-web` portal for a signed device
 enrollment. Its public `GET /v1/auth/methods` discloses only the Account API's
-region and enabled provider names. Provider exchanges and email-code routes
+region, registration edition and enabled sign-in methods. Provider exchanges and email-code routes
 stay behind the protected portal ingress. Expose only `GET /v1/auth/region`
 and `GET /v1/auth/methods` in addition to the existing native endpoints and
 public release catalog. The international host can import
