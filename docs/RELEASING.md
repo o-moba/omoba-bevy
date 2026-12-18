@@ -205,8 +205,10 @@ for the owner.
    add the processed build to your tester group.
 6. Optional local extras: `make release-mac` / `make release-ios` and
    `make release-draft` upload local packages into the same draft (`--clobber`).
-7. Review the draft on GitHub, download one package per platform, smoke it,
-   then publish: `gh release edit v0.24.0 --draft=false`.
+7. Preview the draft on GitHub. Write the title, release notes, download instructions
+   and public test results in English. Check generated text and links too.
+   Download and smoke-test one package per platform. When the release is
+   approved, publish it with `gh release edit v0.24.0 --draft=false`.
 
 ## DEV-contour tester builds
 

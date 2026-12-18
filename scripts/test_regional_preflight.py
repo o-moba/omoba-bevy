@@ -56,3 +56,20 @@ class UnifiedClient(TestCase):
         for override in ({"api": "1"}, {"portal": "1"}, {"client": "1"}, {"discovery": "ru"}, {"api": None}):
             with self.subTest(override=override):
                 self.assertEqual(self.run_check(**override), 1)
+
+
+class IncompleteResponse(TestCase):
+    def test_partial_response_does_not_hide_remaining_checks_or_print_payload(self):
+        from http.client import IncompleteRead
+        from unittest.mock import patch
+
+        argv = ["check", "--network-region", "global"]
+        with (patch("sys.argv", argv),
+              patch.object(check, "get_json", return_value=({"unexpected": "private-example"}, {})),
+              patch.object(check, "oauth_start"),
+              patch.object(check, "legal_page", side_effect=IncompleteRead(b"private-example")) as pages,
+              patch("builtins.print") as output):
+            self.assertEqual(check.main(), 1)
+        self.assertEqual(pages.call_count, 4)
+        self.assertIn("IncompleteRead", str(output.call_args_list))
+        self.assertNotIn("private-example", str(output.call_args_list))
