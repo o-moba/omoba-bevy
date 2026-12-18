@@ -21,8 +21,12 @@
    and `OMOBA_GLOBAL_LEGAL_VERSION`. Without a discovery override a fresh
    installation contacts the RU origin, including from abroad. Without the
    international edition native Global email is unavailable.
-6. Run scripts/check_regional_sign_in.py from real RU and supported international
-   networks. Confirm document versions, OAuth after explicit acceptance, actual
+6. Export the same two public release inputs as the package build, then run
+   `python3 scripts/check_regional_sign_in.py --client-config --network-region ru`
+   on a Russian network. Repeat with `--network-region global` in supported
+   international countries. This checks the configured discovery origin and
+   compares API, portal, document and client editions. It never accepts terms.
+   Confirm OAuth after explicit acceptance, actual
    mail receipt, relaunch with the same profile and a lost connection after
    approval. Test travel, unknown IP and a wrong region without creating a
    second profile. For a wrong region, retry with a known connection or use

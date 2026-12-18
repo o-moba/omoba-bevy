@@ -422,7 +422,9 @@ async fn dispatch(
         if restricted {
             options.methods.clear();
         }
-        return Ok(json!(options));
+        let mut reply = json!(options);
+        reply["registration_version"] = json!(terms::version());
+        return Ok(reply);
     }
     if restricted {
         return Err(forbidden());
