@@ -16,6 +16,7 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON portal.web_pairings,portal.web_sessions,
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA portal TO :"portal_role";
 GRANT SELECT,INSERT,UPDATE,DELETE ON portal.ekza_library_links TO :"portal_role";
 GRANT SELECT,INSERT,UPDATE,DELETE ON portal.class_builds TO :"portal_role";
+GRANT SELECT, INSERT (id,profile_id,sha256,document,permission) ON portal.face_submissions TO :"portal_role";
 GRANT SELECT,INSERT,UPDATE,DELETE ON portal.device_enrollments,portal.recovery_codes,
   portal.supporter_nonces TO :"portal_role";
 -- Sign in with VK ID (portal schema 7): keyed identity hashes, tickets, game links.

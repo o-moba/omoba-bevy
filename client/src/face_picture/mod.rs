@@ -3,6 +3,9 @@
 #[cfg(target_os = "android")]
 mod android;
 mod bitmap;
+mod loops;
+use ekza_bevy_sdk::face::{FaceAnimation, MAX_BYTES};
+pub(crate) use loops::{IMPORTED, bundled};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop;
 #[cfg(target_os = "ios")]
@@ -29,18 +32,21 @@ pub(crate) enum FaceChoice {
     Profile,
     Custom,
     Black,
+    Loop(u8),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum PickError {
     File,
     Picker,
+    Animation,
     Save,
 }
 
 impl PickError {
     fn key(self) -> &'static str {
         match self {
+            Self::Animation => "collection.face.invalid_loop",
             Self::File => "collection.face.error_file",
             Self::Picker => "collection.face.error_picker",
             Self::Save => "collection.face.error_save",
@@ -53,32 +59,49 @@ struct Saved {
     choice: FaceChoice,
     rgba: Vec<u8>,
     profile_rgba: Vec<u8>,
+    imported: Option<FaceAnimation>,
 }
 
 impl Saved {
     fn read(path: &Path) -> Option<Self> {
-        let bytes = read_limited(path, 2 * PIXELS + MAGIC.len() + 2).ok()?;
+        let bytes = read_limited(path, 2 * PIXELS + MAX_BYTES + MAGIC.len() + 2).ok()?;
         let (&tag, content) = bytes.strip_prefix(MAGIC)?.split_first()?;
         let (&flags, pixels) = content.split_first()?;
-        if flags > 3 || pixels.len() != flags.count_ones() as usize * PIXELS {
+        let image_len = (flags & 3).count_ones() as usize * PIXELS;
+        if flags > 7 || pixels.len() < image_len || (pixels.len() > image_len) != (flags & 4 != 0) {
             return None;
         }
+        let (pixels, extra) = pixels.split_at(image_len);
+        let imported = if extra.is_empty() {
+            None
+        } else {
+            Some(FaceAnimation::from_json(extra).ok()?)
+        };
         let custom_len = if flags & 1 != 0 { PIXELS } else { 0 };
         let (custom, profile) = pixels.split_at(custom_len);
         let choice = match tag {
             0 => FaceChoice::Profile,
             1 if !custom.is_empty() => FaceChoice::Custom,
             2 => FaceChoice::Black,
+            255 if imported.is_some() => FaceChoice::Loop(IMPORTED),
+            3..=254 if ((tag - 3) as usize) < bundled().len() => FaceChoice::Loop(tag - 3),
             _ => return None,
         };
         Some(Self {
             choice,
             rgba: custom.to_vec(),
             profile_rgba: profile.to_vec(),
+            imported,
         })
     }
 
-    fn write(path: &Path, choice: FaceChoice, rgba: &[u8], profile: &[u8]) -> io::Result<()> {
+    fn write(
+        path: &Path,
+        choice: FaceChoice,
+        rgba: &[u8],
+        profile: &[u8],
+        imported: Option<&FaceAnimation>,
+    ) -> io::Result<()> {
         let dir = path.parent().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(dir)?;
         let nonce = getrandom::u64().map_err(|_| io::ErrorKind::Other)?;
@@ -97,11 +120,17 @@ impl Saved {
                 FaceChoice::Profile => 0,
                 FaceChoice::Custom => 1,
                 FaceChoice::Black => 2,
+                FaceChoice::Loop(id) => id.checked_add(3).ok_or(io::ErrorKind::InvalidData)?,
             }])?;
-            let flags = u8::from(!rgba.is_empty()) | (u8::from(!profile.is_empty()) << 1);
+            let flags = u8::from(!rgba.is_empty())
+                | (u8::from(!profile.is_empty()) << 1)
+                | (u8::from(imported.is_some()) << 2);
             file.write_all(&[flags])?;
             file.write_all(rgba)?;
             file.write_all(profile)?;
+            if let Some(animation) = imported {
+                file.write_all(&animation.to_json())?;
+            }
             file.sync_all()?;
             drop(file);
             fs::rename(&tmp, path)
@@ -132,6 +161,7 @@ enum Destination {
     #[default]
     Face,
     ProfileCard,
+    Animation,
 }
 
 type PickResult = Result<Option<Vec<u8>>, PickError>;
@@ -139,6 +169,7 @@ type PickResult = Result<Option<Vec<u8>>, PickError>;
 #[derive(Resource, Default)]
 pub(crate) struct FacePicture {
     saved: Saved,
+    frames: std::collections::HashMap<u8, loops::Frames>,
     path: Option<PathBuf>,
     image: Option<Handle<Image>>,
     profile_image: Option<Handle<Image>>,
@@ -167,6 +198,7 @@ impl FacePicture {
     }
     pub(crate) fn error_key(&self) -> Option<&'static str> {
         self.scoped_error(Destination::Face)
+            .or_else(|| self.scoped_error(Destination::Animation))
     }
     pub(crate) fn profile_error_key(&self) -> Option<&'static str> {
         self.scoped_error(Destination::ProfileCard)
@@ -178,11 +210,16 @@ impl FacePicture {
     }
 
     pub(crate) fn choose(&mut self, choice: FaceChoice) {
+        if let FaceChoice::Loop(i) = choice
+            && !self.frames.contains_key(&i)
+        {
+            return;
+        }
         if choice == FaceChoice::Custom && self.image.is_none() {
             self.pick_file();
             return;
         }
-        if self.target == Destination::Face {
+        if self.target != Destination::ProfileCard {
             self.discard_pending = self.busy();
         }
         self.error = None;
@@ -201,9 +238,14 @@ impl FacePicture {
 
     fn persist(&self, choice: FaceChoice, rgba: &[u8], profile: &[u8]) -> Result<(), PickError> {
         let path = self.path.as_deref().ok_or(PickError::Save)?;
-        Saved::write(path, choice, rgba, profile).map_err(|_| PickError::Save)
+        Saved::write(path, choice, rgba, profile, self.saved.imported.as_ref())
+            .map_err(|_| PickError::Save)
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn pick_animation(&mut self) {
+        self.open_picker(Destination::Animation);
+    }
     pub(crate) fn pick_file(&mut self) {
         self.open_picker(Destination::Face);
     }
@@ -229,6 +271,27 @@ impl FacePicture {
     fn finish_pick(&mut self, reply: PickResult, images: &mut Assets<Image>) {
         match reply {
             Ok(Some(pixels)) => match self.target {
+                Destination::Animation => {
+                    let Ok(animation) = FaceAnimation::from_json(&pixels) else {
+                        self.error = Some((self.target, PickError::Animation));
+                        return;
+                    };
+                    let choice = FaceChoice::Loop(IMPORTED);
+                    let previous = self.saved.imported.replace(animation);
+                    if self
+                        .persist(choice, &self.saved.rgba, &self.saved.profile_rgba)
+                        .is_err()
+                    {
+                        self.saved.imported = previous;
+                        self.error = Some((self.target, PickError::Save));
+                        return;
+                    }
+                    self.frames.insert(
+                        IMPORTED,
+                        loops::Frames::upload(self.saved.imported.as_ref().unwrap(), images),
+                    );
+                    self.saved.choice = choice;
+                }
                 Destination::Face => {
                     if self
                         .persist(FaceChoice::Custom, &pixels, &self.saved.profile_rgba)
@@ -274,6 +337,11 @@ impl FacePicture {
             use desktop as platform;
             #[cfg(target_os = "ios")]
             use ios as platform;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if target == Destination::Animation {
+                let _ = tx.send(platform::pick_animation());
+                return;
+            }
             let reply = platform::pick()
                 .and_then(|data| data.map(|data| bitmap::portrait(&data)).transpose());
             let _ = tx.send(reply);
@@ -315,6 +383,7 @@ fn poll(
             path,
             ..default()
         };
+        face.prepare(&mut images);
     }
     let Some(pending) = face.pending.as_ref() else {
         return;
@@ -337,6 +406,7 @@ fn resolve(
     thumbs: Res<AvatarThumbnails>,
     images: Res<Assets<Image>>,
     mut portrait: ResMut<LocalFacePortrait>,
+    time: Res<Time<Real>>,
 ) {
     let profile = card
         .display_portrait(&thumbs, face.profile_photo())
@@ -348,6 +418,9 @@ fn resolve(
         FaceChoice::Profile => profile,
         FaceChoice::Custom => face.image.clone(),
         FaceChoice::Black => None,
+        FaceChoice::Loop(slot) => face
+            .loop_frame(slot, time.elapsed().as_millis() as u64)
+            .cloned(),
     };
     if portrait.0 != desired {
         portrait.0 = desired;
@@ -377,7 +450,8 @@ mod tests {
     #[test]
     fn default_tracks_card_and_personal_photo_without_losing_a_saved_override() {
         let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
+        app.init_resource::<Time<Real>>()
+            .init_resource::<Assets<Image>>()
             .init_resource::<FacePicture>()
             .init_resource::<LocalFacePortrait>()
             .init_resource::<AvatarThumbnails>();
@@ -461,13 +535,48 @@ mod tests {
     }
 
     #[test]
+    fn imported_loop_is_atomic_and_can_be_reselected_after_restart() {
+        let path = std::env::temp_dir().join(format!("omoba-loop-{:x}", getrandom::u64().unwrap()));
+        let mut face = FacePicture {
+            path: Some(path.clone()),
+            target: Destination::Animation,
+            ..default()
+        };
+        let mut images = Assets::<Image>::default();
+        face.prepare(&mut images);
+        let mut custom: serde_json::Value =
+            serde_json::from_slice(&bundled()[0].to_json()).unwrap();
+        custom["name"] = serde_json::json!("Imported");
+        face.finish_pick(Ok(Some(serde_json::to_vec(&custom).unwrap())), &mut images);
+        assert_eq!(face.choice(), FaceChoice::Loop(IMPORTED));
+        assert_eq!(face.loop_name(), Some("Imported"));
+        face.finish_pick(Ok(Some(b"{}".to_vec())), &mut images);
+        assert_eq!(face.error_key(), Some("collection.face.invalid_loop"));
+        face.choose(FaceChoice::Loop(6));
+        let mut restored = FacePicture {
+            saved: Saved::read(&path).unwrap(),
+            path: Some(path.clone()),
+            ..default()
+        };
+        restored.prepare(&mut images);
+        assert_eq!(restored.choice(), FaceChoice::Loop(6));
+        restored.choose(FaceChoice::Loop(IMPORTED));
+        assert_eq!(restored.loop_name(), Some("Imported"));
+        assert_eq!(
+            Saved::read(&path).unwrap().choice,
+            FaceChoice::Loop(IMPORTED)
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn preferences_round_trip_both_pictures_and_reject_a_partial_write() {
         let tmp =
             std::env::temp_dir().join(format!("omoba-face-test-{:x}", getrandom::u64().unwrap()));
         let path = tmp.join("avatar-face.bin");
         let a = vec![12; PIXELS];
         let b = vec![23; PIXELS];
-        Saved::write(&path, FaceChoice::Black, &a, &b).unwrap();
+        Saved::write(&path, FaceChoice::Black, &a, &b, None).unwrap();
         let saved = Saved::read(&path).unwrap();
         assert_eq!(saved.choice, FaceChoice::Black);
         assert_eq!(saved.rgba, a);

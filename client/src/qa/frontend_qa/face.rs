@@ -27,6 +27,9 @@ enum Step {
     Collection,
     CheckDefault,
     CheckBlack,
+    CheckLoop,
+    WaitLoop,
+    FinishLoop,
     CheckCustom,
     Capture,
     CheckProfile,
@@ -110,6 +113,29 @@ fn drive(
                 return;
             }
             Step::CheckDefault
+        }
+        Step::CheckDefault
+            if std::env::var("OMOBA_FACE_LOOP_QA").as_deref() == Ok("1")
+                && controls.press("FaceLoop-0") =>
+        {
+            Step::CheckLoop
+        }
+        Step::CheckLoop if applied(FaceChoice::Loop(0)) => {
+            qa.original.clone_from(&local.0);
+            Step::WaitLoop
+        }
+        Step::WaitLoop if applied(FaceChoice::Loop(0)) && local.0 != qa.original => {
+            commands
+                .spawn(offscreen::screenshot(surface.as_deref().map(|s| &s.image)))
+                .observe(save_to_disk(qa.screenshot.clone()))
+                .observe(|_: On<ScreenshotCaptured>, mut qa: ResMut<FaceQa>| {
+                    qa.step = Step::FinishLoop;
+                });
+            Step::Capture
+        }
+        Step::FinishLoop if qa.screenshot.is_file() => {
+            exit.write(AppExit::Success);
+            return;
         }
         Step::CheckDefault if applied(FaceChoice::Profile) && controls.press("FaceBlack") => {
             qa.original.clone_from(&local.0);

@@ -1401,6 +1401,20 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
+## [0.48.0] - 2026-12-19
+
+- Choose one of seven animated masks in Avatars → Face. The selection
+  follows your hero in the collection, lobby and match on this device.
+  Models need an `OMOBA_Face` display. Photos and the black mask remain available.
+- Import an Ekza face animation on desktop. Ekza Bevy SDK 0.10.0 validates
+  the file, draws each frame and plays the loop without a network connection.
+- Add Face Studio to the companion portal for Ekza-enabled markets. Creators
+  can edit frames, download JSON and submit a design for review once the
+  matching portal and Account API are deployed.
+- Operators need Account API schema 15 and the updated portal grants for
+  submissions. Review [the workflow](docs/animated-faces.md) before rollout.
+  This release leaves the match protocol unchanged.
+
 ## [0.47.0] - 2026-11-24
 
 - Give public Casual PvP and vs Bots rosters 30 bot personas with bundled
