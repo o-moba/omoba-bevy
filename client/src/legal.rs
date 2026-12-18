@@ -55,6 +55,8 @@ fn documents(market: shared::market::Market) -> Legal {
             version: Some(version),
             terms: Some("https://app.omoba.io/terms"),
             privacy: Some("https://app.omoba.io/privacy"),
+            age_rating: Some("12+"),
+            support_email: Some("wotorimovako@gmail.com"),
             ..Legal::NONE
         };
     }
@@ -721,6 +723,12 @@ fn spawn_card(
                             },
                             Name::new("LegalCardBodyText"),
                         ));
+                        if consent.region.id == "global" && legal.version.is_some() {
+                            body.spawn((
+                                caption(Localized::new("legal.card.beta")),
+                                Name::new("LegalBetaNotice"),
+                            ));
+                        }
                         body.spawn((
                             Node {
                                 flex_wrap: FlexWrap::Wrap,
@@ -1250,6 +1258,15 @@ mod tests {
                 consent.region.legal.privacy,
                 Some("https://app.omoba.io/privacy")
             );
+            assert_eq!(
+                consent.region.legal.support_email,
+                Some("wotorimovako@gmail.com")
+            );
+            assert_eq!(
+                text_of(&mut app, "LegalCardAgeText").as_deref(),
+                Some("12+")
+            );
+            assert!(text_of(&mut app, "LegalBetaNotice").is_some());
             assert!(continue_disabled(&mut app));
             harness::press(app.world_mut(), "LegalAccept");
             app.update();
@@ -1426,7 +1443,7 @@ mod tests {
         );
         assert_eq!(
             text_of(&mut app, "AboutSupport").as_deref(),
-            Some("Support: prostosobolev@gmail.com")
+            Some("Support: wotori@list.ru")
         );
         harness::press(app.world_mut(), "AboutSource");
         app.update();

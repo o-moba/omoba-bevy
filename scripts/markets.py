@@ -139,7 +139,7 @@ MARKETS = {
                              privacy="https://omoba.ru/privacy",
                              terms="https://omoba.ru/terms",
                              source="https://github.com/o-moba/omoba-bevy/tree/v{version}-ru",
-                             support_email="prostosobolev@gmail.com",
+                             support_email="wotori@list.ru",
                              age_rating="12+"),
                  player_readme="ru"),
     "cn": Market("cn", {"ekza": False, "supporter": False, "vk_sign_in": False}, "zh-Hans", "cn",

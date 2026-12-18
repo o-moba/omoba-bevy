@@ -839,9 +839,9 @@ class Markets(unittest.TestCase):
                      "8aae7af23308babb6d39481e616ae57e1f405a222ad7b6c8741a0399dbe77f0b",
                  ("linux", release.resolve_flavor("dev")): "947518629a43e87e4007d491d405b1c5825b0f5d2089ccccd67bda9199292765",
                  ("linux", release.resolve_flavor("dev", market="ru")):
-                     "c5785a47ed7bc8f9c7576d8c88f2bbf2ada675cdbd309f5b93936ddb4c78df8d",
+                     "66c41c5bfe22f1c33a3ea7fc0924a7b6f418bba92f130436a85ea1bc64290714",
                  ("macos", release.resolve_flavor("dev", market="ru")):
-                     "7e42be672a51466e0d646ef7a9ebacc3c7f9d38c560950984467e81717f32798"}
+                     "f6d4453ac1d4bd04a42426b194f42d1078f58d204e241feb8784f88f242faee4"}
         for (target, flavor), digest in cases.items():
             with self.subTest(target=target, contour=flavor.contour, market=flavor.market, server=flavor.server):
                 text = release.player_readme("0.45.0", target, flavor)
