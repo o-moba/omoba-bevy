@@ -51,6 +51,8 @@
   "collection.weapon_download_ready": "Выбранное оружие готово.",
   "collection.weapon_not_available": "Выбранное оружие недоступно. Обновите Studio или выберите другой предмет.",
   "collection.face.tab": "Лицо",
+  "collection.face.import": "Загрузить анимацию…",
+  "collection.face.invalid_loop": "Выберите JSON с анимацией лица Ekza до 16 КБ.",
   "collection.face.title": "Лицо героя",
   "collection.face.profile": "Из профиля",
   "collection.face.pick": "Выбрать картинку…",

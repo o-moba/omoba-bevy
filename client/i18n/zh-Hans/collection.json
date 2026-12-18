@@ -51,6 +51,8 @@
   "collection.weapon_download_ready": "所选手持装备已就绪。",
   "collection.weapon_not_available": "所选手持装备不可用。请刷新 Studio 或选择其他装备。",
   "collection.face.tab": "面容",
+  "collection.face.import": "导入动画…",
+  "collection.face.invalid_loop": "请选择不超过 16 KB 的有效 Ekza 面容动画 JSON 文件。",
   "collection.face.title": "英雄面容",
   "collection.face.profile": "个人资料头像",
   "collection.face.pick": "选择图片…",

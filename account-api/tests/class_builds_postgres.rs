@@ -460,3 +460,98 @@ async fn runtime_grants_support_private_builds_without_game_authority() {
             .is_err()
     );
 }
+
+#[tokio::test]
+#[ignore = "requires explicit disposable OMOBA_PORTAL_TEST_DATABASE_URL"]
+async fn face_submission_is_private_validated_and_reviewed_by_digest() {
+    let app = app().await;
+    let (_, token) = login(&app).await;
+    let (_, other) = login(&app).await;
+    let catalog: Value =
+        serde_json::from_str(include_str!("../../client/assets/faces/defaults.json")).unwrap();
+    let doc = catalog[0].clone();
+    let list = "me/face-submissions";
+    let path = "me/face-submissions?permission=omoba-v1";
+    if !shared::market::FEATURES.ekza {
+        assert_eq!(
+            http(&app, Some(&token), "GET", list, None).await.0,
+            StatusCode::FORBIDDEN
+        );
+        return;
+    }
+    assert_eq!(
+        http(&app, None, "POST", path, Some(doc.clone())).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        http(&app, Some(&token), "POST", list, Some(doc.clone()))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut bad = doc.clone();
+    bad["status"] = json!("approved");
+    assert_eq!(
+        http(&app, Some(&token), "POST", path, Some(bad)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (code, receipt) = http(&app, Some(&token), "POST", path, Some(doc.clone())).await;
+    assert_eq!(code, StatusCode::OK, "{receipt:?}");
+    assert_eq!(receipt["status"], "pending");
+    assert_eq!(
+        http(&app, Some(&token), "POST", path, Some(doc.clone()))
+            .await
+            .1,
+        receipt
+    );
+    assert_eq!(
+        http(&app, Some(&other), "GET", list, None).await.1["submissions"],
+        json!([])
+    );
+    let review = |action: &str| {
+        [
+            action.to_owned(),
+            receipt["id"].as_str().unwrap().to_owned(),
+            receipt["sha256"].as_str().unwrap().to_owned(),
+        ]
+    };
+    let mut swapped = review("approve");
+    swapped[2] = "0".repeat(64);
+    assert!(face_submissions::review(&app.pool, &swapped).await.is_err());
+    assert!(
+        face_submissions::review(&app.pool, &review("export"))
+            .await
+            .is_err()
+    );
+    let preview = face_submissions::review(&app.pool, &review("preview"))
+        .await
+        .unwrap();
+    assert_eq!(crypto::hash(preview.as_bytes()), receipt["sha256"]);
+    face_submissions::review(&app.pool, &review("approve"))
+        .await
+        .unwrap();
+    assert_eq!(
+        http(&app, Some(&token), "GET", list, None).await.1["submissions"][0]["status"],
+        "approved"
+    );
+    let exported = face_submissions::review(&app.pool, &review("export"))
+        .await
+        .unwrap();
+    assert_eq!(exported, preview);
+    let clip = ekza_bevy_sdk::face::FaceAnimation::from_json(exported.as_bytes()).unwrap();
+    assert!(clip.rgba(clip.frame_index(1300)).is_some());
+    assert_eq!(serde_json::from_str::<Value>(&exported).unwrap(), doc);
+    for i in 1..=10 {
+        let mut v = doc.clone();
+        v["name"] = json!(format!("Variant {i}"));
+        let status = http(&app, Some(&token), "POST", path, Some(v)).await.0;
+        assert_eq!(
+            status,
+            if i == 10 {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::OK
+            }
+        );
+    }
+}

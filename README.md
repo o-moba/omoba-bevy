@@ -28,6 +28,7 @@ a character, a map, a sound, an idea or a pull request. Help shape what comes ne
 | Test on an iPhone | [Device build](mobile/ios/README.md) and [TestFlight workflow](mobile/ios/TESTFLIGHT.md) |
 | Make characters, worlds or effects | [Create with us](#create-with-us) |
 | Find a class, ability, combat handler or test | [Hero code map](docs/hero-code-map.md) and [repository skill](.agents/skills/omoba-class-navigator/SKILL.md) |
+| Animate an avatar face | [Face Studio and SDK workflow](docs/animated-faces.md) |
 | Bring avatars into another game | [Integrate Ekza](#bring-ekza-into-your-game) |
 | Host matches or connect a phone and PC | [Hosting and connection](#host-a-practice-match) and [runbook](RUNBOOK.md) |
 | Help the game and its protocol grow | [Support the project](#support-the-project) |
@@ -35,7 +36,7 @@ a character, a map, a sound, an idea or a pull request. Help shape what comes ne
 ## What you can play today
 
 This is a **native beta under active development**. The source version is
-[`0.47.0`](Cargo.toml); see [features](docs/features.md) and
+[`0.48.0`](Cargo.toml); see [features](docs/features.md) and
 [changes](CHANGELOG.md) for the detailed implementation history. A source version
 is not a promise of a published installer or a live public server.
 

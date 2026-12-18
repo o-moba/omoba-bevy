@@ -68,6 +68,7 @@ Several techniques span cast-time setup, ticking, hit hooks, or an ally action.
 | Cast visuals, weapon flash, audio and animation profile | [Skill presentation registry](../client/assets/config/skills.skillfx), [presentation loader](../client/src/skill_presentation.rs#L532), [cosmetics guide](combat-cosmetics.md) |
 | Class names and ability tooltips | [Russian class names](../client/i18n/ru/hero.json), ability translations in [English](../client/i18n/en/ability.json), [Russian](../client/i18n/ru/ability.json), and [Simplified Chinese](../client/i18n/zh-Hans/ability.json) |
 | Default Set 01 character models and thumbnails | [Class-to-avatar mapping](../shared/src/lib.rs#L281), [avatar manifest](../client/assets/avatars/manifest.json#L143) |
+| Animated face display and creator submissions | [SDK face workflow](animated-faces.md), [bundled faces](../client/assets/faces/defaults.json), [face controls](../client/src/frontend/collection/face.rs), [local material binding](../client/src/world/face.rs) |
 | Character, skin, and handheld authoring requirements | [Hero design source](../shared/assets/catalog/hero-designs.source.json), [hero design policy](hero-designs.md) and [game contract](../shared/assets/catalog/game-contract.json) |
 | Balance probes and how to run them | [Balance tuning](balance-tuning.md), [launch roster playtest](launch-roster.md), and the [forty-eight-slot execution test](../common/src/skills/roster_tests.rs#L1408) |
 
