@@ -1,6 +1,6 @@
 {
   "region.title": "Your account region",
-  "region.suggested": "Region detected by IP. If incorrect, stop here and contact support.",
+  "region.suggested": "We used your IP address to detect the region. Travel or a VPN can affect the result. If the region is wrong for your country of residence, check again or contact support.",
   "region.ru": "Russia",
   "region.global": "International",
   "region.separate_accounts": "Each region has its own account, friends and progress. The server is selected automatically for your account.",

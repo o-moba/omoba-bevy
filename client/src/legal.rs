@@ -67,7 +67,7 @@ pub(crate) fn age_rating() -> Option<&'static str> {
 }
 
 /// Whether Settings has an About page: the region has a document, a link or
-/// the age sign (the global market has none, so its Settings are unchanged).
+/// the age sign, including international builds with a published edition.
 pub(crate) fn about_shown() -> bool {
     bound_region().legal.any()
 }
@@ -1223,6 +1223,38 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<LegalConsent>().lookup_failed);
         assert!(continue_disabled(&mut app));
+    }
+
+    #[test]
+    fn global_discovery_requires_the_configured_edition_before_binding() {
+        let mut consent = LegalConsent::for_test(ru(), None);
+        consent.choosing_region = true;
+        let mut app = card_app(consent);
+        let (send, receive) = std::sync::mpsc::channel();
+        app.insert_resource(RegionSuggestion(std::sync::Mutex::new(receive)));
+        send.send(Some(crate::account_region::RegionId::Global))
+            .unwrap();
+        app.update();
+        app.update();
+        let edition = option_env!("OMOBA_GLOBAL_LEGAL_VERSION").filter(|v| !v.is_empty());
+        let consent = app.world().resource::<LegalConsent>();
+        assert_eq!(consent.region.id, "global");
+        assert!(!consent.accepted());
+        assert_eq!(consent.region.legal.version, edition);
+        if edition.is_some() {
+            assert_eq!(
+                consent.region.legal.terms,
+                Some("https://app.omoba.io/terms")
+            );
+            assert_eq!(
+                consent.region.legal.privacy,
+                Some("https://app.omoba.io/privacy")
+            );
+            assert!(continue_disabled(&mut app));
+            harness::press(app.world_mut(), "LegalAccept");
+            app.update();
+        }
+        assert!(!continue_disabled(&mut app));
     }
 
     #[test]
