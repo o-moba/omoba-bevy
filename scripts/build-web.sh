@@ -19,14 +19,18 @@ python3 - <<'PY'
 from pathlib import Path
 import shutil
 assets=Path('browser-client/static/assets')
-for name in ['terrain-atlas.png','props-atlas.png']:
- target=assets/'world2d'/name;target.parent.mkdir(parents=True,exist_ok=True)
- shutil.copy2(Path('client/assets/world2d')/name,target)
-skins=['mossback-teapot','neon-axolotl-courier','origami-storm-heron','clockwork-turnip-oracle','void-jelly-astronaut','cathedral-moth-bellringer','tidal-typewriter-crab']
-for skin in skins:
- target=assets/'sprites'/f'{skin}.png';target.parent.mkdir(parents=True,exist_ok=True)
- shutil.copy2(Path('client/assets/sprites')/f'{skin}.png',target)
-(assets/'LICENSE.txt').write_text('OMOBA original 2D sprites and terrain: CC0-1.0.\nSource: https://github.com/o-moba/omoba-bevy\nBrowser practice and common authority: AGPL-3.0-only.\nShared types: MPL-2.0.\nBevy: MIT OR Apache-2.0; third-party licenses remain applicable.\n')
+if any((assets/name).exists() for name in ['sprites','world2d']):
+ raise SystemExit('Move the previous sprite build out of browser-client/static/assets before packaging 3D practice.')
+for category,pattern in [('verdant','*.glb'),('avatars','set01-*.glb')]:
+ target=assets/category
+ target.mkdir(parents=True,exist_ok=True)
+ for source in sorted((Path('client/assets')/category).glob(pattern)):
+  if source.name!='set01-cherry.glb': shutil.copy2(source,target/source.name)
+shutil.copy2('client/assets/verdant/surroundings.png',assets/'verdant/surroundings.png')
+shutil.copy2('client/assets/verdant/LICENSE.md',assets/'verdant/LICENSE.md')
+shutil.copy2('ATTRIBUTION.md',assets/'ATTRIBUTION.md')
+shutil.copy2('LICENSE',assets/'LICENSE')
+(assets/'LICENSE.txt').write_text('OMOBA 3D practice and common authority: AGPL-3.0-only. Shared types: MPL-2.0. Verdant: CC-BY-4.0, Open Moba contributors. Original Set 01 models retain their embedded terms. See ATTRIBUTION.md. Source: https://github.com/o-moba/omoba-bevy\n')
 PY
 # Some automation shells set NO_COLOR=1, while Trunk's clap parser expects a
 # boolean spelling. Select the same behavior explicitly for the child process.
@@ -40,7 +44,7 @@ import hashlib,json,re,subprocess
 root=Path('builds/browser-practice')
 files=sorted(p for p in root.rglob('*') if p.is_file() and p.name!='BUILD_INFO.json')
 version=re.search(r'(?m)^version = "([^"]+)"',Path('Cargo.toml').read_text()).group(1)
-info={'entry':'index.html','mode':'local-practice','version':version,
+info={'entry':'index.html','renderer':'webgl2-3d','mode':'local-practice','version':version,
  'commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
  'dirty':bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip()),
  'sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},

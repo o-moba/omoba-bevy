@@ -1,0 +1,174 @@
+#controls {
+  --left: max(14px, env(safe-area-inset-left));
+  --right: max(14px, env(safe-area-inset-right));
+  --bottom: max(12px, env(safe-area-inset-bottom));
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font:
+    600 14px -apple-system,
+    system-ui,
+    sans-serif;
+  color: #f6f6ee;
+  overscroll-behavior: none;
+}
+#field,
+#sheet {
+  position: absolute;
+  inset: 0;
+}
+#controls button,
+#hero,
+#controls a,
+#score,
+#stick {
+  background: #081421e6;
+  border: 1px solid #a7c2e277;
+  border-radius: 16px;
+  box-shadow: 0 3px 12px #0005;
+  color: inherit;
+  font: inherit;
+  padding: 0 12px;
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: none;
+}
+#toolbar {
+  position: absolute;
+  left: var(--left);
+  right: var(--right);
+  top: max(8px, env(safe-area-inset-top));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+#score {
+  display: grid;
+  place-items: center;
+  white-space: pre-line;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+#stick {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  left: calc(var(--left) + 12px);
+  bottom: calc(var(--bottom) + 10px);
+  background: radial-gradient(#04111bab, #11253966);
+  display: grid;
+  place-items: center;
+}
+#stick div {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 25%, #dcf7ff, #4fa5cd 65%, #1e6588);
+  border: 2px solid #dcf7ffbf;
+  pointer-events: none;
+}
+#actions {
+  position: absolute;
+  right: var(--right);
+  bottom: var(--bottom);
+  display: grid;
+  grid-template-columns: repeat(4, clamp(44px, 8vw, 55px));
+  gap: 7px;
+}
+#actions button {
+  padding: 0;
+  min-height: 48px;
+  border-color: #6bc6ff;
+  font-size: 16px;
+}
+#actions button:nth-child(n + 5) {
+  font-size: 13px;
+  border-color: #c5d1e4a3;
+}
+#actions [data-key="8"],
+#controls #start {
+  grid-column: span 2;
+  background: #f4ce84;
+  color: #141924;
+  font-size: 15px;
+}
+#controls button:active,
+#controls button.active {
+  background: #e3f4ff;
+  color: #092941;
+}
+#actions button.cooling {
+  opacity: 0.8;
+  color: #f4ce84;
+}
+#sheet:not([hidden]) {
+  display: grid;
+  place-items: center;
+  background: #040c18b8;
+  z-index: 1;
+  overflow: auto;
+  touch-action: pan-y;
+  padding: max(env(safe-area-inset-top), 10px) var(--right) var(--bottom)
+    var(--left);
+}
+#sheet > div {
+  background: #0b1829;
+  border: 1px solid #adc2da66;
+  padding: 16px 18px;
+  border-radius: 20px;
+  width: min(100%, 490px);
+  text-align: center;
+}
+#sheet p {
+  font-weight: 400;
+  line-height: 1.4;
+  margin: 10px auto;
+  color: #c6d8ec;
+}
+#sheet b {
+  color: #f4ce84;
+  letter-spacing: 0.14em;
+}
+#sheet a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+#sheet select,
+#sheet button {
+  margin: 3px;
+}
+@media (max-width: 410px) {
+  #score {
+    font-size: 10px;
+    padding: 0 6px;
+  }
+  #stick {
+    left: var(--left);
+    height: 94px;
+    width: 94px;
+  }
+  #actions {
+    gap: 4px;
+  }
+}
+@media (max-height: 340px) {
+  #sheet p {
+    font-size: 12px;
+    margin: 4px auto;
+  }
+  #sheet > div {
+    padding: 8px;
+  }
+  #actions button {
+    min-height: 44px;
+  }
+}
