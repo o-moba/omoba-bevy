@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod devices;
 pub mod ekza_library;
 mod email_sign_in;
+pub mod face_submissions;
 pub mod game_directory;
 pub mod moderation;
 mod oidc;
@@ -52,7 +53,7 @@ pub const YOOKASSA_MIGRATION: &str = include_str!("../migrations/009_yookassa_su
 pub const LEADERBOARD_MIGRATION: &str = include_str!("../migrations/011_leaderboard.sql");
 pub const REGIONAL_SIGN_IN_MIGRATION: &str = include_str!("../migrations/012_regional_sign_in.sql");
 /// Every portal schema version this build serves, in order.
-pub const PORTAL_SCHEMA: [i32; 13] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14];
+pub const PORTAL_SCHEMA: [i32; 14] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15];
 #[derive(Clone)]
 pub struct Config {
     pub origin: String,
@@ -276,6 +277,7 @@ pub async fn migrate(url: &str) -> std::result::Result<(), String> {
         (12, REGIONAL_SIGN_IN_MIGRATION),
         (13, include_str!("../migrations/013_email_passwords.sql")),
         (14, include_str!("../migrations/014_registration_terms.sql")),
+        (15, include_str!("../migrations/015_face_submissions.sql")),
     ] {
         let applied: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM portal.schema_version WHERE version=$1)",
@@ -509,7 +511,9 @@ async fn dispatch(
         return Err(forbidden());
     }
     // Without the Ekza ecosystem there is no library connection to read or start.
-    if !shared::market::FEATURES.ekza && path.starts_with("me/ekza-library") {
+    if !shared::market::FEATURES.ekza
+        && (path.starts_with("me/ekza-library") || path == "me/face-submissions")
+    {
         return Err(forbidden());
     }
     if method == Method::POST && path == "supporter/native" {
@@ -593,6 +597,10 @@ async fn dispatch(
         }
         ("DELETE", "me/ekza-library") => {
             ekza_library::handle(app, &session, "disconnect", query, body).await
+        }
+        ("GET", "me/face-submissions") => face_submissions::list(app, &session, query).await,
+        ("POST", "me/face-submissions") => {
+            face_submissions::submit(app, &session, query, body).await
         }
         ("GET", "me/class-builds") => class_builds::list(app, &session, query).await,
         ("POST", "me/class-builds") => {
