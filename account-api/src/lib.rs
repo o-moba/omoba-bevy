@@ -434,6 +434,15 @@ async fn dispatch(
         app.rate(&ip, "recovery-native-ip", 60).await?;
         return devices::native_recovery(app, body).await;
     }
+    if method == Method::POST
+        && matches!(
+            path,
+            "auth/devices/email/send" | "auth/devices/email/verify"
+        )
+    {
+        app.rate(&ip, "device-email", 24).await?;
+        return email_sign_in::native(app, &ip, body, path.ends_with("/send")).await;
+    }
     if method == Method::POST && path.starts_with("auth/devices/") {
         // Creating requests, checking them and completing a proved enrollment
         // have different costs. Sharing a bucket can strand approved devices
