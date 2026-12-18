@@ -1,0 +1,113 @@
+name: Regional VPS deployment
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/regional-deploy.yml
+      - ops/vps/**
+      - scripts/*deploy*.py
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  statuses: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test deployment gates without credentials
+        working-directory: scripts
+        run: python3 -m unittest test_regional_deploy test_deployment_status test_regional_preflight test_postgres_harness
+      - name: Require latest stable release and successful main CI
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/regional_deploy.py validate
+
+  build:
+    needs: validate
+    if: >-
+      github.repository == 'o-moba/omoba-bevy' &&
+      github.ref_type == 'tag' && github.event_name != 'pull_request' &&
+      !github.event.release.prerelease && !github.event.release.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build both server bundles
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config
+          python3 scripts/release.py build server --market ru
+          python3 scripts/release.py build server --market global
+          echo "revision=$(cat ops/vps/portal-revision.txt)" >> "$GITHUB_OUTPUT"
+        id: server
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: o-moba/omoba-web
+          ref: ${{ steps.server.outputs.revision }}
+          path: portal-src
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Build the pinned RU portal
+        working-directory: portal-src
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          OMOBA_MARKET: ru
+          OMOBA_VKID_CLIENT_ID: ${{ vars.OMOBA_VKID_CLIENT_ID }}
+        run: |
+          [[ "$OMOBA_VKID_CLIENT_ID" =~ ^[0-9]+$ ]] || { echo "Set the public VK ID application number"; exit 1; }
+          git config --global url.https://github.com/.insteadOf ssh://git@github.com/
+          npm ci --no-audit --no-fund
+          npm run build
+          python3 ../ops/vps/ru/ru_host.py portal-bundle --web .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: regional-vps
+          path: |
+            dist/v*/server/*.tar.gz
+            dist/v*/compatibility.json
+            dist/portal-ru/*.tar.gz
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    environment: production-vps
+    concurrency:
+      group: production-vps
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Wait for VPS receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewer=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved" and any(.environments[]; .name == "production-vps")) | .user.id] | first')
+          [[ "$reviewer" =~ ^[0-9]+$ ]] || { echo "Missing environment approval"; exit 1; }
+          for i in {1..110}; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status?per_page=100" \
+              --jq ".statuses[] | select(.creator.id == $reviewer and .context == \"vps/$GITHUB_RUN_ID\") | .state")
+            case "$state" in
+              success) echo "Both regions verified"; exit 0 ;;
+              failure|error) echo "Deployment stopped. Inspect the operator host."; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "No verified receipt from the operator host"
+          exit 1
