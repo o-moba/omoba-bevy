@@ -246,6 +246,18 @@ async fn verify_code(
     request: Verify,
     password: Option<String>,
 ) -> Result<Value> {
+    let register = request.register;
+    let subject = consume_code(app, ip, config, request, password).await?;
+    email_session(app, &subject, register).await
+}
+
+async fn consume_code(
+    app: &App,
+    ip: &str,
+    config: &Config,
+    request: Verify,
+    password: Option<String>,
+) -> Result<String> {
     if request.code.len() != 8 || !request.code.bytes().all(|c| c.is_ascii_digit()) {
         return Err(invalid());
     }
@@ -296,7 +308,7 @@ async fn verify_code(
         }
     }
     tx.commit().await?;
-    email_session(app, &subject, request.register).await
+    Ok(subject)
 }
 
 pub(crate) async fn password_sign_in(app: &App, ip: &str, body: &[u8]) -> Result<Value> {
@@ -347,6 +359,164 @@ async fn email_session(app: &App, subject: &str, register: bool) -> Result<Value
 pub(crate) async fn cleanup(app: &App) -> Result<()> {
     sqlx::query("DELETE FROM portal.email_sign_in WHERE challenge_hash IN (SELECT challenge_hash FROM portal.email_sign_in WHERE expires_at<$1 LIMIT 1000)")
         .bind(now()).execute(&app.pool).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeEmail {
+    proof: shared::device_account::SignedDeviceEnrollment,
+    nonce: String,
+    intent: Intent,
+    terms: String,
+    email: Option<String>,
+    code: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Intent {
+    Login,
+    Register,
+    Link,
+}
+
+impl NativeEmail {
+    // Separate from portal challenges. A code cannot be redeemed against
+    // another key, operation, region or edition of the agreement.
+    fn challenge(&self, secret: &[u8; 32]) -> Result<String> {
+        crypto::decode::<32>(&self.nonce).ok_or_else(invalid)?;
+        let e = &self.proof.enrollment;
+        let intent = match self.intent {
+            Intent::Login => "login",
+            Intent::Register => "register",
+            Intent::Link => "link",
+        };
+        Ok(crypto::mac(
+            secret,
+            "native-email",
+            &format!(
+                "{}:{}:{}:{}:{}:{}",
+                shared::market::MARKET.key(),
+                e.enrollment_id,
+                e.public_key,
+                self.nonce,
+                intent,
+                self.terms
+            ),
+        ))
+    }
+}
+
+pub(crate) async fn native(app: &App, ip: &str, body: &[u8], send: bool) -> Result<Value> {
+    let request: NativeEmail = parse(body)?;
+    let config = app.social.email().ok_or_else(forbidden)?;
+    let version = crate::terms::check(Some(&request.terms))?;
+    let proof = serde_json::to_vec(&request.proof).map_err(|_| invalid())?;
+    let status = crate::devices::status(app, &proof).await?;
+    if status["state"] != "pending" {
+        return Err(conflict());
+    }
+    let challenge = request.challenge(&config.identity_secret)?;
+    if send {
+        if request.code.is_some() {
+            return Err(invalid());
+        }
+        send_code(
+            app,
+            ip,
+            config,
+            Start {
+                email: request.email.ok_or_else(invalid)?,
+                challenge,
+            },
+            false,
+        )
+        .await?;
+        return Ok(json!({"state":"sent","account_region":shared::market::MARKET.key()}));
+    }
+    if request.email.is_some() {
+        return Err(invalid());
+    }
+    let subject = consume_code(
+        app,
+        ip,
+        config,
+        Verify {
+            challenge,
+            code: request.code.ok_or_else(invalid)?,
+            register: false,
+        },
+        None,
+    )
+    .await?;
+    authorize_device(
+        app,
+        &request.proof.enrollment,
+        &subject,
+        request.intent,
+        &version,
+    )
+    .await?;
+    crate::devices::status(app, &proof).await
+}
+
+async fn authorize_device(
+    app: &App,
+    e: &shared::device_account::DeviceEnrollment,
+    subject: &str,
+    intent: Intent,
+    version: &str,
+) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let current = now();
+    if !matches!(intent, Intent::Login) {
+        sqlx::query("INSERT INTO portal.social_identities(provider,subject_hash,method,created_at,last_login_at)
+            VALUES('email',$1,'email',$2,$2) ON CONFLICT DO NOTHING").bind(subject).bind(current).execute(&mut *tx).await?;
+    }
+    let existing:Option<String>=sqlx::query_scalar("SELECT profile_id FROM portal.social_identities WHERE provider='email' AND subject_hash=$1 FOR UPDATE")
+        .bind(subject).fetch_optional(&mut *tx).await?.flatten();
+    let profile = match (intent, existing) {
+        (Intent::Login, Some(id)) => Some(id),
+        (Intent::Register, None) => Some(
+            sqlx::query_scalar("SELECT portal.register_social_profile('email',$1)")
+                .bind(subject)
+                .fetch_one(&mut *tx)
+                .await?,
+        ),
+        (Intent::Link, None) => None,
+        _ => return Err(conflict()),
+    };
+    if let Some(id) = &profile {
+        crate::moderation::refuse_banned(&mut *tx, id).await?;
+    }
+    sqlx::query("SELECT enrollment_id FROM portal.device_enrollments WHERE enrollment_id=$1 AND public_key=$2 AND state='pending' AND expires_at>$3 FOR UPDATE")
+        .bind(&e.enrollment_id).bind(&e.public_key).bind(now()).fetch_optional(&mut *tx).await?.ok_or_else(conflict)?;
+    let linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM portal.social_links WHERE enrollment_id=$1)",
+    )
+    .bind(&e.enrollment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if linked {
+        return Err(conflict());
+    }
+    crate::terms::record(&mut tx, "email", subject, version, "game").await?;
+    if let Some(id) = profile {
+        sqlx::query("UPDATE portal.device_enrollments SET state='approved',profile_id=$2,approved_at=$3 WHERE enrollment_id=$1")
+            .bind(&e.enrollment_id).bind(&id).bind(current).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO portal.audit_events(profile_id,event) VALUES($1,'device_approved')",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        // Only the original active game key can complete this link.
+        sqlx::query("INSERT INTO portal.social_links(enrollment_id,provider,subject_hash,display_name,created_at) VALUES($1,'email',$2,'Email',$3)")
+            .bind(&e.enrollment_id).bind(subject).bind(current).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -556,5 +726,110 @@ mod tests {
             );
         }
         assert_eq!(profiles[0], profiles[1]);
+    }
+    #[tokio::test]
+    #[ignore = "requires isolated OMOBA_PORTAL_TEST_DATABASE_URL"]
+    async fn native_email_binds_code_to_device_intent_and_version() {
+        use ed25519_dalek::{Signer, SigningKey};
+        use shared::device_account::{DeviceAction, DeviceEnrollment, SignedDeviceEnrollment};
+        let url = std::env::var("OMOBA_PORTAL_TEST_DATABASE_URL").unwrap();
+        crate::migrate(&url).await.unwrap();
+        let mut app = App::connect(
+            &url,
+            crate::Config {
+                origin: "https://players.test".into(),
+                secret: [36; 32],
+                trust_loopback_proxy: false,
+                release_file: None,
+            },
+        )
+        .await
+        .unwrap();
+        let email = Config {
+            mailer: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1").build(),
+            from: "test@example.com".parse().unwrap(),
+            identity_secret: [38; 32],
+        };
+        app.social = Arc::new(social::SocialConfig::email_fixture(email.clone()));
+        let ip = crypto::random::<16>();
+        let subject = crypto::random::<32>();
+        let mut profiles = vec![];
+        for (intent, subject) in [
+            ("login", subject.clone()),
+            ("register", subject.clone()),
+            ("login", subject.clone()),
+            ("link", crypto::random::<32>()),
+        ] {
+            let key =
+                SigningKey::from_bytes(&crypto::decode::<32>(&crypto::random::<32>()).unwrap());
+            let e = DeviceEnrollment {
+                enrollment_id: crypto::random::<32>(),
+                public_key: crypto::hex(key.verifying_key().as_bytes()),
+                origin: app.config.origin.clone(),
+                label: "Phone".into(),
+                expires_at: (now() + 290).to_string(),
+            };
+            let signed = |action| SignedDeviceEnrollment {
+                enrollment: e.clone(),
+                action,
+                target_profile: None,
+                recovery_code: None,
+                signature: crypto::hex(&key.sign(&e.signing_bytes(action, None, None)).to_bytes()),
+            };
+            crate::devices::create(
+                &app,
+                &serde_json::to_vec(&signed(DeviceAction::Create)).unwrap(),
+            )
+            .await
+            .unwrap();
+            let body = json!({"proof":signed(DeviceAction::Status),"nonce":crypto::random::<32>(),"intent":intent,"terms":"1","code":"12345678"});
+            let challenge = serde_json::from_value::<NativeEmail>(body.clone())
+                .unwrap()
+                .challenge(&email.identity_secret)
+                .unwrap();
+            sqlx::query("INSERT INTO portal.email_sign_in(challenge_hash,subject_hash,code_hash,expires_at) VALUES($1,$2,$3,$4)")
+                .bind(challenge_hash(&email,&challenge).unwrap()).bind(&subject).bind(code_hash(&email,&challenge,"12345678")).bind(now()+250).execute(&app.pool).await.unwrap();
+            let mut wrong = body.clone();
+            wrong["terms"] = json!("0");
+            assert_eq!(
+                native(&app, &ip, &serde_json::to_vec(&wrong).unwrap(), false)
+                    .await
+                    .unwrap_err()
+                    .1,
+                "terms_required"
+            );
+            let mut wrong = body.clone();
+            wrong["intent"] = json!(if intent == "login" {
+                "register"
+            } else {
+                "login"
+            });
+            assert_eq!(
+                native(&app, &ip, &serde_json::to_vec(&wrong).unwrap(), false)
+                    .await
+                    .unwrap_err()
+                    .1,
+                "invalid_or_expired_code"
+            );
+            let bytes = serde_json::to_vec(&body).unwrap();
+            let result = native(&app, &ip, &bytes, false).await;
+            if profiles.is_empty() && intent == "login" {
+                assert!(result.is_err());
+                continue;
+            }
+            let result = result.unwrap();
+            assert!(native(&app, &ip, &bytes, false).await.is_err());
+            if intent == "link" {
+                assert_eq!(result["state"], "social_pending");
+                assert!(result["profile_id"].is_null());
+            } else {
+                assert_eq!(result["state"], "approved");
+                profiles.push(result["profile_id"].clone());
+            }
+        }
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[0], profiles[1]);
+        let records:i64=sqlx::query_scalar("SELECT COUNT(*) FROM portal.registration_terms WHERE provider='email' AND subject_hash=$1 AND terms_version='1' AND channel='game'").bind(subject).fetch_one(&app.pool).await.unwrap();
+        assert_eq!(records, 1);
     }
 }
