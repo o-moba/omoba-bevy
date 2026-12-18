@@ -186,6 +186,11 @@ for the owner.
    variable `OMOBA_RELEASE_SERVER` for CI, or leave it empty (the public lobby).
    Production clients have no in-game server selection
    ([connection profiles](connection-profiles.md)).
+   For unified desktop and Android account sign-in, set repository variables
+   `OMOBA_RELEASE_DISCOVERY_ORIGIN` and `OMOBA_RELEASE_GLOBAL_LEGAL_VERSION`.
+   Use the same values in local release builds. Check the [registration rollout](registration.md)
+   before distributing a package. A successful build alone cannot confirm
+   which documents or providers the live services offer.
 4. **Desktop + Android:** push the tag (or run the workflow by hand):
 
    ```sh

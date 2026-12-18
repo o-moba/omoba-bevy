@@ -633,6 +633,9 @@ exec "$DIR/Omoba.app/Contents/MacOS/server"
 
     def test_registration_settings_are_explicit_and_never_leak_to_other_markets(self):
         opts = {"OMOBA_RELEASE_GLOBAL_LEGAL_VERSION": "1", "OMOBA_RELEASE_DISCOVERY_ORIGIN": "https://region.omoba.io"}
+        workflow_env = (release.ROOT / ".github/workflows/release.yml").read_text().split("\njobs:")[0]
+        for key in opts:
+            self.assertIn("  " + key + ": ${{ vars." + key + " }}\n", workflow_env)
         env = release.apply_client_defaults(opts.copy(), release.PROD)
         self.assertEqual(env["OMOBA_GLOBAL_LEGAL_VERSION"], "1")
         self.assertEqual(env["OMOBA_REGION_DISCOVERY_ORIGIN"], "https://region.omoba.io")
@@ -1527,6 +1530,14 @@ class Markets(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("android_build", release.ROOT / "mobile/android/build.py")
         build = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(build)
+        inputs = {"OMOBA_RELEASE_GLOBAL_LEGAL_VERSION": "1", "OMOBA_RELEASE_DISCOVERY_ORIGIN": "https://region.omoba.io"}
+        unified = build.contour_env(release.apply_client_defaults(inputs.copy(), release.PROD), "prod", None)
+        self.assertEqual(unified["OMOBA_GLOBAL_LEGAL_VERSION"], "1")
+        self.assertEqual(unified["OMOBA_REGION_DISCOVERY_ORIGIN"], "https://region.omoba.io")
+        for isolated in (build.contour_env(unified.copy(), "dev", None),
+                         build.contour_env(unified.copy(), "prod", None, "ru", "rustore")):
+            self.assertNotIn("OMOBA_GLOBAL_LEGAL_VERSION", isolated)
+            self.assertNotIn("OMOBA_REGION_DISCOVERY_ORIGIN", isolated)
         self.assertEqual(build.identity_for("prod", "ru"), ("space.ekza.omoba.ru", "OMOBA"))
         self.assertEqual(build.identity_for("dev", "ru"), ("space.ekza.omoba.dev", "OMOBA Dev"))
         self.assertEqual(build.identity_for(), ("space.ekza.omoba.beta", "Omoba Beta"))
