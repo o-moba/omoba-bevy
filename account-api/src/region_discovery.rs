@@ -19,13 +19,23 @@ pub struct RegionDiscovery {
     countries: Arc<Vec<String>>,
 }
 
+// ISO 3166-1 alpha-2 countries and territories, excluding RU. Pin the
+// reviewed set so a new or vendor-specific GeoIP code never silently enrolls.
+const GLOBAL_COUNTRIES: &str = include_str!("global_countries.txt");
+
 fn countries(value: &str) -> Result<Vec<String>, String> {
     let mut list = Vec::new();
     if value.is_empty() {
         return Ok(list);
     }
+    if value == "ALL_EXCEPT_RU" {
+        return Ok(GLOBAL_COUNTRIES
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect());
+    }
     for country in value.split(',').map(str::trim) {
-        if region_for_country(country) != Some(RegionId::Global) || country == "CN" {
+        if region_for_country(country) != Some(RegionId::Global) {
             return Err(
                 "Invalid OMOBA_AUTH_GLOBAL_COUNTRIES: expected supported non-RU country codes"
                     .into(),
@@ -52,11 +62,13 @@ impl RegionDiscovery {
                     .into(),
             );
         }
+        let mut allowed =
+            countries(&std::env::var("OMOBA_AUTH_GLOBAL_COUNTRIES").unwrap_or_default())?;
+        allowed.sort_unstable();
+        allowed.dedup();
         Ok(Self {
             reader: Some(Arc::new(db)),
-            countries: Arc::new(countries(
-                &std::env::var("OMOBA_AUTH_GLOBAL_COUNTRIES").unwrap_or_default(),
-            )?),
+            countries: Arc::new(allowed),
         })
     }
 
@@ -69,8 +81,17 @@ impl RegionDiscovery {
         let country = lookup
             .decode_path::<&str>(&path!["country", "iso_code"])
             .ok()??;
-        region_for_country(country)
-            .filter(|r| *r == RegionId::Ru || self.countries.iter().any(|c| c == country))
+        match country {
+            "RU" => Some(RegionId::Ru),
+            _ if self
+                .countries
+                .binary_search_by(|c| c.as_str().cmp(country))
+                .is_ok() =>
+            {
+                Some(RegionId::Global)
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn routes(self, trust_loopback_proxy: bool) -> Router<crate::App> {
@@ -122,8 +143,10 @@ pub(crate) fn request_ip(
 fn region_for_country(country: &str) -> Option<RegionId> {
     match country {
         "RU" => Some(RegionId::Ru),
-        "XX" | "ZZ" => None,
-        _ if country.len() == 2 && country.bytes().all(|c| c.is_ascii_uppercase()) => {
+        _ if GLOBAL_COUNTRIES
+            .split_ascii_whitespace()
+            .any(|code| code == country) =>
+        {
             Some(RegionId::Global)
         }
         _ => None,
@@ -138,8 +161,31 @@ mod tests {
     fn international_list_is_explicit() {
         assert_eq!(countries("DE, FR,US").unwrap(), ["DE", "FR", "US"]);
         assert!(countries("").unwrap().is_empty());
-        for v in ["RU", "XX", "CN", "*", "DE,", "de"] {
+        for v in [
+            "RU",
+            "XX",
+            "ZZ",
+            "EU",
+            "AA",
+            "*",
+            "DE,",
+            "de",
+            "ALL_EXCEPT_RU,RU",
+        ] {
             assert!(countries(v).is_err());
+        }
+    }
+
+    #[test]
+    fn worldwide_test_covers_iso_countries_and_never_treats_unknown_as_global() {
+        let codes = countries("ALL_EXCEPT_RU").unwrap();
+        assert_eq!(codes.len(), 248);
+        assert!(codes.windows(2).all(|pair| pair[0] < pair[1]));
+        for code in ["DE", "BR", "CN", "US", "JP", "ZA", "AU"] {
+            assert!(codes.iter().any(|c| c == code));
+        }
+        for code in ["RU", "EU", "XX", "ZZ", "A1", "AA"] {
+            assert!(!codes.iter().any(|c| c == code));
         }
     }
 

@@ -119,8 +119,10 @@ def preflight():
     edition = api["OMOBA_GLOBAL_LEGAL_VERSION"]
     if ".." in edition or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,31}", edition):
         refuse("Invalid international legal version")
-    for country in api["OMOBA_AUTH_GLOBAL_COUNTRIES"].split(","):
-        if not re.fullmatch(r"[A-Z]{2}", country.strip()) or country.strip() in {"RU", "XX", "ZZ", "CN"}:
+    configured = api["OMOBA_AUTH_GLOBAL_COUNTRIES"]
+    if configured != "ALL_EXCEPT_RU":
+        supported = set((ROOT / "account-api/src/global_countries.txt").read_text().split())
+        if any(country.strip() not in supported for country in configured.split(",")):
             refuse("Invalid international country list")
     geoip = Path(api["OMOBA_AUTH_GEOIP_DB"])
     if not geoip.is_absolute() or not geoip.is_file():
