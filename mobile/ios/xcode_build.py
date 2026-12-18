@@ -164,8 +164,11 @@ def build(env: dict[str, str]) -> None:
     retained.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(dsym, retained)
     validate_dsym(bundle / 'client', retained)
-    info = app_info(ROOT, macho, env['PRODUCT_BUNDLE_IDENTIFIER'],
-                    MOBILE[app].display_name if app == 'dev' else None)
+    # Keep the existing Store bundle ID so upgrades preserve device identities.
+    display_name = MOBILE[app].display_name if app == 'dev' else None
+    if app == 'prod' and env.get('CONFIGURATION') == 'Release':
+        display_name = 'OMOBA'
+    info = app_info(ROOT, macho, env['PRODUCT_BUNDLE_IDENTIFIER'], display_name)
     info.pop('UIDeviceFamily', None)  # Xcode derives this from TARGETED_DEVICE_FAMILY.
     info['CFBundleVersion'] = cfg['build']
     cfg['derived'].mkdir(parents=True, exist_ok=True)
