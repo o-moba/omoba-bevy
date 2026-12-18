@@ -484,3 +484,15 @@ cargo test -p omoba-account-api --test class_builds_postgres --test ekza_library
 The fixture helper does not remove clusters or databases. Stop the API with Ctrl-C
 and stop the dedicated cluster explicitly with PostgreSQL's `pg_ctl` when the
 demo no longer needs it. Keep generated fixture secrets and DB files untracked.
+
+### Automatic first launch
+
+Build unified clients with a reviewed HTTPS origin in
+`OMOBA_REGION_DISCOVERY_ORIGIN` for the one anonymous GET. Without an override,
+the existing Russian discovery endpoint sees the source IP. Do not ship a
+unified release before reviewing routing, TLS termination and log retention.
+Serve only /v1/auth/region at the discovery ingress. Configure the same reviewed
+comma-separated ISO alpha-2 list in `OMOBA_AUTH_GLOBAL_COUNTRIES` on discovery
+and international API hosts. Empty means no international registrations or
+international suggestions. RU remains separate. Never probe both account
+servers with a player's email. Existing installations retain their binding.

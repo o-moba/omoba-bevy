@@ -782,7 +782,7 @@ def optional_setting(kind: str, key: str) -> bool:
 
 
 SMTP_KEYS = ("OMOBA_SMTP_HOST", "OMOBA_SMTP_USER", "OMOBA_SMTP_PASSWORD", "OMOBA_SMTP_FROM")
-REGIONAL_SIGN_IN_KEYS = (*SMTP_KEYS, "OMOBA_SMTP_PORT", "OMOBA_AUTH_GEOIP_DB")
+REGIONAL_SIGN_IN_KEYS = (*SMTP_KEYS, "OMOBA_SMTP_PORT", "OMOBA_AUTH_GEOIP_DB", "OMOBA_AUTH_GLOBAL_COUNTRIES")
 
 
 def regional_sign_in_problems(values: dict) -> list[str]:
