@@ -370,6 +370,9 @@ pub(crate) async fn sign_in_verified(
     .bind(current)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(version) = crate::terms::version() {
+        crate::terms::record(&mut tx, provider, subject, &version, "portal").await?;
+    }
     if profile.is_none() && register {
         // The identity UPSERT owns its row lock until commit. Concurrent first
         // sign-ins see the same linked profile, never two fresh profiles.

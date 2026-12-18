@@ -57,7 +57,7 @@ def main(argv=None):
     url = os.environ.get("OMOBA_TEST_DATABASE_URL", "")
     if not url:
         sys.exit("OMOBA_TEST_DATABASE_URL is not set: point it at a disposable PostgreSQL database")
-    env = dict(os.environ)
+    env = dict(os.environ, OMOBA_GLOBAL_LEGAL_VERSION="1")
     env.setdefault("OMOBA_PORTAL_TEST_DATABASE_URL", url)
     if not env.get("OMOBA_PORTAL_ROLE_TEST_URL"):
         try:

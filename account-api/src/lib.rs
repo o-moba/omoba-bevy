@@ -13,6 +13,7 @@ pub mod read;
 pub mod region_discovery;
 pub mod social;
 pub mod supporter;
+mod terms;
 
 use axum::{
     Extension, Json, Router,
@@ -51,7 +52,7 @@ pub const YOOKASSA_MIGRATION: &str = include_str!("../migrations/009_yookassa_su
 pub const LEADERBOARD_MIGRATION: &str = include_str!("../migrations/011_leaderboard.sql");
 pub const REGIONAL_SIGN_IN_MIGRATION: &str = include_str!("../migrations/012_regional_sign_in.sql");
 /// Every portal schema version this build serves, in order.
-pub const PORTAL_SCHEMA: [i32; 12] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13];
+pub const PORTAL_SCHEMA: [i32; 13] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14];
 #[derive(Clone)]
 pub struct Config {
     pub origin: String,
@@ -274,6 +275,7 @@ pub async fn migrate(url: &str) -> std::result::Result<(), String> {
         (11, LEADERBOARD_MIGRATION),
         (12, REGIONAL_SIGN_IN_MIGRATION),
         (13, include_str!("../migrations/013_email_passwords.sql")),
+        (14, include_str!("../migrations/014_registration_terms.sql")),
     ] {
         let applied: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM portal.schema_version WHERE version=$1)",
@@ -455,6 +457,15 @@ async fn dispatch(
     // Sign in with VK ID. `social/link` is the game's (public ingress); the
     // others are the portal BFF's (internal only, like pairing creation).
     if method == Method::POST && path.starts_with("auth/social/") {
+        // Only the protected portal ingress can reach these provider routes.
+        // Device links consume identities already verified there or by native email.
+        if !matches!(
+            path,
+            "auth/social/link" | "auth/social/ticket" | "auth/social/enrollment"
+        ) && (app.config.origin.starts_with("https://") || headers.contains_key("x-omoba-terms"))
+        {
+            terms::check(headers.get("x-omoba-terms").and_then(|v| v.to_str().ok()))?;
+        }
         app.rate(&ip, "social-sign-in", 30).await?;
         return match path {
             "auth/social/vk" => social::vk_sign_in(app, body).await,
