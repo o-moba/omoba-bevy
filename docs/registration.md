@@ -1,4 +1,45 @@
-# RU registration and game sign-in
+# Regional registration and game sign-in
+
+## Deployment order for email sign-in
+
+1. Confirm the operator, supported countries, IP ingress, logs, SMTP processor,
+   database, backups, game hosts and data transfers for each market. Retain
+   the existing identity secrets. Verify a restore before migration.
+2. Stage both sets of final terms and privacy pages. The RU edition must
+   cover email and IP routing before enabling public mail. Set
+   `OMOBA_GLOBAL_LEGAL_VERSION` on both the international API and portal.
+   A draft, placeholder, missing or mismatched edition blocks website sign-in.
+3. Deploy migration 014 and reapply account-api/ops/grants.sql in each market
+   with the API stopped. Older binaries reject schema 14. Coordinate rollback
+   with a tested database restore and a write freeze. Preserve acceptance records.
+4. Configure the GeoIP database and identical `OMOBA_AUTH_GLOBAL_COUNTRIES`
+   on discovery and international hosts. Publish the exact Caddy allowlists
+   and deploy the API and matching portal before distributing clients.
+5. For unified production packages, supply `OMOBA_RELEASE_DISCOVERY_ORIGIN`
+   (reviewed OMOBA HTTPS ingress) and `OMOBA_RELEASE_GLOBAL_LEGAL_VERSION`
+   (same final edition). Direct Cargo builds use `OMOBA_REGION_DISCOVERY_ORIGIN`
+   and `OMOBA_GLOBAL_LEGAL_VERSION`. Without a discovery override a fresh
+   installation contacts the RU origin, including from abroad. Without the
+   international edition native Global email is unavailable.
+6. Run scripts/check_regional_sign_in.py from real RU and supported international
+   networks. Confirm document versions, OAuth after explicit acceptance, actual
+   mail receipt, relaunch with the same profile and a lost connection after
+   approval. Test travel, unknown IP and a wrong region without creating a
+   second profile. For a wrong region, retry with a known connection or use
+   recovery through the original portal and an existing device. Never send
+   credentials to both regions. No automatic migration or merging.
+
+## In-game email
+
+The game signs a short-lived enrollment, then uses
+`POST /v1/auth/devices/email/send` and `POST /v1/auth/devices/email/verify`.
+The code is bound to the device key, request, intent and terms edition.
+Login needs a linked profile. Registration creates a new profile only after
+confirmation. With existing progress the UI offers a link that still needs
+the active game's signature. Other sign-in methods open the system browser.
+An existing password stays usable on the RU portal. Website sign-in needs
+the regional agreement before the provider starts. No marketing or optional
+processing consent is inferred from this acceptance.
 
 The RU portal and game use one regional account database. A website signup can
 create a profile before a game device exists; an existing game's progress is
@@ -20,8 +61,7 @@ The build rejects a different market, a dev contour or a lobby override.
 
 After the first acceptance of the Russian documents, the game offers VK ID
 and email when the Russian Account API and portal advertise those options.
-Email authorization uses the system browser and the standard signed device
-approval. The ordinary Android build still offers both account regions.
+Email uses a signed device request in the game. The ordinary Android build detects its region automatically.
 
 ## Russian email accounts
 
@@ -59,7 +99,7 @@ prepare/complete endpoints and production activation gates.
    session. Existing subjects return their existing profile. Concurrent callbacks
    cannot allocate two profiles for that subject.
 4. Download/open the matching game. A locked RU package already selects Russia;
-   a unified package asks the player to choose Russia. Open Profile → Sign in with
+   a unified package detects the region. Stop if the region differs. Open Profile → Sign in with
    VK ID and use the same provider account. The website reviews the profile,
    device label and key fingerprint before approval.
 5. Confirm in the game and cold restart to activate the enrolled device key. The

@@ -112,9 +112,16 @@ def preflight():
         refuse("Set up the international Account API's loopback ingress before deployment")
     for key in ("OMOBA_PORTAL_SECRET", "OMOBA_SOCIAL_SECRET", "OMOBA_GOOGLE_CLIENT_ID",
                 "OMOBA_GOOGLE_CLIENT_SECRET", "OMOBA_SMTP_HOST", "OMOBA_SMTP_USER",
-                "OMOBA_SMTP_PASSWORD", "OMOBA_SMTP_FROM", "OMOBA_AUTH_GEOIP_DB"):
+                "OMOBA_SMTP_PASSWORD", "OMOBA_SMTP_FROM", "OMOBA_AUTH_GEOIP_DB",
+                "OMOBA_AUTH_GLOBAL_COUNTRIES", "OMOBA_GLOBAL_LEGAL_VERSION"):
         if not api.get(key) or "CHANGE_ME" in api[key]:
             refuse(f"Missing international Account API setting {key}")
+    edition = api["OMOBA_GLOBAL_LEGAL_VERSION"]
+    if ".." in edition or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,31}", edition):
+        refuse("Invalid international legal version")
+    for country in api["OMOBA_AUTH_GLOBAL_COUNTRIES"].split(","):
+        if not re.fullmatch(r"[A-Z]{2}", country.strip()) or country.strip() in {"RU", "XX", "ZZ", "CN"}:
+            refuse("Invalid international country list")
     geoip = Path(api["OMOBA_AUTH_GEOIP_DB"])
     if not geoip.is_absolute() or not geoip.is_file():
         refuse("The international GeoIP Country database is missing")
