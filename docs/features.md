@@ -249,7 +249,7 @@ real local browser/signed-game proof and remaining live-provider rollout gates.
 `common::offline::PracticeSession` used by native offline practice. It exposes
 seven standard class kits, real bot/hero/minion/tower simulation, movement,
 attacks, skills, dash, recall, pause and new matches, with bounded shipped
-Verdant terrain and character sprites. It does not load the native blocking
+Verdant 3D scenery and Set 01 hero rigs. It does not load the native blocking
 HTTP/passport stack, create a device identity, join a network lobby or write
 career rewards. The portal owns VK sign-in independently; this practice iframe
 never receives a player token or key. Full browser multiplayer needs an admitted

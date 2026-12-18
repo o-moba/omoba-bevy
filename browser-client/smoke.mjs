@@ -17,7 +17,7 @@ const state = () => page.evaluate(() => {
 });
 try {
   await page.goto(url, {waitUntil:'domcontentloaded'});
-  await page.waitForFunction(() => window.__omobaPractice?.omoba_practice_frames?.() > 10, null, {timeout:90000});
+  await page.waitForFunction(() => window.__omobaPractice?.omoba_practice_frames?.() > 10 && window.__omobaPractice.omoba_practice_3d() === 1 && document.querySelector("#loading").hidden, null, {timeout:150000});
   const before = await state();
   await page.locator('canvas').click({position:{x:640,y:350}});
   await page.keyboard.down('ArrowUp');
