@@ -1,11 +1,24 @@
-# Open Moba
+# OMOBA (Open Moba)
 
-**A shared world for avatars. Built in the open, together.**
+**An open-source 5v5 indie MOBA for PC and mobile, built with Rust and Bevy.**
 
-Open Moba is an open-source multiplayer MOBA built with Rust and Bevy. It is a
-place to play, compete with friends and give creator-made characters a life
-inside a game. It is also a practical integration of the **Ekza SDK**: we want
-other game developers to build on the same ideas and connect their own worlds.
+In OMOBA, two teams fight across three lanes to destroy the enemy base.
+Practice with bots offline, host a match with friends or bring a community-made
+avatar into the arena. The game is in active beta development.
+
+**Artists can help shape the game without writing code.** Design a character,
+model a weapon, animate a face or create a spell effect. [Explore the art
+guides](#create-with-us) and [share your work](CONTRIBUTING.md) with its
+source files, credits and license.
+
+[Try the beta](https://omoba.io/#play) ·
+[Explore the game features](docs/features.md) ·
+[View releases and prereleases](https://github.com/o-moba/omoba-bevy/releases)
+
+## A shared world for avatars
+
+OMOBA uses the **Ekza SDK** to bring creator-made characters into the game.
+We want other developers to build on the same tools and connect their own worlds.
 
 An avatar drawn by an artist, modeled by another person and brought to life by
 an animator should have a future beyond one application. We are working toward
@@ -31,6 +44,7 @@ a character, a map, a sound, an idea or a pull request. Help shape what comes ne
 | Animate an avatar face | [Face Studio and SDK workflow](docs/animated-faces.md) |
 | Bring avatars into another game | [Integrate Ekza](#bring-ekza-into-your-game) |
 | Host matches or connect a phone and PC | [Hosting and connection](#host-a-practice-match) and [runbook](RUNBOOK.md) |
+| Help players discover OMOBA | [Search and AI discovery TODO](docs/plans/TODO-SGO.md) |
 | Help the game and its protocol grow | [Support the project](#support-the-project) |
 
 ## What you can play today
@@ -40,13 +54,13 @@ This is a **native beta under active development**. The source version is
 [changes](CHANGELOG.md) for the detailed implementation history. A source version
 is not a promise of a published installer or a live public server.
 
-- **Team combat:** five classes (Warrior, Mage, Ranger, Cleric and the Warden
-  jungler), basic attacks and class abilities, lane minions,
-  towers, jungle camps that respawn, items and match results.
-- **Bot practice:** native server bots fill empty seats; people can join and take
-  over those seats. Practice is separate from ranked progression.
-- **English and Simplified Chinese:** Settings → Language switches every
-  menu and HUD text live; see [localization](docs/i18n.md).
+- **Team combat** — choose a [hero class](docs/hero-code-map.md), push with
+  lane minions, fight over jungle camps and take down towers.
+- **Bot practice** — start Offline Practice without a server or run a hosted
+  practice match where players can take over bot seats. Practice is separate
+  from ranked progression.
+- **English, Russian and Simplified Chinese** — switch languages in Settings.
+  See [localization](docs/i18n.md).
 - **Desktop and phone controls:** mouse/keyboard on desktop; movement joystick,
   right-thumb attacks, directional targeting and skill inspection on phones.
   The compiled platform selects the interface; both use the same game protocol.
