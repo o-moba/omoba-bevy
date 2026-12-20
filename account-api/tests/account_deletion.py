@@ -1,12 +1,17 @@
 """Exercise the operator workflow on disposable PostgreSQL only. No game build."""
 from pathlib import Path
+import copy
+import json
 import secrets
 import subprocess
 import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-OPERATION = (ROOT / "account-api/ops/complete_unplayed_deletion.sql").read_text()
+OPS = ROOT / "account-api/ops"
+OPERATION = (OPS / "complete_deletion.sql").read_text().replace(
+    r"\ir redact_settled_history.sql", (OPS / "redact_settled_history.sql").read_text()
+)
 RECEIPT = (ROOT / "account-api/src/deletion_receipt.sql").read_text()
 STAMP = "2026-12-01 10:00:00+00"
 SUBJECT = "a" * 64
@@ -129,7 +134,80 @@ def verify(container, market):
     print("PASS: rollback, request binding, review holds, revocation, cleanup, isolation, receipt and expiry")
 
 
-def exercise(region):
+def verify_history(container, market):
+    args = ["-v", "region=" + market, "-v", "profile_id=" + SUBJECT, "-v", "requested_at=" + STAMP]
+    history = args + ["-v", "include_history=on"]
+    commit = history + ["-v", "apply_deletion=on"]
+    # Preserve the actual types and statistics of a checked-in 5v5 result.
+    fixture = ROOT / "docs/evidence/terminal-spool-replay-2026-11-07/pg16/restored-terminal-result.json"
+    original = json.loads(fixture.read_text())
+    seats = original["participants"]
+    assert len(seats) == 10
+    for index, seat in enumerate(seats):
+        seat.update(player_id=index + 1, profile_id=None, is_bot=True)
+    seats[0].update(is_bot=False, profile_id="b" * 64, nickname="Friend#1234",
+                    rating={"before": 1000, "after": 1010, "delta": 10})
+    seats[1].update(is_bot=False, profile_id=SUBJECT, nickname="Former#8888", avatar="custom",
+                    sprite_character="private", rating={"before": 1000, "after": 990, "delta": -10})
+    seats[1].pop("bot_persona", None)
+    seats[0].pop("bot_persona", None)
+    original.update(result_id="test", server_epoch=3, match_id=42)
+    sql(container, """
+        UPDATE career_profiles SET matches_played=1,rated_matches=1,
+            rating=CASE WHEN profile_id=repeat('a',64) THEN 990 ELSE 1010 END;
+        INSERT INTO career_matches(result_id,server_epoch,match_id,owner_id,lease_until,allocation,checkpoint)
+            VALUES ('test','3','42','fixture',now(),:'roster'::jsonb,:'roster'::jsonb);
+        INSERT INTO career_participants
+            SELECT 'test', pos-1, seat->>'player_id', seat->>'profile_id'
+            FROM jsonb_array_elements(:'roster'::jsonb->'participants') WITH ORDINALITY AS seats(seat,pos);
+    """, "-v", "roster=" + json.dumps(original))
+    sql(container, OPERATION, *commit, refused="Missing or unsettled")
+    sql(container, """
+        UPDATE career_matches SET status='settled',result=checkpoint,intent=checkpoint,settled_at=now();
+        INSERT INTO portal.projected_results(result_id,version,source_hash) VALUES ('test',1,'old');
+        INSERT INTO portal.player_match_facts
+            SELECT 'test',player_id,profile_id,now(),1,'hero','completed',true,false,
+                   3,0,0,1,0,0,1000,1000,0 FROM career_participants WHERE profile_id IS NOT NULL;
+    """)
+    sql(container, OPERATION, *args, refused="Expected one unplayed")
+    guard = "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='career_match_guard'"
+    before = sql(container, guard)
+    other = "SELECT to_jsonb(p) FROM career_profiles p WHERE profile_id=repeat('b',64)"
+    friend = sql(container, other)
+    assert "rolled back" in sql(container, OPERATION, *history)
+    assert json.loads(sql(container, "SELECT result FROM career_matches")) == original
+    assert sql(container, guard) == before
+    # A malformed maintenance update must roll back the entire operation.
+    tampered = OPERATION.replace("SET allocation=pg_temp.", "SET generation=generation+1, allocation=pg_temp.")
+    sql(container, tampered, *commit, refused="Change outside verified")
+    changed_rating = OPERATION.replace(
+        "result=pg_temp.redacted_roster(m.result,c.subject,p.player_id)",
+        "result=jsonb_set(pg_temp.redacted_roster(m.result,c.subject,p.player_id), "
+        "'{participants,0,rating,after}', '1500')",
+    )
+    sql(container, changed_rating, *commit, refused="Change outside verified")
+    assert sql(container, guard) == before
+    assert sql(container, "SELECT count(*) FROM portal.deletion_requests") == "1"
+    missing_step = OPERATION.replace((OPS / "redact_settled_history.sql").read_text(), "")
+    sql(container, missing_step, *commit, refused="History verification incomplete")
+    # Exercise the actual psql relative include, even without a host mount.
+    for file in ("complete_deletion.sql", "redact_settled_history.sql"):
+        subprocess.run(["docker", "cp", str(OPS / file), f"{container}:/tmp/{file}"], check=True)
+    assert "Committed one" in sql(container, r"\i /tmp/complete_deletion.sql", *commit)
+    assert sql(container, guard) == before
+    assert sql(container, other) == friend
+    expected = copy.deepcopy(original)
+    expected["participants"][1].update(nickname="Deleted player", profile_id=None, avatar=None, sprite_character=None)
+    for field in ("allocation", "checkpoint", "intent", "result"):
+        assert json.loads(sql(container, f"SELECT {field} FROM career_matches")) == expected
+    assert sql(container, "SELECT count(*) FROM portal.projected_results") == "0"
+    assert sql(container, "SELECT profile_id FROM portal.player_match_facts") == "b" * 64
+    sql(container, "UPDATE career_matches SET result='{}'", refused="settled result is immutable")
+    sql(container, "DELETE FROM career_matches", refused="append-only")
+    print("PASS: history hold, tamper refusal, rollback, all four copies, other seats, ratings and guards")
+
+
+def exercise(region, history=False):
     # No published port, host mount, host credentials or remote database URL.
     name = "omoba-delete-" + secrets.token_hex(8)
     subprocess.run(["docker", "run", "--rm", "--network=none", "--pull=never", "-d",
@@ -145,7 +223,10 @@ def exercise(region):
         else:
             raise RuntimeError("Disposable PostgreSQL unavailable")
         prepare(name, region)
-        verify(name, region)
+        if history:
+            verify_history(name, region)
+        else:
+            verify(name, region)
     finally:
         subprocess.run(["docker", "stop", name], check=True, stdout=subprocess.DEVNULL)
 
@@ -154,3 +235,4 @@ if __name__ == "__main__":
     for region in ("ru", "global"):
         print(region, flush=True)
         exercise(region)
+        exercise(region, history=True)

@@ -24,7 +24,7 @@ SELECT requested_at, requested_at + interval '30 days' AS due_at, profile_id
 FROM portal.deletion_requests ORDER BY requested_at;
 ```
 
-## Limited procedure for unplayed accounts
+## Standard procedure for unplayed accounts
 
 Use only after the receipt-capable API and game have been verified. Check for
 external copies, pending sign-ins, customer support records, uploaded assets
@@ -42,8 +42,9 @@ Run from the repository root.
 \prompt 'Expected region (ru or global) ' region
 \prompt 'Queued profile ID ' profile_id
 \prompt 'Exact request timestamp with timezone ' requested_at
+\unset include_history
 \unset apply_deletion
-\i account-api/ops/complete_unplayed_deletion.sql
+\i account-api/ops/complete_deletion.sql
 ```
 
 The default rehearsal rolls back all account changes. PostgreSQL sequences may
@@ -57,6 +58,39 @@ After independent case verification and authorization for permanent erasure,
 use the same three reviewed values in a dedicated connection. Only an explicit
 psql variable `apply_deletion=on` commits. Never put it in a startup file.
 Close the connection after the single case. No runtime job invokes this file.
+
+## Optional maintenance for completed matches
+
+The history path is disabled by default. It needs separate approval for the
+specific account, reviewed timing, backups, a maintenance outage and a tested
+restore in the same region. Match receipts are immutable in ordinary service.
+Do not use this path on a live system with connected writers, running matches,
+pending settlement, background projections or replayable spools. Reconcile
+older payloads and archive copies first. Verify there are no active ready
+checks, moderation or billing holds, or unresolved retention obligations.
+
+The operator sets the psql variable `include_history` to `on` only for an
+explicitly reviewed played account. It does not enable the commit flag.
+Rehearse on an isolated restore before operating on real records. Use a fresh
+connection per operation, from the repository root, with both SQL files
+present. Never run the history fragment by itself.
+
+- The transaction takes exclusive locks on match, participant and projection
+  tables without waiting. A busy lock, a changed guard, a mismatched participant,
+  an incomplete verification or an active match aborts the transaction.
+- Inside these locks a temporary trigger policy accepts exactly one deterministic
+  substitution for the queued account. It rejects deletion of the match and
+  edits to unrelated fields, including all rating changes. The original trigger
+  is restored before commit. No additional runtime grants are needed.
+- The allocation, checkpoint, settlement intent and final result lose the
+  account link, nickname and personal avatar references for this seat. The
+  non-identifying game statistics, character, team and outcome remain. The
+  relational seat and revoked keys still reference a pseudonymous profile for
+  integrity and revocation. Document retention of those links separately.
+- The projection job repopulates the source marker from the updated result.
+  Verify it catches up. Check that a remaining participant can read the match,
+  sees Deleted player and keeps the same rating. Old recovery inputs containing
+  an original nickname must never be replayed over the redacted receipts.
 
 ## What to verify afterwards
 
@@ -78,7 +112,7 @@ Close the connection after the single case. No runtime job invokes this file.
 
 ## Cases outside this procedure
 
-Played accounts, moderation cases, active sessions in a match, approved
+Archived ranked seasons, moderation cases, active sessions in a match, approved
 submissions, connected creator services, billing records and missing active
 devices require separate processing. Preserve other players' results and
 ratings. Resolve erasure of historical names, raw receipts and associated
@@ -87,8 +121,12 @@ that these cases have been fulfilled. Never mark completion early.
 
 ## Regression test
 
-Run `python3 -B account-api/tests/unplayed_deletion.py` with a local Docker
+Run `python3 -B account-api/tests/account_deletion.py` with a local Docker
 daemon and the existing postgres:16-alpine image. The test never takes a
-database URL. It creates two temporary containers in succession with no
+database URL. It creates four temporary containers in succession with no
 network, no published ports and no host mounts. It uses synthetic profiles,
 the real SQL migrations and the exact receipt query from the API.
+It also exercises an edited ten-seat result from the repository, the default
+history hold, a malformed maintenance request, a missing step, rollback,
+both guard policies and an unaffected account. Run the client and projector
+against an isolated copy of the candidate before production rollout.
