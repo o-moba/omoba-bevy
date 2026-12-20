@@ -522,7 +522,24 @@ class BinAppender:
 def inject_clips(doc: Gltf, clips):
     """clips: [(name, times, {node: quats}, hips_node, translations)]."""
     appender = BinAppender(doc)
-    doc.js.setdefault("animations", [])
+    # Name-based game loaders must find exactly one clip per required slot.
+    # Keep authored streams at the original indices (including manifest references).
+    animations = doc.js.setdefault("animations", [])
+    reserved = {clip[0] for clip in clips}
+    used = {a["name"] for a in animations if isinstance(a.get("name"), str)}
+    suffixes = {}
+    for animation in animations:
+        name = animation.get("name")
+        if not isinstance(name, str) or name not in reserved:
+            continue
+        base = f"authored_{name}"
+        candidate = base
+        while candidate in used:
+            suffixes[base] = suffixes.get(base, 1) + 1
+            candidate = f"{base}_{suffixes[base]}"
+        animation["name"] = candidate
+        used.add(candidate)
+
     for name, times, rotations, hips_node, translations in clips:
         input_acc = appender.add_accessor(times, "SCALAR", with_min_max=True)
         samplers = []
@@ -545,7 +562,7 @@ def inject_clips(doc: Gltf, clips):
         channels.append(
             {"sampler": len(samplers) - 1, "target": {"node": hips_node, "path": "translation"}}
         )
-        doc.js["animations"].append(
+        animations.append(
             {"name": name, "samplers": samplers, "channels": channels}
         )
     appender.commit()
