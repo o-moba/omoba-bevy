@@ -35,11 +35,13 @@ fn requested(
         return Err("OMOBA_QA_OFFSCREEN must be 1 or unset");
     }
     let supported_harness = [
+        "OMOBA_SDK_PACK_QA_OUTPUT",
         "OMOBA_FAIR_PLAY_QA_OUTPUT",
         "OMOBA_CREATOR_LOOP_QA",
         "OMOBA_RECORD_DIR",
         "OMOBA_OFFLINE_SMOKE_DIR",
         "OMOBA_ARAM_SMOKE_DIR",
+        "OMOBA_COMBAT_POLISH_QA_DIR",
         "OMOBA_VISUAL_QA_DIR",
     ]
     .into_iter()
@@ -168,11 +170,13 @@ mod tests {
         let recorder = |name: &str| name == "OMOBA_RECORD_DIR";
         assert_eq!(requested(None, false, false, recorder), Ok(false));
         for harness in [
+            "OMOBA_SDK_PACK_QA_OUTPUT",
             "OMOBA_FAIR_PLAY_QA_OUTPUT",
             "OMOBA_CREATOR_LOOP_QA",
             "OMOBA_RECORD_DIR",
             "OMOBA_OFFLINE_SMOKE_DIR",
             "OMOBA_ARAM_SMOKE_DIR",
+            "OMOBA_COMBAT_POLISH_QA_DIR",
         ] {
             assert_eq!(
                 requested(Some("1"), false, false, |name| name == harness),

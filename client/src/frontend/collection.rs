@@ -1238,7 +1238,13 @@ fn refresh_collection_details(
         let is_showcase = card.showcase_avatar == preview.slug;
         commands.entity(panel).with_children(|panel| {
             if let Some(definition) = definition {
-                panel.spawn(widgets::heading(&definition.display_name, 20.0));
+                let title = match omoba_passport::avatars::skin_class(definition) {
+                    Some(class) => {
+                        format!("{} · {}", definition.display_name, data::hero_name(class))
+                    }
+                    None => definition.display_name.clone(),
+                };
+                panel.spawn(widgets::heading(&title, 20.0));
                 panel.spawn(widgets::label(
                     &format!(
                         "{} · {}",
@@ -1293,6 +1299,19 @@ fn refresh_collection_details(
                             is_equipped,
                             CollectionAction::Equip,
                             "AvatarEquip",
+                        );
+                    } else if crate::account_region::features().ekza
+                        && definition
+                            .and_then(omoba_passport::avatars::skin_class)
+                            .is_some()
+                        && !crate::passport::avatar_library_signed_in()
+                    {
+                        screen_tile(
+                            row,
+                            tr("collection.button.connect"),
+                            false,
+                            CollectionAction::ConnectAccount,
+                            "SkinConnectAccount",
                         );
                     } else if !playable {
                         row.spawn(widgets::label(

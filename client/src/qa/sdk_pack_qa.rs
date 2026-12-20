@@ -12,7 +12,7 @@ use bevy::{
     app::AppExit,
     ecs::system::NonSendMarker,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{ScreenshotCaptured, save_to_disk},
     window::PrimaryWindow,
 };
 use shared::{HeroClass, handheld::HandheldSelection};
@@ -26,7 +26,11 @@ const STOCK_TEST_WEAPON: &str = "forge-hammer";
 
 fn sdk_qa_class(weapon: &str) -> Option<HeroClass> {
     let handheld = HandheldSelection::Item(weapon.to_owned());
-    let class = HeroClass::Cinderforge;
+    let class = if weapon == "wildspark-repeater" {
+        HeroClass::Wildspark
+    } else {
+        HeroClass::Cinderforge
+    };
     handheld.compatible(class).then_some(class)
 }
 
@@ -42,6 +46,10 @@ fn sdk_avatar_smoke_uses_admitted_stock_and_hosted_props() {
         Some(HeroClass::Cinderforge)
     );
     assert_eq!(sdk_qa_class("forge-sword"), None);
+    assert_eq!(
+        sdk_qa_class("wildspark-repeater"),
+        Some(HeroClass::Wildspark)
+    );
 }
 
 #[derive(serde::Deserialize)]
@@ -52,6 +60,8 @@ struct Pack {
 struct Item {
     name: String,
     slug: String,
+    #[serde(default)]
+    sha256: String,
 }
 #[derive(Resource)]
 struct Qa {
@@ -74,6 +84,7 @@ struct Qa {
     motion_changed: Instant,
     motion_direction: u32,
     native_focused: bool,
+    shot_target: Option<Handle<Image>>,
 }
 #[derive(Component)]
 struct Shot;
@@ -100,11 +111,24 @@ impl Plugin for SdkPackQaPlugin {
         };
         let requested_weapon = std::env::var("OMOBA_SDK_PACK_QA_WEAPON").ok();
         let test_weapon_through_collection = requested_weapon.is_some();
-        let weapon = requested_weapon.unwrap_or_else(|| STOCK_TEST_WEAPON.to_owned());
+        let weapon = requested_weapon.unwrap_or_else(|| {
+            if pack.items[match_index].sha256
+                == omoba_passport::avatars::CHERRY_RENDITION_SHA256.trim()
+            {
+                "wildspark-repeater".to_owned()
+            } else {
+                STOCK_TEST_WEAPON.to_owned()
+            }
+        });
         let hero_class = sdk_qa_class(&weapon).unwrap_or_else(|| {
             panic!("SDK avatar smoke needs a class that can wear other avatars and use '{weapon}'")
         });
+        let shot_target = app
+            .world()
+            .get_resource::<super::offscreen::Surface>()
+            .map(|surface| surface.image.clone());
         app.insert_resource(Qa {
+            shot_target,
             directory,
             items: pack.items,
             index: 0,
@@ -496,7 +520,14 @@ fn observe(
             qa.stage = 12;
             qa.frames = 0;
         }
-        12 if qa.frames >= 12 && qa.native_focused => {
+        // A single offscreen capture has no OS window. Native equipment and
+        // two-client checks still require real focus.
+        12 if qa.frames >= 12
+            && (qa.native_focused
+                || (qa.shot_target.is_some()
+                    && !qa.test_weapon_through_collection
+                    && std::env::var_os("OMOBA_SDK_PACK_QA_REMOTE_WEAPON").is_none())) =>
+        {
             let Ok((entity, pose, avatar, source, rig)) = actors.single() else {
                 return;
             };
@@ -522,7 +553,7 @@ fn observe(
                 .distance(world.translation());
             let frame = serde_json::json!({"file":"21-gameplay-running.png","name":qa.items[qa.match_index].name,"slug":avatar.0,
                 "model":assets.get_path(source.gltf.id()).map(|p|p.to_string()),"bound_to_model":rig.model==source.gltf.id(),
-                "animation":"Run","distance":pose.translation.distance(qa.start.unwrap()),"weapon":weapon.id,
+                "hero_class":qa.hero_class.id(),"animation":"Run","distance":pose.translation.distance(qa.start.unwrap()),"weapon":weapon.id,
                 "attachment_error":error,"scene_loaded":loaded(scene),"server_admitted":session.join_confirmed(),"player_id":snapshot.your_id,"native_focused":qa.native_focused});
             capture(&mut commands, &mut qa, "21-gameplay-running.png", frame);
             if std::env::var_os("OMOBA_SDK_PACK_QA_REMOTE_WEAPON").is_none() {
@@ -666,7 +697,7 @@ fn capture(commands: &mut Commands, qa: &mut Qa, file: &str, frame: serde_json::
     qa.readback = false;
     qa.captures.push(frame);
     commands
-        .spawn((Screenshot::primary_window(), Shot))
+        .spawn((super::offscreen::screenshot(qa.shot_target.as_ref()), Shot))
         .observe(save_to_disk(qa.directory.join(file)))
         .observe(
             |event: On<ScreenshotCaptured>, shots: Query<(), With<Shot>>, mut qa: ResMut<Qa>| {

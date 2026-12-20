@@ -37,6 +37,7 @@ pub use selection::TargetState;
 #[cfg(feature = "qa")]
 pub(crate) use selection::nearest_enemy;
 pub(crate) use selection::{TargetCandidates, WorldPointerState};
+pub(crate) use tactical_hud::TacticalHud;
 
 use bars::{
     setup_combat_visual_assets, spawn_combat_bars_system, sync_combat_bar_transforms_system,
@@ -197,7 +198,7 @@ impl Plugin for CombatPlugin {
                 spawn_combat_bars_system,
                 update_combat_bars_system,
                 sync_combat_bar_transforms_system,
-                tactical_hud::update_overhead,
+                tactical_hud::update_overhead.before(crate::i18n::I18nSystems::Font),
             )
                 .chain(),
         );

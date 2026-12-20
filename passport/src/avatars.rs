@@ -291,12 +291,28 @@ pub fn is_class_default_slug(slug: &str) -> bool {
         .any(|class| class.default_avatar_slug() == slug)
 }
 
-/// Resolve a combat appearance before catalogue and ownership checks. Hosted
-/// skins still need normal admission. A bundled look belongs to its own class.
+/// Desktop humanoid-glb-v1 built from the original Cherry v2 VRM. Studio
+/// assigns the avatar ID. Pin the reviewed rendition across registries without
+/// trusting a display name or treating the packaged practice copy as a grant.
+pub const CHERRY_RENDITION_SHA256: &str =
+    include_str!("../../assets-src/skins/wildspark-cherry/rendition.sha256");
+
+pub fn skin_class(avatar: &AvatarDefinition) -> Option<HeroClass> {
+    let rendition = &avatar.passport.as_ref()?.support.rendition;
+    (rendition.sha256 == CHERRY_RENDITION_SHA256.trim()).then_some(HeroClass::Wildspark)
+}
+
+/// Unresolved hosted slugs must reach admission. Join and draft both resolve
+/// again after the server registers the verified rendition.
 pub fn match_avatar_slug(class: HeroClass, requested: Option<&str>) -> &str {
     requested
         .map(str::trim)
         .filter(|slug| is_protected_slug(slug))
+        .filter(|slug| {
+            avatar_definition(slug)
+                .and_then(skin_class)
+                .is_none_or(|hero| hero == class)
+        })
         .unwrap_or(class.default_avatar_slug())
 }
 
@@ -408,6 +424,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cherry_is_a_wildspark_skin_only_after_registry_resolution() {
+        let mut grant = protected('8', 'b');
+        grant.support.rendition.sha256 = CHERRY_RENDITION_SHA256.trim().into();
+        grant.support.rendition.size_bytes = 997136;
+        let slug = protected_slug(&grant);
+        assert_eq!(match_avatar_slug(HeroClass::Mage, Some(&slug)), slug);
+        let entry = register_store_avatar(definition(slug.clone(), Some(grant))).unwrap();
+        assert_eq!(skin_class(entry), Some(HeroClass::Wildspark));
+        for hero in HeroClass::ALL {
+            let base = hero.default_avatar_slug();
+            assert_eq!(match_avatar_slug(hero, Some("set01-cherry")), base);
+            assert_eq!(
+                match_avatar_slug(hero, Some(&format!(" {slug} "))),
+                if hero == HeroClass::Wildspark {
+                    slug.as_str()
+                } else {
+                    base
+                }
+            );
+        }
+        let mut unrelated = definition(String::new(), Some(protected('9', 'c')));
+        unrelated.display_name = "Cherry".into();
+        assert_eq!(skin_class(&unrelated), None);
     }
 
     #[test]
