@@ -140,7 +140,11 @@ pub(crate) fn combat_avatar_available(class: HeroClass, slug: &str) -> bool {
         || (crate::account_region::features().ekza
             && crate::passport::avatar_library_signed_in()
             && omoba_passport::avatars::avatar_definition(slug).is_some_and(|avatar| {
-                avatar.passport.is_some() && crate::passport::can_select(avatar)
+                avatar.passport.is_some()
+                    && omoba_passport::avatars::skin_class(avatar).is_none_or(|required| {
+                        required == class && omoba_passport::store::knows(slug)
+                    })
+                    && crate::passport::can_select(avatar)
             }))
 }
 
