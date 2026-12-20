@@ -655,7 +655,7 @@ fn hud(
             {
                 values[8 + i] = cd.ceil() as u32;
             }
-            values[12] = hero.level as u32;
+            values[12] = hero.level;
             values[13] = hero.max_mana as u32;
             values[14] = hero.utility.dash_remaining_secs.ceil() as u32;
             values[15] = hero.utility.recall_remaining_secs.ceil() as u32;
