@@ -1,4 +1,4 @@
-//! Hero-first picker for the bundled 3D Offline Practice roster.
+//! Hero gallery for favorites, practice and direct entry.
 // i18n-strict
 
 use super::{
@@ -23,11 +23,77 @@ const PREVIEW_ASPECT: f32 = 460.0 / 620.0;
 const HEADER_HEIGHT: f32 = 60.0;
 const START_HEIGHT: f32 = 54.0;
 const COMPACT_START_WIDTH: f32 = 190.0;
+const CARD_WIDTH: f32 = 106.0;
+const PHONE_CARD_WIDTH: f32 = 102.0;
+const PHONE_CARD_HEIGHT: f32 = 92.0;
 
 #[derive(Component)]
 pub(super) struct PracticeRoster;
 #[derive(Component)]
 pub(super) struct PracticeHeroCard(HeroClass);
+#[derive(Component)]
+pub(super) struct SelectedMark(HeroClass);
+
+pub(crate) fn selection_mark(card: &mut ChildSpawnerCommands, selected: bool) -> Entity {
+    card.spawn((
+        Node {
+            display: if selected {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            position_type: PositionType::Absolute,
+            top: Val::Px(2.),
+            right: Val::Px(2.),
+            padding: UiRect::all(Val::Px(2.)),
+            border_radius: BorderRadius::all(Val::Px(10.)),
+            ..default()
+        },
+        ZIndex(1),
+        BackgroundColor(theme::PANEL_OPAQUE),
+        Pickable::IGNORE,
+    ))
+    .with_child(widgets::icon_node(Icon::NavCheck, 14., theme::JADE))
+    .id()
+}
+
+/// Reveal the initial favorite once, and again when a filter is cleared.
+/// Subsequent frames must respect the player's manual scrolling.
+pub(super) fn reveal_pick(
+    state: Res<PracticePickerState>,
+    selection: Res<TeamSelection>,
+    mut last: Local<Option<(Entity, Option<Role>)>>,
+    mut area: Query<
+        (
+            Entity,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &mut ScrollPosition,
+        ),
+        With<PracticeRoster>,
+    >,
+    cards: Query<(&PracticeHeroCard, &ComputedNode, &UiGlobalTransform)>,
+) {
+    use crate::ui::focus::{node_rect, reveal_delta};
+    let Ok((id, node, transform, mut scroll)) = area.single_mut() else {
+        return;
+    };
+    if *last == Some((id, state.filter)) || node.size().y <= 0. {
+        return;
+    }
+    let class = state.favorite.unwrap_or(selection.hero_class);
+    if let Some((_, target, pos)) = cards.iter().find(|(hero, _, _)| hero.0 == class) {
+        if target.size().y > 0. {
+            let delta = reveal_delta(
+                node_rect(node, transform),
+                node_rect(target, pos),
+                node.inverse_scale_factor(),
+            );
+            scroll.y = (scroll.y + delta).clamp(0., crate::ui::scroll::max_offset(node));
+        }
+        *last = Some((id, state.filter));
+    }
+}
 #[derive(Component)]
 pub(super) struct PracticeRoleTab(Option<Role>);
 #[derive(Component)]
@@ -43,6 +109,7 @@ pub(super) enum PracticeLabel {
     Hero,
     Role,
     Skin,
+    Details,
 }
 
 #[derive(Component)]
@@ -82,7 +149,8 @@ impl PracticeLayout {
             top: Val::Px(top + outer),
             bottom: Val::Px(bottom + outer),
         };
-        let stage_width = ((available.min(1456.0) - gap) * 0.45).max(1.0);
+        let stage_share = if compact { 0.38 } else { 0.41 };
+        let stage_width = ((available.min(1456.0) - gap) * stage_share).max(1.0);
         let body_height = size.y - top - bottom - 2.0 * outer - HEADER_HEIGHT - gap;
         let stage_footer = if compact { 0.0 } else { START_HEIGHT + 8.0 };
         let stage_heading_height = if compact { 42.0 } else { 68.0 };
@@ -114,10 +182,12 @@ impl PracticeLayout {
 
 pub(super) fn spawn(
     commands: &mut Commands,
-    selection: &TeamSelection,
+    initial: HeroClass,
     thumbnails: &AvatarThumbnails,
     preview_image: Handle<Image>,
     compact: bool,
+    labels: (&'static str, &'static str),
+    favorite: Option<HeroClass>,
 ) {
     let layout = PracticeLayout::new(Vec2::new(1280.0, 720.0), compact, [0.0; 4]);
     commands
@@ -150,7 +220,7 @@ pub(super) fn spawn(
                 },
                 Form::of(compact),
             );
-            spawn_header(root, compact);
+            spawn_header(root, compact, labels.0);
             root.spawn((
                 Node {
                     flex_grow: 1.0,
@@ -162,14 +232,14 @@ pub(super) fn spawn(
                 Name::new("PracticePickerBody"),
             ))
             .with_children(|body| {
-                spawn_roster(body, selection, thumbnails);
-                spawn_stage(body, selection.hero_class, preview_image, layout, compact);
+                spawn_roster(body, initial, thumbnails, compact, favorite);
+                spawn_stage(body, initial, preview_image, layout, compact);
             });
-            spawn_start(root, layout, compact);
+            spawn_start(root, layout, compact, labels.1);
         });
 }
 
-fn spawn_header(root: &mut ChildSpawnerCommands, compact: bool) {
+fn spawn_header(root: &mut ChildSpawnerCommands, compact: bool, title: &'static str) {
     root.spawn(Node {
         height: Val::Px(HEADER_HEIGHT),
         flex_shrink: 0.0,
@@ -202,7 +272,7 @@ fn spawn_header(root: &mut ChildSpawnerCommands, compact: bool) {
             })
             .with_children(|heading| {
                 heading.spawn((
-                    Localized::new("team.practice.title").into_text(),
+                    Localized::new(title).into_text(),
                     theme::role_text(TextRole::Caption),
                     TextColor(theme::GOLD),
                 ));
@@ -217,8 +287,10 @@ fn spawn_header(root: &mut ChildSpawnerCommands, compact: bool) {
 
 fn spawn_roster(
     body: &mut ChildSpawnerCommands,
-    selection: &TeamSelection,
+    initial: HeroClass,
     thumbnails: &AvatarThumbnails,
+    compact: bool,
+    favorite: Option<HeroClass>,
 ) {
     body.spawn(Node {
         flex_direction: FlexDirection::Column,
@@ -250,10 +322,23 @@ fn spawn_roster(
                         id,
                         true,
                     );
-                    roles
-                        .commands()
-                        .entity(filter)
-                        .insert(PracticeRoleTab(role));
+                    let mut commands = roles.commands();
+                    let mut button = commands.entity(filter);
+                    button.insert(PracticeRoleTab(role));
+                    if compact {
+                        // Fit localized labels by content while retaining a full touch target.
+                        button.insert(Node {
+                            height: Val::Px(theme::metric::TOUCH_MIN),
+                            min_width: Val::Px(theme::metric::TOUCH_MIN),
+                            flex_grow: 1.0,
+                            padding: UiRect::horizontal(Val::Px(5.0)),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        });
+                    }
                 }
             });
         picker
@@ -267,7 +352,7 @@ fn spawn_roster(
                     overflow: Overflow::scroll_y(),
                     column_gap: Val::Px(8.0),
                     row_gap: Val::Px(8.0),
-                    padding: UiRect::all(Val::Px(10.0)),
+                    padding: UiRect::all(Val::Px(8.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
@@ -286,8 +371,10 @@ fn spawn_roster(
                     spawn_card(
                         roster,
                         class,
-                        selection.hero_class == class,
+                        initial == class,
+                        favorite == Some(class),
                         thumbnails.0.get(class.default_avatar_slug()).cloned(),
+                        compact,
                     );
                 }
             });
@@ -298,14 +385,20 @@ fn spawn_card(
     roster: &mut ChildSpawnerCommands,
     class: HeroClass,
     selected: bool,
+    favorite: bool,
     portrait: Option<Handle<Image>>,
+    compact: bool,
 ) {
     roster
         .spawn((
             widgets::button_bundle(
                 Node {
-                    width: Val::Px(112.0),
-                    height: Val::Px(126.0),
+                    width: Val::Px(if compact {
+                        PHONE_CARD_WIDTH
+                    } else {
+                        CARD_WIDTH
+                    }),
+                    height: Val::Px(if compact { PHONE_CARD_HEIGHT } else { 126.0 }),
                     flex_shrink: 0.0,
                     flex_direction: FlexDirection::Column,
                     overflow: Overflow::clip(),
@@ -328,9 +421,30 @@ fn spawn_card(
             selected,
         })
         .with_children(|card| {
+            let mark = selection_mark(card, selected);
+            card.commands().entity(mark).insert(SelectedMark(class));
+            if favorite {
+                card.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(2.),
+                        left: Val::Px(2.),
+                        padding: UiRect::all(Val::Px(2.)),
+                        ..default()
+                    },
+                    ZIndex(1),
+                    BackgroundColor(theme::PANEL_OPAQUE),
+                    Pickable::IGNORE,
+                ))
+                .with_child(widgets::icon_node(Icon::NavStar, 14., theme::GOLD));
+            }
             let art = Node {
                 width: Val::Percent(100.0),
-                height: Val::Px(88.0),
+                height: Val::Px(if compact {
+                    PHONE_CARD_HEIGHT - 34.0
+                } else {
+                    88.0
+                }),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 flex_shrink: 0.0,
@@ -428,6 +542,7 @@ fn spawn_stage(
                             align_items: AlignItems::Center,
                             ..default()
                         },
+                        BackgroundColor(theme::PANEL_OPAQUE),
                         PracticeLayoutTarget::StageHeading,
                     ))
                     .with_children(|heading| {
@@ -465,6 +580,7 @@ fn spawn_stage(
                         Pickable::IGNORE,
                     ));
                 spawn_skin_row(frame, layout, compact, class.default_avatar_slug());
+                spawn_abilities(frame, layout, class);
                 frame.spawn((
                     Node {
                         position_type: PositionType::Absolute,
@@ -486,7 +602,12 @@ fn spawn_stage(
     });
 }
 
-fn spawn_start(root: &mut ChildSpawnerCommands, layout: PracticeLayout, compact: bool) {
+fn spawn_start(
+    root: &mut ChildSpawnerCommands,
+    layout: PracticeLayout,
+    compact: bool,
+    label: &'static str,
+) {
     let (top, bottom, width) = layout.start_position();
     let button = widgets::spawn_button(
         root,
@@ -500,7 +621,7 @@ fn spawn_start(root: &mut ChildSpawnerCommands, layout: PracticeLayout, compact:
             min_width: Val::ZERO,
             ..widgets::button_node(ButtonSize::Large, ButtonKind::Primary, Form::of(compact))
         },
-        Localized::new("team.join.practice"),
+        Localized::new(label),
         TextStyle::new(TextRole::ButtonLg),
         ButtonKind::Primary,
         None,
@@ -511,6 +632,145 @@ fn spawn_start(root: &mut ChildSpawnerCommands, layout: PracticeLayout, compact:
     root.commands()
         .entity(button)
         .insert(PracticeLayoutTarget::Start);
+}
+
+#[derive(Component)]
+pub(super) struct Skills;
+#[derive(Component)]
+pub(super) struct SkillSlot(usize);
+#[derive(Component)]
+pub(super) struct SkinRow;
+
+fn spawn_abilities(frame: &mut ChildSpawnerCommands, layout: PracticeLayout, class: HeroClass) {
+    use widgets::game::{AbilityView, ability_button};
+    frame
+        .spawn((
+            Node {
+                height: Val::Px(layout.skin_row_height),
+                flex_shrink: 0.,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceEvenly,
+                ..default()
+            },
+            Skills,
+            BackgroundColor(theme::PANEL_OPAQUE),
+        ))
+        .with_children(|row| {
+            for (index, ability) in class.abilities().iter().enumerate() {
+                let view = AbilityView {
+                    ability: Some(ability.id),
+                    icon: Icon::HudAttack,
+                    key: None,
+                    cost: None,
+                    rank: 1,
+                    cooldown: None,
+                    locked: false,
+                    unlock_level: None,
+                    no_mana: false,
+                    pips: false,
+                    ring: false,
+                };
+                let button = ability_button(
+                    row,
+                    view,
+                    44.,
+                    HeroSelectAction::Inspect(index),
+                    format!("HeroSkill-{index}"),
+                );
+                row.commands().entity(button).insert((
+                    SkillSlot(index),
+                    AccessibleLabel(data::ability_name(ability).into()),
+                ));
+            }
+            let info = widgets::controls::sized_icon_button(
+                row,
+                Icon::NavHelpCircle,
+                Form::of(layout.compact),
+                ButtonKind::Secondary,
+                HeroSelectAction::Inspect(4),
+                "HeroInfo",
+            );
+            row.commands()
+                .entity(info)
+                .insert(AccessibleLabel(data::hero_tagline(class).into()));
+        });
+    frame.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(4.),
+            right: Val::Px(4.),
+            bottom: Val::Px(layout.skin_row_height + 4.),
+            padding: UiRect::all(Val::Px(8.)),
+            border_radius: BorderRadius::all(Val::Px(8.)),
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(theme::PANEL_OPAQUE),
+        Text::new(""),
+        theme::role_text(TextRole::Caption),
+        TextColor(theme::IVORY),
+        PracticeLabel::Details,
+        Name::new("HeroSkillDetail"),
+        Pickable::IGNORE,
+    ));
+}
+
+pub(super) fn sync_abilities(
+    state: Res<PracticePickerState>,
+    selection: Res<TeamSelection>,
+    locale: Option<Res<Locale>>,
+    mut commands: Commands,
+    previews: Query<Entity, With<PracticePreview>>,
+    mut buttons: Query<(Entity, &SkillSlot, &mut widgets::game::AbilityView)>,
+    info: Query<(Entity, &super::UiAction<HeroSelectAction>), Without<SkillSlot>>,
+    mut panels: Query<
+        (
+            &mut Node,
+            Option<&Skills>,
+            Option<&SkinRow>,
+            Option<&PracticeLabel>,
+        ),
+        Or<(With<Skills>, With<SkinRow>, With<PracticeLabel>)>,
+    >,
+) {
+    if !state.active || (!state.is_changed() && !selection.is_changed() && !locale_changed(&locale))
+    {
+        return;
+    }
+    let class = state.favorite.unwrap_or(selection.hero_class);
+    for preview in &previews {
+        if state.skin_count() > 1 {
+            commands.entity(preview).insert(MousePreviewOnly);
+        } else {
+            commands.entity(preview).remove::<MousePreviewOnly>();
+        }
+    }
+    for (entity, slot, mut view) in &mut buttons {
+        let ability = &class.abilities()[slot.0];
+        view.ability = Some(ability.id);
+        commands
+            .entity(entity)
+            .insert(AccessibleLabel(data::ability_name(ability).into()));
+    }
+    for (entity, action) in &info {
+        if action.0 == HeroSelectAction::Inspect(4) {
+            commands
+                .entity(entity)
+                .insert(AccessibleLabel(data::hero_tagline(class).into()));
+        }
+    }
+    for (mut node, skills, skins, label) in &mut panels {
+        let show = if skills.is_some() {
+            state.skin_count() < 2
+        } else if skins.is_some() {
+            state.skin_count() > 1
+        } else if matches!(label, Some(PracticeLabel::Details)) {
+            state.inspect.is_some()
+        } else {
+            continue;
+        };
+        node.display = if show { Display::Flex } else { Display::None };
+    }
 }
 
 fn spawn_skin_row(
@@ -533,10 +793,12 @@ fn spawn_skin_row(
             BackgroundColor(theme::PANEL_OPAQUE),
             BorderColor::all(theme::EDGE),
             PracticeLayoutTarget::SkinRow,
+            SkinRow,
         ))
         .with_children(|row| {
             spawn_skin_button(row, -1, compact);
             row.spawn(Node {
+                flex_grow: 1.0,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 min_width: Val::ZERO,
@@ -616,10 +878,17 @@ pub(super) fn sync_selection(
     locale: Option<Res<Locale>>,
     mut last_filter: Local<Option<Role>>,
     mut roster: Query<&mut ScrollPosition, With<PracticeRoster>>,
+    mut marks: Query<
+        (&SelectedMark, &mut Node),
+        (Without<PracticeHeroCard>, Without<PracticeSkinControl>),
+    >,
     mut cards: Query<(&PracticeHeroCard, &mut Node, &mut ButtonStyle)>,
     mut tabs: Query<(&PracticeRoleTab, &mut ButtonStyle), Without<PracticeHeroCard>>,
     mut labels: Query<(&PracticeLabel, &mut Text)>,
-    mut skin_buttons: Query<&mut Pressable, With<PracticeSkinControl>>,
+    mut skin_buttons: Query<
+        (&mut Pressable, &mut Node),
+        (With<PracticeSkinControl>, Without<PracticeHeroCard>),
+    >,
 ) {
     if !state.active || (!state.is_changed() && !selection.is_changed() && !locale_changed(&locale))
     {
@@ -631,7 +900,14 @@ pub(super) fn sync_selection(
         }
         *last_filter = state.filter;
     }
-    let class = selection.hero_class;
+    let class = state.favorite.unwrap_or(selection.hero_class);
+    for (mark, mut node) in &mut marks {
+        node.display = if mark.0 == class {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
     for (card, mut node, mut style) in &mut cards {
         let display = if state
             .filter
@@ -655,13 +931,45 @@ pub(super) fn sync_selection(
             PracticeLabel::Hero => data::hero_name(class),
             PracticeLabel::Role => tr(role_key(Some(class.primary_role()))),
             PracticeLabel::Skin => skin_name,
+            PracticeLabel::Details => {
+                let next = state
+                    .inspect
+                    .and_then(|index| class.abilities().get(index))
+                    .map(|skill| {
+                        format!(
+                            "{}\n{}",
+                            data::ability_name(skill),
+                            data::ability_desc(skill)
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}\n{} · {}",
+                            data::hero_tagline(class),
+                            tr("team.practice.skin"),
+                            skin_name
+                        )
+                    });
+                if text.0 != next {
+                    text.0 = next;
+                }
+                continue;
+            }
         };
         if text.0 != value {
             text.0 = value.into();
         }
     }
     let disabled = state.skin_count() < 2;
-    for mut button in &mut skin_buttons {
+    let display = if disabled {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for (mut button, mut node) in &mut skin_buttons {
+        if node.display != display {
+            node.display = display;
+        }
         if button.disabled != disabled {
             button.disabled = disabled;
         }
@@ -755,6 +1063,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn touch_layout_preserves_the_full_hero_cards_and_back_button() {
+        for (width, height) in [(852.0, 393.0), (1180.0, 820.0)] {
+            let mut app = App::new();
+            let mut mobile = MobileControls::default();
+            mobile.enabled = true;
+            mobile.landscape = true;
+            mobile.viewport = Vec2::new(width, height);
+            app.insert_resource(mobile)
+                .init_resource::<crate::net::ClientSession>()
+                .add_systems(Startup, move |mut commands: Commands| {
+                    spawn(
+                        &mut commands,
+                        TeamSelection::default().hero_class,
+                        &AvatarThumbnails::default(),
+                        Handle::default(),
+                        height < 600.0,
+                        ("team.practice.title", "team.join.practice"),
+                        None,
+                    );
+                });
+            crate::mobile_ui::add_pause_layout_test_systems(&mut app);
+            app.update();
+            let mut cards = app
+                .world_mut()
+                .query_filtered::<&Node, With<PracticeHeroCard>>();
+            assert_eq!(cards.iter(app.world()).count(), HeroClass::ALL.len());
+            for card in cards.iter(app.world()) {
+                let expected = if height < 600.0 {
+                    (Val::Px(PHONE_CARD_WIDTH), Val::Px(PHONE_CARD_HEIGHT))
+                } else {
+                    (Val::Px(CARD_WIDTH), Val::Px(126.0))
+                };
+                assert_eq!((card.width, card.height), expected);
+            }
+            let mut back = app
+                .world_mut()
+                .query_filtered::<&Node, With<HeroSelectBackButton>>();
+            assert_eq!(back.single(app.world()).unwrap().width, Val::Auto);
+        }
+    }
+
+    #[test]
     fn roster_filter_repaints_cards_without_changing_the_hero() {
         let mut app = App::new();
         let mut state = PracticePickerState {
@@ -772,10 +1122,12 @@ mod tests {
                 |mut commands: Commands, selection: Res<TeamSelection>| {
                     spawn(
                         &mut commands,
-                        &selection,
+                        selection.hero_class,
                         &AvatarThumbnails::default(),
                         Handle::default(),
                         true,
+                        ("team.practice.title", "team.join.practice"),
+                        None,
                     );
                 },
             )
@@ -820,13 +1172,23 @@ mod tests {
         );
         let mut controls = app
             .world_mut()
-            .query_filtered::<&Pressable, With<PracticeSkinControl>>();
+            .query_filtered::<(&Pressable, &Node), With<PracticeSkinControl>>();
         assert_eq!(
             controls
                 .iter(app.world())
-                .filter(|control| control.disabled)
+                .filter(|(control, node)| control.disabled && node.display == Display::None)
                 .count(),
             2
+        );
+        app.world_mut()
+            .resource_mut::<PracticePickerState>()
+            .skins
+            .push("test-skin");
+        app.update();
+        assert!(
+            controls
+                .iter(app.world())
+                .all(|(control, node)| { !control.disabled && node.display == Display::Flex })
         );
     }
 
@@ -849,7 +1211,10 @@ mod tests {
             panic!("pixel padding")
         };
         let roster_width = size.x - left - right - layout.gap - layout.stage_width;
-        assert!(roster_width > 3.0 * 112.0);
+        assert!(roster_width >= 4.0 * PHONE_CARD_WIDTH + 3.0 * 8.0 + 18.0);
+        let grid_height =
+            size.y - top - bottom - HEADER_HEIGHT - layout.gap - theme::metric::TOUCH_MIN - 10.0;
+        assert!(grid_height >= 2.0 * PHONE_CARD_HEIGHT + 8.0 + 18.0);
         assert!(layout.preview_height >= 170.0);
         assert!(layout.preview_height * PREVIEW_ASPECT <= layout.stage_width - 2.0);
         assert!(top >= safe[2] && bottom >= safe[3]);

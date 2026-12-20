@@ -53,7 +53,11 @@ impl FacePicture {
         } else {
             bundled().get(slot as usize)?
         };
-        self.frames.get(&slot)?.0.get(animation.frame_index(ms))
+        let elapsed = if self.reduced_motion { 0 } else { ms };
+        self.frames
+            .get(&slot)?
+            .0
+            .get(animation.frame_index(elapsed))
     }
     pub(crate) fn loop_name(&self) -> Option<&str> {
         match self.choice() {
@@ -96,6 +100,13 @@ mod tests {
                     .step_by(50)
                     .any(|ms| images.get(sample(ms)).unwrap().data
                         != images.get(sample(0)).unwrap().data)
+            );
+        }
+        face.reduced_motion = true;
+        for (slot, animation) in bundled().iter().enumerate() {
+            assert_eq!(
+                face.loop_frame(slot as u8, 0),
+                face.loop_frame(slot as u8, animation.duration_ms() / 2)
             );
         }
     }

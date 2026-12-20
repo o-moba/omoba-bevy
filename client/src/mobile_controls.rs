@@ -1411,6 +1411,19 @@ fn setup_mobile_controls(mut commands: Commands) {
                 };
                 let attack = matches!(other, MobileVisual::Attack);
                 let category = matches!(other, MobileVisual::CategoryAttack(_));
+                // A 36 px disc cannot fit a translated verb under its icon.
+                // Keep the complete action name available to assistive input.
+                let icon_key = match other {
+                    MobileVisual::Recall => Some("touch.recall"),
+                    MobileVisual::Utility(0) => Some("touch.dash"),
+                    MobileVisual::Utility(_) => Some("touch.haste"),
+                    MobileVisual::CategoryAttack(0) => Some("touch.target.minion"),
+                    MobileVisual::CategoryAttack(_) => Some("touch.target.tower"),
+                    _ => None,
+                };
+                if let Some(key) = icon_key {
+                    root.insert(AccessibleLabel(tr(key).into()));
+                }
                 root.insert((
                     Node {
                         flex_direction: FlexDirection::Column,
@@ -1443,34 +1456,44 @@ fn setup_mobile_controls(mut commands: Commands) {
                     ));
                     if let Some(icon) = look.icon {
                         disc.spawn((
-                            icon_node(icon, look.icon_size, color::TEXT_GOLD),
+                            icon_node(
+                                icon,
+                                if icon_key.is_some() {
+                                    look.icon_size + 4.
+                                } else {
+                                    look.icon_size
+                                },
+                                color::TEXT_GOLD,
+                            ),
                             DiscPart::Icon,
                         ));
                     }
-                    disc.spawn((
-                        Text::new(""),
-                        if attack {
-                            theme::styled_text(
-                                TextStyle::new(TextRole::Button)
-                                    .sized(crate::ui::tokens::Metric::new(12.0, 12.0)),
-                            )
-                        } else {
-                            theme::styled_text(TextStyle::keep_case(TextRole::Label).sized(
-                                crate::ui::tokens::Metric::new(
-                                    if category { 8.0 } else { 9.0 },
-                                    if category { 8.0 } else { 9.0 },
-                                ),
-                            ))
-                        },
-                        TextColor(if matches!(other, MobileVisual::UpgradeMode) {
-                            color::TEXT_ON_PRIMARY
-                        } else {
-                            color::TEXT_GOLD
-                        }),
-                        TextLayout::justify(Justify::Center),
-                        bevy::text::LineHeight::RelativeToFont(1.0),
-                        DiscPart::Label,
-                    ));
+                    if icon_key.is_none() {
+                        disc.spawn((
+                            Text::new(""),
+                            if attack {
+                                theme::styled_text(
+                                    TextStyle::new(TextRole::Button)
+                                        .sized(crate::ui::tokens::Metric::new(12.0, 12.0)),
+                                )
+                            } else {
+                                theme::styled_text(TextStyle::keep_case(TextRole::Label).sized(
+                                    crate::ui::tokens::Metric::new(
+                                        if category { 8.0 } else { 9.0 },
+                                        if category { 8.0 } else { 9.0 },
+                                    ),
+                                ))
+                            },
+                            TextColor(if matches!(other, MobileVisual::UpgradeMode) {
+                                color::TEXT_ON_PRIMARY
+                            } else {
+                                color::TEXT_GOLD
+                            }),
+                            TextLayout::justify(Justify::Center),
+                            bevy::text::LineHeight::RelativeToFont(1.0),
+                            DiscPart::Label,
+                        ));
+                    }
                     disc.spawn((
                         Node {
                             position_type: PositionType::Absolute,

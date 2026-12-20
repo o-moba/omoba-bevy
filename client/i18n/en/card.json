@@ -7,9 +7,9 @@
   "card.button.avatars": "Avatars",
   "card.photo.choose": "Choose profile photo",
   "card.photo.use_avatar": "Use avatar portrait",
-  "card.main_hero": "Main hero",
+  "card.main_hero": "Favorite hero",
   "card.accent": "Accent",
   "card.title_heading": "Title",
   "card.title_locked": "{title} · {wins} wins",
-  "card.showcase_hint": "Showcase avatar is picked in the collection."
+  "card.showcase_hint": "Your favorite appears on Home. Choose a card portrait in Avatars."
 }

@@ -181,7 +181,7 @@ fn party_fixture(stage: usize) -> PartyView {
         error: None,
     }
 }
-fn prematch_fixture(stage: usize) -> PrematchSnapshot {
+pub(super) fn prematch_fixture(stage: usize) -> PrematchSnapshot {
     let phase = match stage {
         5 => PrematchPhase::Draft,
         6 => PrematchPhase::Countdown,

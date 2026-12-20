@@ -13,6 +13,19 @@ pub(crate) struct LocalFacePortrait(pub Option<Handle<Image>>);
 #[derive(Component)]
 pub(crate) struct LocalFaceModel;
 
+/// Remote stage slots use only bundled public artwork, never a profile slot.
+#[derive(Component)]
+pub(crate) struct PublicFaceModel(pub shared::HeroClass);
+
+fn public_slot(hero: shared::HeroClass) -> u8 {
+    // The seven original bundled expressions have stable save-file indices.
+    (shared::HeroClass::ALL
+        .iter()
+        .position(|h| *h == hero)
+        .unwrap_or_default()
+        % 7) as u8
+}
+
 #[derive(Component, Default)]
 struct FaceSurface(Option<FaceBinding>);
 
@@ -61,7 +74,16 @@ fn sync_face_materials(
     images: Res<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     parents: Query<&ChildOf>,
-    owners: Query<(Has<Player>, Has<LocalFaceModel>), With<WorldAssetRoot>>,
+    pictures: Option<Res<crate::face_picture::FacePicture>>,
+    owners: Query<
+        (
+            Has<Player>,
+            Has<LocalFaceModel>,
+            Option<&PublicFaceModel>,
+            Option<&crate::net::NetworkHeroClass>,
+        ),
+        With<WorldAssetRoot>,
+    >,
     mut surfaces: Query<(
         Entity,
         Option<&GltfMaterialName>,
@@ -79,11 +101,16 @@ fn sync_face_materials(
         let owner = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
             .find_map(|ancestor| owners.get(ancestor).ok());
-        let own_face = owner.is_some_and(|(is_player, is_preview)| is_player || is_preview);
-        let desired = local
-            .0
-            .as_ref()
-            .filter(|image| is_face && own_face && images.contains(image.id()));
+        let desired = owner
+            .and_then(|(is_player, is_preview, stage, network)| {
+                if is_player || is_preview {
+                    // A deliberately blank local face must stay blank.
+                    return local.0.as_ref();
+                }
+                let hero = stage.map(|s| s.0).or_else(|| network.map(|n| n.0))?;
+                pictures.as_ref()?.loop_frame(public_slot(hero), 0)
+            })
+            .filter(|image| is_face && images.contains(image.id()));
         // The fog system may be displaying a faded copy of our material.
         let underlying = concealed.map_or(&binding.0, |c| c.unfaded(&binding.0));
         let Some(image) = desired else {
@@ -150,6 +177,17 @@ fn sync_face_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_portraits_never_select_a_private_slot() {
+        let mut slots = std::collections::BTreeSet::new();
+        for hero in shared::HeroClass::ALL {
+            let slot = public_slot(hero);
+            assert!(usize::from(slot) < crate::face_picture::bundled().len());
+            slots.insert(slot);
+        }
+        assert_eq!(slots.len(), 7);
+    }
 
     #[test]
     fn local_texture_applies_when_ready_and_never_changes_a_shared_or_unrelated_material() {

@@ -49,22 +49,26 @@ impl ServerRuntime {
                 }
             }
             RankedDraftStage::Loadout if deadline_reached => {
-                // Admission may finish after this deadline. Acknowledge those
-                // requests without applying them or holding up asset loading.
-                for (addr, (identity, request_id)) in self.prematch.pending.drain() {
-                    if let Some(player) = self.world.players.get_mut(&addr)
-                        && player.hero.identity.id == identity
-                        && player.draft.request_id == request_id
-                    {
-                        player.draft.acknowledged_request_id = request_id;
-                        player.draft.error = Some("ranked_loadout_closed".into());
-                    }
-                }
-                self.prematch.ranked_stage = None;
+                self.close_loadout();
                 self.enter_prematch_loading(now, ready, needed);
             }
             RankedDraftStage::Loadout => {}
         }
+    }
+
+    pub(super) fn close_loadout(&mut self) {
+        // Admission may finish after this deadline. Acknowledge those
+        // requests without applying them or holding up asset loading.
+        for (addr, (identity, request_id)) in self.prematch.pending.drain() {
+            if let Some(player) = self.world.players.get_mut(&addr)
+                && player.hero.identity.id == identity
+                && player.draft.request_id == request_id
+            {
+                player.draft.acknowledged_request_id = request_id;
+                player.draft.error = Some("ranked_loadout_closed".into());
+            }
+        }
+        self.prematch.ranked_stage = None;
     }
 
     fn advance_ranked_pick(&mut self, now: Instant) {

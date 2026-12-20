@@ -1009,7 +1009,9 @@ fn phone_family(
                 return Some(PhoneText::ShopCard);
             }
             let family = match name {
-                "TeamSelectOverlay" => Some(PhoneText::Entry),
+                // Both pickers own their geometry. Their shared action IDs
+                // must not trigger the legacy full-width Back and 48 px rows.
+                "TeamSelectOverlay" | "PracticePickerRoot" => Some(PhoneText::Entry),
                 "ShopPanel" => Some(PhoneText::Shop),
                 "ShopSummary" => Some(PhoneText::ShopSummary),
                 "PauseMenuPanel" => Some(PhoneText::Pause),

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub const DRAFT_SELECTION_MS: u32 = 30_000;
 pub const RANKED_PICK_MS: u32 = 20_000;
-pub const RANKED_LOADOUT_MS: u32 = 15_000;
+pub const LOADOUT_MS: u32 = 15_000;
+pub const RANKED_LOADOUT_MS: u32 = LOADOUT_MS;
 pub const COUNTDOWN_MS: u32 = 3_000;
 pub const LOADING_TIMEOUT_MS: u32 = 30_000;
 
@@ -90,7 +91,8 @@ pub enum PrematchPhase {
     Loading,
 }
 
-/// Rated matches keep the outer phase in Draft until the loadout window ends.
+/// Turn order is ranked only. Capable casual groups can reuse Loadout after
+/// simultaneous picks. The uniqueness flag is independent of this wire field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RankedDraftStage {

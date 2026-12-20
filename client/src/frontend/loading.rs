@@ -686,7 +686,9 @@ fn render_loading(
     }
     let safe = mobile.as_deref().map(|mobile| mobile.safe);
     let tip_index = latch.as_ref().map_or(0, |latch| latch.tip);
-    let show_tips = tips.as_ref().is_none_or(|tips| tips.enabled);
+    // Reserve the short viewport for the full roster and connection status.
+    let show_tips = tips.as_ref().is_none_or(|tips| tips.enabled)
+        && !(window.height() < 500.0 && game.prematch.is_some());
     let countdown = phase == Some(PrematchPhase::Countdown);
     let mut parts = None;
     commands
@@ -1015,7 +1017,14 @@ fn spawn_roster(
     } else {
         (shell.left, shell.right, shell.top + 50.0)
     };
-    let bottom = shell.bottom + if show_tips { 112.0 } else { 44.0 };
+    let bottom = shell.bottom
+        + if show_tips {
+            112.0
+        } else if compact {
+            52.0
+        } else {
+            44.0
+        };
     let available = viewport.x - left - right;
     let opponents_width = if compact { 208.0 } else { 250.0 };
     let stage_width = (available - opponents_width - 12.0).max(180.0);
@@ -1033,6 +1042,59 @@ fn spawn_roster(
         Name::new("LoadingRoster"),
     ))
     .with_children(|teams| {
+        if compact {
+            let width = (available - 12.0) * 0.5;
+            for (own, key, pane) in [
+                (true, "draft.your_team", 16u8),
+                (false, "loading.opponents", 17u8),
+            ] {
+                let players: Vec<_> = prematch
+                    .players
+                    .iter()
+                    .filter(|p| (Some(p.team) == own_team) == own)
+                    .collect();
+                teams
+                    .spawn(Node {
+                        width: Val::Px(width),
+                        min_height: Val::ZERO,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        ..default()
+                    })
+                    .with_children(|side| {
+                        side.spawn(super::widgets::label(
+                            format!("{} · {}", tr(key), players.len()),
+                            13.,
+                            color::TEXT_GOLD,
+                        ));
+                        side.spawn((
+                            Node {
+                                flex_grow: 1.,
+                                min_height: Val::ZERO,
+                                flex_direction: FlexDirection::Column,
+                                overflow: Overflow::scroll_y(),
+                                row_gap: Val::Px(2.),
+                                ..default()
+                            },
+                            ScrollPosition(Vec2::new(0., *scroll.0.get(&pane).unwrap_or(&0.))),
+                            draft::draft_pane(pane),
+                            Name::new(if own {
+                                "LoadingAllies"
+                            } else {
+                                "LoadingOpponents"
+                            }),
+                        ))
+                        .with_children(|rows| {
+                            for player in players {
+                                draft::roster_row(
+                                    rows, player, your_id, thumbnails, assets, true, true,
+                                );
+                            }
+                        });
+                    });
+            }
+            return;
+        }
         draft::stage::spawn_team_stage(
             teams,
             prematch,

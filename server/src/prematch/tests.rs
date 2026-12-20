@@ -1189,8 +1189,13 @@ fn allocated_draft_roster_with_count(
     rt.career.backend = Box::new(crate::career_backend::MemoryCareer::test_backend(
         rt.server_epoch,
     ));
-    let directory = std::env::temp_dir().join(format!("omoba-loading-product-{}", rt.server_epoch));
-    std::fs::create_dir_all(&directory).unwrap();
+    // Parallel fixtures can share an epoch. Each worker owns its cleanup.
+    let directory = std::env::temp_dir().join(format!(
+        "omoba-loading-product-{}-{:016x}",
+        rt.server_epoch,
+        getrandom::u64().unwrap()
+    ));
+    std::fs::create_dir(&directory).unwrap();
     let humans: Vec<_> = (1..=10)
         .map(|i| AllocatedHuman {
             profile_id: format!("{i:064x}"),
@@ -2076,5 +2081,89 @@ fn public_draft_opt_out_is_normalized_before_the_first_durable_roster() {
     }
     assert!(!rt.begin_career_round(now)); // waits for normal durable ACK
     assert_eq!(unique_classes(&rt).len(), 10);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn casual_loadout_requires_a_complete_capable_multiplayer_roster() {
+    use shared::match_service::MatchPreference;
+    let (mut rt, _, directory) = allocated_draft_roster(MatchPreference::Casual);
+    assert!(rt.offer_casual_loadout());
+    let first = address(1);
+    rt.world.players.get_mut(&first).unwrap().framed_snapshots = false;
+    assert!(!rt.offer_casual_loadout());
+    rt.world.players.get_mut(&first).unwrap().framed_snapshots = true;
+    rt.world.players.get_mut(&first).unwrap().draft.capable = false;
+    assert!(!rt.offer_casual_loadout());
+    std::fs::remove_dir_all(directory).unwrap();
+    for (mode, count) in [(MatchPreference::Casual, 1), (MatchPreference::Ranked, 10)] {
+        let (rt, _, dir) = allocated_draft_roster_with_count(mode, count);
+        assert!(!rt.offer_casual_loadout());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn casual_loadout_keeps_team_scope_and_the_original_deadline() {
+    use shared::match_service::MatchPreference;
+    let (mut rt, now, directory) = allocated_draft_roster(MatchPreference::Casual);
+    for i in 1..=10 {
+        let hero = HeroClass::ALL[(i - 1) % 5];
+        let addr = address(i as u16);
+        send(&mut rt, addr, 1, select(hero.primary_role(), hero), now);
+        send(&mut rt, addr, 2, PrematchAction::Lock { locked: true }, now);
+    }
+    let first = address(1);
+    let snapshot = view(&rt, first, now);
+    assert!(!snapshot.unique_classes_across_teams);
+    assert_eq!(snapshot.ranked_stage, Some(RankedDraftStage::Loadout));
+    assert_eq!(snapshot.remaining_ms, 15_000);
+    let cutoff = now + Duration::from_secs(15);
+    send(&mut rt, first, 3, select(Role::Mid, HeroClass::Mage), now);
+    assert_eq!(
+        view(&rt, first, now).error.as_deref(),
+        Some("ranked_hero_frozen")
+    );
+    rt.invalidate_prematch_roster(now + Duration::from_secs(3));
+    rt.tick_prematch(now + Duration::from_secs(3));
+    assert_eq!(rt.prematch.deadline, Some(cutoff));
+    let mut equip = select(Role::Mid, HeroClass::Warrior);
+    let PrematchAction::Select { handheld, .. } = &mut equip else {
+        unreachable!()
+    };
+    *handheld = HandheldSelection::Item("forge-hammer".into());
+    // Keep the synthetic peers connected across the clock jump.
+    for player in rt.world.players.values_mut() {
+        player.last_seen = cutoff - Duration::from_millis(100);
+    }
+    send(
+        &mut rt,
+        first,
+        4,
+        equip,
+        cutoff - Duration::from_millis(100),
+    );
+    assert_eq!(
+        rt.world.players[&first].hero.identity.handheld,
+        HandheldSelection::Item("forge-hammer".into())
+    );
+    assert_eq!(
+        rt.world.players[&first].draft.role,
+        HeroClass::Warrior.primary_role()
+    );
+    send(
+        &mut rt,
+        first,
+        5,
+        select(Role::Solo, HeroClass::Warrior),
+        cutoff,
+    );
+    assert_eq!(view(&rt, first, cutoff).phase, PrematchPhase::Countdown);
+    assert_eq!(
+        rt.world.players[&first].hero.identity.handheld,
+        HandheldSelection::Item("forge-hammer".into())
+    );
+    rt.tick_prematch(cutoff + Duration::from_millis(COUNTDOWN_MS.into()));
+    assert_eq!(rt.prematch.phase, Some(PrematchPhase::Loading));
     std::fs::remove_dir_all(directory).unwrap();
 }
