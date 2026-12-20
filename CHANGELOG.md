@@ -1401,6 +1401,24 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
+## [0.49.0] - 2026-12-20
+
+- Save a favorite hero from Home. Practice, direct play and draft share
+  17 portraits and role filters. Changing your match pick leaves your
+  favorite and custom profile artwork intact.
+- Preview seven expressions and remember a look for each hero on this
+  device. Reduced motion pauses animated faces. The results screen offers
+  a shortcut to make the hero you just played your favorite.
+- On compatible updated servers, casual groups with at least two human
+  players get 15 seconds after picks to adjust their loadout. Solo practice
+  starts without this extra wait. Ranked keeps its own pick rules.
+- Read mobile nameplates more easily in a crowd. Gold marks your health,
+  green marks allies and red marks enemies. Mana stays blue.
+- Keep imported Studio animation clips alongside the standard game slots.
+  The approved Cherry rendition is restricted to Wildspark and still
+  requires catalog availability and access. No unlock is included.
+- Find player guides and art contribution instructions in the README.
+
 ## [0.48.0] - 2026-12-19
 
 - Choose one of seven animated masks in Avatars → Face. The selection

@@ -2,6 +2,16 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Hero selection and match entry in 0.49.0
+
+Save a favorite on Home, then use the same 17 portraits in practice and
+draft. A temporary match pick leaves the saved favorite alone. Eligible
+casual groups get 15 seconds to adjust their look on an updated worker.
+See [hero selection and match entry](plans/hero-first-match-entry.md) for
+the eligibility rules and local verification steps. In matches, gold
+health bars identify you, green identifies teammates and red identifies
+opponents.
+
 ## Warrior combat
 
 Warrior commits to close-range contact on his basic attack, Guard Bash,
