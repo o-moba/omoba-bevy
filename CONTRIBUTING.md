@@ -29,6 +29,14 @@ You retain your copyright. This project does not require copyright assignment or
 
 AI-assisted work is welcome when you have reviewed it, verified the result and can explain its provenance and intended behavior. Do not submit material copied from proprietary games, unlicensed repositories or private data. Mark generated art and retain the available tool/source records without claiming rights the project does not have. Keep user avatars, likenesses and runtime downloads out of the repository unless their actual permission covers that contribution.
 
+## Commit attribution
+
+Use your own Git identity for your work. Choose an email linked to your GitHub account, including your GitHub-provided private address if you prefer. Preserve the authorship of other contributors and all required credits and license notices.
+
+If you use a coding assistant, disable automatic assistant credits. Check the author, committer and `Co-authored-by` lines before pushing. Keep branch names, pull requests and merge messages free of assistant branding. See the [OMOBA commit guide](.agents/skills/omoba-commit/SKILL.md) for examples, verification commands and guidance on older branches.
+
+All tools share [AGENTS.md](AGENTS.md) and the [.agents](.agents/) directory. If your tool uses a local instruction file, have it read `AGENTS.md` at the start of each session. Keep tool-specific settings out of version control.
+
 ## Review expectations
 
 Keep changes focused and explain the user-visible result. Include relevant verification and known limits; a mobile preview is not a physical-device test. Follow the existing Rust formatting and Conventional Commit style. Run `make check` before pushing: it is the same gate CI runs on every pull request, every push to `main` and nightly (`cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace --locked`, and the Python tooling tests). If you move the `ekza-bevy-sdk` revision in `Cargo.toml`, that commit must already be on a branch of the [SDK repository](https://github.com/ekza-space/ekza-bevy-sdk), because a local `~/.cargo/git` cache builds commits CI cannot fetch: run `make sdk-pin-check` before opening the pull request and `make sdk-pin-check SDK_BRANCH=dev` before it merges (merge the SDK pull request with a merge commit, or repin to the merged commit). The toolchain is pinned in `rust-toolchain.toml`; bump it deliberately in its own change. For gameplay changes also run `make verify-gameplay` (the headless harness) or a multiplayer check. For changes to career storage, the account API or their migrations also run `make test-postgres` against a disposable database (`OMOBA_TEST_DATABASE_URL`); CI runs the same tests in its `postgres` job. Documentation-only changes need link/content review rather than a full game build.

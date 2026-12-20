@@ -100,10 +100,10 @@ Approve each state only when identity, camera, palette, pixel density, silhouett
 ## Script usage
 
 ```bash
-.claude/skills/omoba-sprite-character/scripts/seedance_to_row.sh \
+.agents/skills/omoba-sprite-character/scripts/seedance_to_row.sh \
   source.mp4 idle-row.png "0.12,0.54,0.98,1.42,1.86,2.30,2.74,3.18"
 
-.claude/skills/omoba-sprite-character/scripts/pack_character_atlas.sh \
+.agents/skills/omoba-sprite-character/scripts/pack_character_atlas.sh \
   rows/ client/assets/sprites/<id>.png client/assets/sprites/actions/<id>.png
 ```
 

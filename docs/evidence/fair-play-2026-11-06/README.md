@@ -80,4 +80,4 @@ previous complete e85875ba CI; the newest full branch CI still must pass.
 The new [Home attempt](offscreen-home-rejected.json) is rejected: no underlying
 Home content appeared, so no screenshot was accepted and#45 remains partial.
 The reusable commands/helper are committed in
-[the repository skill](../../../.claude/skills/omoba-ui-verification/SKILL.md).
+[the repository skill](../../../.agents/skills/omoba-ui-verification/SKILL.md).
