@@ -7,9 +7,9 @@
   "card.button.avatars": "Аватары",
   "card.photo.choose": "Выбрать фото профиля",
   "card.photo.use_avatar": "Вернуть портрет героя",
-  "card.main_hero": "Основной герой",
+  "card.main_hero": "Любимый герой",
   "card.accent": "Акцент",
   "card.title_heading": "Звание",
   "card.title_locked": "{title} · {wins} побед",
-  "card.showcase_hint": "Героя для главного экрана можно выбрать в коллекции."
+  "card.showcase_hint": "Любимый герой появится на главном экране. Портрет для карточки можно выбрать в «Аватарах»."
 }

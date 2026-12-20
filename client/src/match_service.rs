@@ -165,6 +165,23 @@ impl MatchServiceClient {
         self.queue_again(None)
     }
 
+    /// Repeat the hero actually played, even if the draft changed the proposal.
+    /// Leave admission of cosmetics to the new match.
+    pub(crate) fn repeat_hero(&mut self, class: shared::HeroClass) {
+        if let Some(NetworkCommand::JoinPrematch {
+            hero_class,
+            avatar,
+            handheld,
+            ..
+        }) = self.last_queue_join.as_mut()
+            && *hero_class != class
+        {
+            *hero_class = class;
+            *avatar = Some(class.default_avatar_slug().to_owned());
+            *handheld = Default::default();
+        }
+    }
+
     /// The allocated worker rejected the join or vanished before its match
     /// started: the lobby re-queues the remaining humans with their queue
     /// age, and this client queues the same lock-in again once it is back on
@@ -859,6 +876,23 @@ mod tests {
             avatar: Some("agnes".into()),
             sprite_character: None,
         }
+    }
+
+    #[test]
+    fn rematch_uses_the_confirmed_hero_without_reusing_the_previous_skin() {
+        let mut flow = MatchServiceClient {
+            last_queue_join: Some(lock_in()),
+            ..Default::default()
+        };
+        flow.repeat_hero(shared::HeroClass::Cleric);
+        assert!(matches!(
+            flow.last_queue_join,
+            Some(NetworkCommand::JoinPrematch {
+                hero_class: shared::HeroClass::Cleric,
+                avatar: Some(ref slug),
+                ..
+            }) if slug == "set01-healer"
+        ));
     }
 
     /// DECISIONS R7.4: Play again after an allocated match remembers the

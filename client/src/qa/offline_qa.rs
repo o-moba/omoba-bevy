@@ -11,7 +11,7 @@ use bevy::{
     ecs::system::RunSystemOnce,
     input::touch::{TouchInput, TouchPhase},
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{ScreenshotCaptured, save_to_disk},
     window::PrimaryWindow,
 };
 use std::{
@@ -833,8 +833,10 @@ fn capture(world: &mut World, qa: &Qa, name: &str) {
         return;
     }
     let capture_name = name.to_owned();
+    let surface = world.get_resource::<super::offscreen::Surface>();
+    let shot = super::offscreen::screenshot(surface.map(|s| &s.image));
     world
-        .spawn(Screenshot::primary_window())
+        .spawn(shot)
         .observe(save_to_disk(qa.directory.join(name)))
         .observe(
             move |_: On<ScreenshotCaptured>,

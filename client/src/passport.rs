@@ -242,31 +242,12 @@ pub fn initialize_store() -> Option<std::path::PathBuf> {
     Some(root)
 }
 
-/// Every avatar this player may pick: the shipped roster, then owned store
-/// avatars. Unowned store entries stay hidden; they are bought on the web.
-pub fn selectable_avatars() -> Vec<&'static omoba_passport::avatars::AvatarDefinition> {
-    let mut avatars = default_avatars();
-    avatars.extend(purchased_avatars());
-    avatars
-}
-
 /// Avatars that ship with the game (plus roster entries staged by an
 /// operator), as far as this player may pick them.
 pub fn default_avatars() -> Vec<&'static omoba_passport::avatars::AvatarDefinition> {
     omoba_passport::avatars::avatar_roster()
         .iter()
         .filter(|avatar| can_select(avatar))
-        .collect()
-}
-
-/// Avatars that are not in the box: bought on Ekza by the paired wallet and
-/// delivered through the SDK store.
-pub fn purchased_avatars() -> Vec<&'static omoba_passport::avatars::AvatarDefinition> {
-    omoba_passport::avatars::store_avatars()
-        .into_iter()
-        .filter(|avatar| {
-            !store::free_access(&avatar.slug).unwrap_or(avatar.free) && can_select(avatar)
-        })
         .collect()
 }
 
@@ -290,8 +271,8 @@ pub fn thumbnail_asset_path(avatar: &omoba_passport::avatars::AvatarDefinition) 
     thumbnail_asset_path_in(avatar, store::knows(&avatar.slug))
 }
 
-/// [`thumbnail_asset_path`] with the store lookup already made: store
-/// avatars load from the `ekza://` asset source, bundled ones from `avatars/`.
+/// Store assets keep their own thumbnails. Bundled heroes use fixed portrait
+/// art so the roster stays recognizable regardless of local face settings.
 pub fn thumbnail_asset_path_in(
     avatar: &omoba_passport::avatars::AvatarDefinition,
     in_store: bool,
@@ -299,6 +280,11 @@ pub fn thumbnail_asset_path_in(
     let file = avatar.thumbnail.as_deref()?;
     Some(if in_store {
         store::thumbnail_asset_path(file)
+    } else if let Some(hero) = shared::HeroClass::ALL
+        .into_iter()
+        .find(|hero| hero.default_avatar_slug() == avatar.slug)
+    {
+        format!("ui/hero-portraits/{}.webp", hero.id())
     } else {
         format!("avatars/{file}")
     })
@@ -498,6 +484,23 @@ pub fn avatar_display_name(slug: Option<&str>) -> String {
 #[cfg(test)]
 mod catalogue_tests {
     use super::*;
+
+    #[test]
+    fn every_default_hero_has_distinct_bundled_portrait_art() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let mut portraits = std::collections::HashSet::new();
+        for hero in shared::HeroClass::ALL {
+            let avatar = omoba_passport::avatars::avatar_roster()
+                .iter()
+                .find(|avatar| avatar.slug == hero.default_avatar_slug())
+                .unwrap();
+            let path = thumbnail_asset_path_in(avatar, false).unwrap();
+            assert_eq!(path, format!("ui/hero-portraits/{}.webp", hero.id()));
+            let bytes = std::fs::read(root.join(path)).unwrap();
+            assert_eq!(&bytes[8..12], b"WEBP");
+            assert!(portraits.insert(bytes), "duplicate portrait for {hero:?}");
+        }
+    }
 
     #[test]
     fn loading_and_empty_status_do_not_invalidate_avatar_controls() {

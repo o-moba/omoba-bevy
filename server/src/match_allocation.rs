@@ -48,10 +48,19 @@ pub(crate) struct Manifest {
     pub cohort: Option<(i32, bool)>,
 }
 impl Manifest {
-    /// Absolute cap for a worker whose full Ranked roster began drafting.
+    /// Absolute cap for a worker whose full roster began timed preparation.
     pub(super) fn round_start_deadline_ms(&self) -> u64 {
         use shared::prematch::{LOADING_TIMEOUT_MS, RANKED_LOADOUT_MS, RANKED_PICK_MS};
 
+        if self.preference == MatchPreference::Casual && self.humans.len() >= 2 {
+            return self.join_deadline_ms.saturating_add(
+                u64::from(
+                    shared::prematch::LOADOUT_MS
+                        + shared::prematch::COUNTDOWN_MS
+                        + LOADING_TIMEOUT_MS,
+                ) + 10_000,
+            );
+        }
         if !self.preference.rated() {
             return self.join_deadline_ms;
         }
@@ -209,7 +218,9 @@ impl Worker {
 impl ServerRuntime {
     pub(crate) fn allocated_prestart_deadline_ms(&self) -> Option<u64> {
         self.match_service.worker().map(|worker| {
-            if self.ranked_draft_started() && self.allocated_humans_ready() {
+            if (self.ranked_draft_started() || self.casual_loadout_started())
+                && self.allocated_humans_ready()
+            {
                 worker.manifest.round_start_deadline_ms()
             } else {
                 worker.manifest.join_deadline_ms

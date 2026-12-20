@@ -571,17 +571,12 @@ fn spawn_picker(
                         .is_none_or(|role| hero.primary_role() == role)
                 }) {
                     let taken = class_pick_taken(draft, local_id, class);
-                    let name = data::hero_name(class);
-                    spawn_portrait(
+                    hero_portrait(
                         cards,
-                        Portrait {
-                            title: name,
-                            id: format!("DraftClass-{}", class.id()),
-                            action: DraftAction::Class(class),
-                            image: thumbnails.0.get(class.default_avatar_slug()),
-                            width: tile_width,
-                            height: if layout.compact { 78.0 } else { 126.0 },
-                        },
+                        class,
+                        thumbnails,
+                        tile_width,
+                        if layout.compact { 78. } else { 126. },
                         selected == Some(class),
                         !your_turn || state.pending.is_some() || taken,
                         taken,
@@ -589,6 +584,33 @@ fn spawn_picker(
                 }
             });
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn hero_portrait(
+    parent: &mut ChildSpawnerCommands,
+    class: HeroClass,
+    thumbnails: &AvatarThumbnails,
+    width: f32,
+    height: f32,
+    selected: bool,
+    disabled: bool,
+    taken: bool,
+) {
+    spawn_portrait(
+        parent,
+        Portrait {
+            title: data::hero_name(class),
+            id: format!("DraftClass-{}", class.id()),
+            action: DraftAction::Class(class),
+            image: thumbnails.0.get(class.default_avatar_slug()),
+            width,
+            height,
+        },
+        selected,
+        disabled,
+        taken,
+    );
 }
 
 struct Portrait<'a> {
@@ -656,6 +678,9 @@ fn spawn_portrait(
                 card.spawn((art, image, CoverImage { anchor_y: 0.34 }, Pickable::IGNORE));
             } else {
                 card.spawn((art, BackgroundColor(theme::BACKDROP), Pickable::IGNORE));
+            }
+            if selected && !taken {
+                crate::team::practice_picker::selection_mark(card, true);
             }
             if taken {
                 card.spawn((
@@ -815,15 +840,11 @@ fn spawn_skins(
         .and_then(|choice| choice.avatar.as_deref())
         .or(local.avatar.as_deref())
         .unwrap_or(fallback);
-    let choices = std::iter::once(fallback).chain(
-        catalogue
-            .iter()
-            .map(|entry| entry.avatar.slug.as_str())
-            .filter(|slug| {
-                studio_available
-                    && *slug != fallback
-                    && crate::team::combat_avatar_available(local.hero_class, slug)
-            }),
+    let choices = crate::team::eligible_skins(
+        local.hero_class,
+        studio_available,
+        catalogue.iter().map(|entry| entry.avatar.slug.as_str()),
+        |slug| crate::team::combat_avatar_available(local.hero_class, slug),
     );
     let current_skin = super::avatar_name(Some(selected));
     parent
@@ -834,6 +855,46 @@ fn spawn_skins(
             Name::new("RankedSkinPanel"),
         ))
         .with_children(|skins| {
+            if choices.len() == 1 && selected == fallback {
+                skins
+                    .spawn((
+                        Node {
+                            align_items: AlignItems::Center,
+                            flex_grow: 1.,
+                            column_gap: Val::Px(8.),
+                            ..default()
+                        },
+                        TestId::new(format!("DraftAvatar-{fallback}")),
+                        Name::new("RankedSelectedSkin"),
+                    ))
+                    .with_children(|row| {
+                        if let Some(image) = thumbnails.0.get(fallback) {
+                            row.spawn((
+                                Node {
+                                    width: Val::Px(52.),
+                                    height: Val::Px(52.),
+                                    flex_shrink: 0.,
+                                    ..default()
+                                },
+                                ImageNode::new(image.clone()),
+                                CoverImage { anchor_y: 0.34 },
+                                Pickable::IGNORE,
+                            ));
+                        }
+                        row.spawn((
+                            widgets::label(&current_skin, 13., theme::GOLD),
+                            Node {
+                                flex_basis: Val::ZERO,
+                                flex_grow: 1.,
+                                min_width: Val::ZERO,
+                                ..default()
+                            },
+                            widgets::FittedLabel,
+                            TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
+                        ));
+                    });
+                return;
+            }
             skins.spawn((
                 widgets::label(
                     trf("draft.ranked.skin", &[("skin", &current_skin)]),
@@ -950,6 +1011,8 @@ fn spawn_footer(
                     tr("draft.error.hero_taken_ranked")
                 } else if loadout && state.pending.is_some() {
                     tr("draft.button.syncing")
+                } else if loadout {
+                    tr("team.gallery.temporary")
                 } else {
                     ""
                 }
@@ -963,7 +1026,9 @@ fn spawn_footer(
                 },
                 Name::new("DraftNotice"),
             ));
-            if !loadout {
+            if loadout {
+                super::face_controls(footer, state);
+            } else {
                 let button = action_button(
                     footer,
                     tr(if state.pending.is_some() || state.desired_lock.is_some() {

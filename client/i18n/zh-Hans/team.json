@@ -1,4 +1,13 @@
 {
+  "team.gallery.help": "在暂停菜单的帮助中查看操作说明。",
+  "team.gallery.saved": "已为此英雄保存",
+  "team.gallery.save": "设为最爱",
+  "team.gallery.favorite": "选择最爱英雄",
+  "team.gallery.temporary": "仅本局",
+  "team.gallery.face": "面部",
+  "team.gallery.failure": "保存失败",
+  "team.gallery.heroes": "英雄",
+  "team.gallery.remember": "为此英雄保存",
   "team.back": "返回",
   "team.title": "选择英雄",
   "team.practice.title": "离线练习",
