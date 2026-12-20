@@ -98,10 +98,15 @@ pub(crate) fn payment_surface() -> PaymentSurface {
     )
 }
 
+/// Only ship new purchases after the StoreKit catalog has been approved.
+pub(crate) fn apple_catalog_enabled() -> bool {
+    option_env!("OMOBA_IOS_STOREKIT_CATALOG") == Some("approved")
+}
+
 /// The purchase surface for a provider list on iOS or another platform.
 pub(crate) fn payment_surface_for(providers: &[PaymentProvider], ios: bool) -> PaymentSurface {
     if ios {
-        if sells(providers, PaymentProvider::Apple) {
+        if apple_catalog_enabled() && sells(providers, PaymentProvider::Apple) {
             PaymentSurface::StoreKit
         } else {
             PaymentSurface::None
@@ -1180,7 +1185,8 @@ fn actions(
                 }));
             }
             Action::Purchase
-                if platform.available
+                if offer.surface == PaymentSurface::StoreKit
+                    && platform.available
                     && platform.price_label.is_some()
                     && !platform.busy
                     && purchase_allowed(&career) =>
@@ -1500,11 +1506,13 @@ fn render_panel(
                                 );
                             });
                     });
-                panel.spawn((
-                    Text::new(tr("supporter.notice")),
-                    ui::text(if compact { 10. } else { 12. }),
-                    TextColor(ui::MUTED),
-                ));
+                if offer.surface != PaymentSurface::None {
+                    panel.spawn((
+                        Text::new(tr("supporter.notice")),
+                        ui::text(if compact { 10. } else { 12. }),
+                        TextColor(ui::MUTED),
+                    ));
+                }
                 if let Some(error) = platform
                     .message
                     .as_ref()
@@ -1550,7 +1558,7 @@ fn render_panel(
                                 Action::Restore,
                                 !platform.busy,
                             );
-                        } else {
+                        } else if offer.surface != PaymentSurface::None {
                             row.spawn((
                                 Text::new(tr("supporter.purchase.unconfigured")),
                                 ui::text(if compact { 10. } else { 12. }),
@@ -2290,7 +2298,14 @@ mod tests {
         let global = Market::Global.payment_providers();
         assert_eq!(payment_surface_for(ru, false), PaymentSurface::Website);
         assert_eq!(payment_surface_for(ru, true), PaymentSurface::None);
-        assert_eq!(payment_surface_for(global, true), PaymentSurface::StoreKit);
+        assert_eq!(
+            payment_surface_for(global, true),
+            if apple_catalog_enabled() {
+                PaymentSurface::StoreKit
+            } else {
+                PaymentSurface::None
+            }
+        );
         // Global desktop and Android are unchanged: no in-game purchase link.
         assert_eq!(payment_surface_for(global, false), PaymentSurface::None);
         assert_eq!(payment_surface_for(&[], false), PaymentSurface::None);
