@@ -361,8 +361,14 @@ async fn protection(tx: &mut Transaction<'_, Postgres>, profile: &str) -> Result
     .bind(profile)
     .fetch_one(&mut **tx)
     .await?;
+    let deletion_pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM portal.deletion_requests WHERE profile_id=$1)",
+    )
+    .bind(profile)
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(
-        json!({"recovery_codes_remaining":remaining,"linked_sign_ins":linked,"active_devices":devices}),
+        json!({"deletion_pending":deletion_pending,"recovery_codes_remaining":remaining,"linked_sign_ins":linked,"active_devices":devices}),
     )
 }
 /// `POST /v1/auth/devices/recovery-codes` (native, LR-18): the game's **active**
@@ -408,7 +414,22 @@ pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
     if !active {
         return Err(forbidden());
     }
-    let codes = match r.action {
+    let codes = match &r.action {
+        RecoveryAction::RequestDeletion => {
+            sqlx::query("INSERT INTO portal.deletion_requests(profile_id) VALUES($1) ON CONFLICT DO NOTHING")
+                .bind(&profile).execute(&mut *tx).await?;
+            Vec::new()
+        }
+        RecoveryAction::ReportChat(report) => {
+            if report.sender.as_deref() == Some(&profile) {
+                return Err(invalid());
+            }
+            app.rate(&profile, "chat-report", 6).await?;
+            sqlx::query("INSERT INTO portal.chat_reports(reporter,server_epoch,match_id,event_id,evidence) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+                .bind(&profile).bind(report.server_epoch.to_string()).bind(report.match_id.to_string())
+                .bind(report.event_id.to_string()).bind(json!(report)).execute(&mut *tx).await?;
+            Vec::new()
+        }
         RecoveryAction::Status => Vec::new(),
         RecoveryAction::Rotate => {
             let codes = issue_recovery_codes(&mut tx, app, &profile).await?;

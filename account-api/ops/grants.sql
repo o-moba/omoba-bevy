@@ -91,3 +91,5 @@ GRANT SELECT ON career_ranked_archives TO :"portal_role";
 GRANT SELECT,INSERT ON career_ranked_allocations TO :"game_role";
 -- The existing ALL SEQUENCES grant must not expose operator season identities.
 REVOKE ALL ON SEQUENCE career_ranked_seasons_season_id_seq FROM :"portal_role", :"game_role";
+GRANT SELECT, INSERT(profile_id) ON portal.deletion_requests TO :"portal_role";
+GRANT INSERT(reporter,server_epoch,match_id,event_id,evidence) ON portal.chat_reports TO :"portal_role";

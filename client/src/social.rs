@@ -198,7 +198,11 @@ impl SocialStatus {
 }
 /// `shared::social`'s fixed validation messages (the server sends the same
 /// text) and their keys.
-const SHARED_MESSAGES: [(&str, &str); 5] = [
+const SHARED_MESSAGES: [(&str, &str); 6] = [
+    (
+        "This message contains a link or abusive language.",
+        "social.filter",
+    ), // i18n-allow
     (
         "Chat must be one line without control characters, up to 160 characters.", // i18n-allow
         "social.status.one_line",
@@ -268,6 +272,10 @@ pub(crate) struct SocialClient {
     last_viewport: Option<Vec2>,
     mute_all: bool,
     muted: HashSet<u64>,
+    blocked_profiles: std::collections::BTreeMap<String, String>,
+    sender_profiles: HashMap<u64, String>,
+    own_online_id: Option<u64>,
+    reporting: Option<std::sync::Mutex<std::sync::mpsc::Receiver<bool>>>,
     /// Text chat is off on this server (LR-15); reactions still work.
     chat_disabled: bool,
     /// This player's chat mute, with its end (LR-15).
@@ -315,6 +323,10 @@ impl Default for SocialClient {
             last_viewport: None,
             mute_all: false,
             muted: HashSet::new(),
+            blocked_profiles: default(),
+            sender_profiles: default(),
+            own_online_id: None,
+            reporting: None,
             chat_disabled: false,
             mute: None,
             buttons: None,
@@ -340,6 +352,18 @@ impl SocialClient {
         if self.namespace != Some((epoch, match_id)) {
             self.clear();
             self.namespace = Some((epoch, match_id));
+            if let Some(path) = block_file()
+                && let Ok(bytes) = std::fs::read(path)
+                && bytes.len() <= 256 * 1024
+                && let Ok(entries) =
+                    serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes)
+            {
+                self.blocked_profiles = entries
+                    .into_iter()
+                    .filter(|(id, name)| shared::career::valid_profile_id(id) && name.len() <= 256)
+                    .take(512)
+                    .collect();
+            }
         }
     }
     pub(crate) fn apply_view(
@@ -415,6 +439,19 @@ impl SocialClient {
             .retain(|id, _| self.events.iter().any(|event| event.id == *id));
     }
     fn receive_event(&mut self, event: SocialEvent, now: Instant) {
+        if let SocialEventKind::Chat { text, .. } = &event.kind
+            && !shared::social::chat_content_allowed(text)
+        {
+            return;
+        }
+        if let Some(profile) = event
+            .sender_profile
+            .as_ref()
+            .filter(|id| shared::career::valid_profile_id(id))
+        {
+            self.sender_profiles
+                .insert(event.player_id, profile.clone());
+        }
         let age = Duration::from_millis(event.age_ms as u64);
         let started = now.checked_sub(age).unwrap_or(now);
         match &event.kind {
@@ -475,6 +512,7 @@ impl SocialClient {
                     team: sender.team,
                     age_ms: 0,
                     kind,
+                    sender_profile: None,
                     bot_chat: None,
                 },
                 Instant::now(),
@@ -595,7 +633,12 @@ impl SocialClient {
         })
     }
     fn visible_sender(&self, id: u64) -> bool {
-        !self.mute_all && !self.muted.contains(&id)
+        !self.mute_all
+            && !self.muted.contains(&id)
+            && !self
+                .sender_profiles
+                .get(&id)
+                .is_some_and(|profile| self.blocked_profiles.contains_key(profile))
     }
     fn overhead_event(&self, player_id: u64, now: Instant) -> Option<&SocialEvent> {
         self.events
@@ -689,6 +732,9 @@ enum SocialAction {
     Channel,
     MuteAll,
     Mute(u64),
+    Block(u64),
+    Unblock(String),
+    Report(u64),
     Reaction(usize),
 }
 #[derive(Component)]
@@ -789,6 +835,7 @@ fn input(
         touches.clear();
         return;
     }
+    social.own_online_id = (!world.session.is_offline()).then_some(world.snapshot.your_id);
     social.local_sender = if world.session.is_offline() {
         world
             .snapshot
@@ -984,13 +1031,91 @@ fn input(
         }
     }
 }
+fn block_file() -> Option<std::path::PathBuf> {
+    if cfg!(test) || !crate::account_region::bound() {
+        return None;
+    }
+    Some(crate::platform::settings_directory()?.join("blocked_players.json"))
+}
+
+fn save_blocks(social: &mut SocialClient) {
+    if !block_file().is_some_and(|p| {
+        serde_json::to_vec(&social.blocked_profiles)
+            .ok()
+            .is_some_and(|bytes| crate::persistence::write_atomically(&p, &bytes).is_ok())
+    }) {
+        social.set_status(SocialStatus::Key("social.block.unsaved"));
+    }
+}
+
+fn send_report(
+    social: &SocialClient,
+    id: u64,
+    identity: Option<&crate::career_identity::CareerIdentity>,
+) -> Option<std::sync::mpsc::Receiver<bool>> {
+    use shared::device_account::{ChatReport, RecoveryAction};
+    let (server_epoch, match_id) = social.namespace?;
+    let me = social.own_online_id?;
+    let event = social
+        .events
+        .iter()
+        .find(|e| e.id == id && e.player_id != me && e.bot_chat.is_none())?;
+    let SocialEventKind::Chat { text, .. } = &event.kind else {
+        return None;
+    };
+    let report = ChatReport {
+        server_epoch,
+        match_id,
+        event_id: id,
+        player_id: event.player_id,
+        sender: event.sender_profile.clone(),
+        nickname: event.nickname.clone(),
+        text: text.clone(),
+    };
+    let api = omoba_passport::device_account::DeviceAccountApi::from_env().ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let proof = identity?
+        .sign_recovery_request(
+            RecoveryAction::ReportChat(Box::new(report)),
+            api.origin(),
+            now,
+        )
+        .ok()?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = tx.send(api.recovery(&proof).is_ok());
+    });
+    Some(rx)
+}
+
 /// Applies this frame's social button presses (`UiSet::Dispatch` ran after
 /// `input` filled [`SocialClient::buttons`]). Gated frames drop the presses.
 fn social_actions(
     mut social: ResMut<SocialClient>,
     mut activated: MessageReader<Activated<SocialAction>>,
+    identity: Option<Res<crate::career_identity::CareerIdentity>>,
     mut out: MessageWriter<NetworkCommand>,
 ) {
+    if let Some(result) =
+        social
+            .reporting
+            .as_ref()
+            .and_then(|rx| match rx.lock().ok()?.try_recv() {
+                Ok(ok) => Some(ok),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some(false),
+            })
+    {
+        social.reporting = None;
+        social.set_status(SocialStatus::Key(if result {
+            "social.report.sent"
+        } else {
+            "social.report.failed"
+        }));
+    }
     let Some(frame) = social.buttons else {
         activated.clear();
         return;
@@ -1029,6 +1154,43 @@ fn social_actions(
                 }
             }
             SocialAction::MuteAll => social.mute_all = !social.mute_all,
+            SocialAction::Block(id) => {
+                if let Some(event) = social
+                    .events
+                    .iter()
+                    .find(|e| {
+                        e.id == *id
+                            && e.bot_chat.is_none()
+                            && social.own_online_id.is_some_and(|me| me != e.player_id)
+                    })
+                    .cloned()
+                {
+                    if let Some(profile) = social.sender_profiles.get(&event.player_id).cloned() {
+                        if social.blocked_profiles.len() >= 512 {
+                            social.set_status(SocialStatus::Key("social.block.limit"));
+                            continue;
+                        }
+                        social.blocked_profiles.insert(profile, event.nickname);
+                        save_blocks(&mut social);
+                    } else {
+                        social.muted.insert(event.player_id);
+                        social.set_status(SocialStatus::Key("social.block.match"));
+                    }
+                }
+            }
+            SocialAction::Unblock(profile) => {
+                social.blocked_profiles.remove(profile);
+                save_blocks(&mut social);
+            }
+            SocialAction::Report(id) if social.reporting.is_none() => {
+                if let Some(receiver) = send_report(&social, *id, identity.as_deref()) {
+                    social.reporting = Some(std::sync::Mutex::new(receiver));
+                    social.set_status(SocialStatus::Key("social.status.sending"));
+                } else {
+                    social.set_status(SocialStatus::Key("social.report.failed"));
+                }
+            }
+            SocialAction::Report(_) => {}
             SocialAction::Mute(id) => {
                 if !social.muted.remove(id) {
                     social.muted.insert(*id);
@@ -1527,14 +1689,45 @@ fn render_chat_log(
                         ui::IVORY,
                         "SocialChatMessage",
                     );
+                });
+                if event.bot_chat.is_none()
+                    && social.own_online_id.is_some_and(|me| me != event.player_id)
+                {
+                    p.spawn(row()).with_children(|p| {
+                        button(
+                            p,
+                            tr("social.report"),
+                            SocialAction::Report(event.id),
+                            "SocialReport",
+                        );
+                        button(
+                            p,
+                            tr(if event.sender_profile.is_some() {
+                                "social.block"
+                            } else {
+                                "social.block.round"
+                            }),
+                            SocialAction::Block(event.id),
+                            "SocialBlock",
+                        );
+                    });
+                } else if social.own_online_id != Some(event.player_id) {
                     button(
                         p,
                         tr("social.mute.sender"),
                         SocialAction::Mute(event.player_id),
                         "SocialMuteSender",
                     );
-                });
+                }
             }
+        }
+        for (id, nickname) in &social.blocked_profiles {
+            button(
+                p,
+                &trf("social.unblock", &[("name", nickname)]),
+                SocialAction::Unblock(id.clone()),
+                "SocialUnblock",
+            );
         }
         if !social.muted.is_empty() {
             text(p, tr("social.muted.title"), 12.0, ui::MUTED, "SocialMuted");
@@ -1572,7 +1765,11 @@ fn render(
         social.chat_open,
         social.wheel,
         social.events,
-        social.muted,
+        (
+            &social.muted,
+            &social.blocked_profiles,
+            social.own_online_id
+        ),
         social.draft,
         social.preedit,
         social.status,
@@ -2367,6 +2564,7 @@ mod tests {
                     channel: SocialChannel::Team,
                     text: "confirmed".into(),
                 },
+                sender_profile: None,
                 bot_chat: None,
             },
             now,
@@ -3033,6 +3231,7 @@ mod tests {
             team: shared::social::SocialTeam::Green,
             age_ms: 0,
             kind,
+            sender_profile: None,
             bot_chat: None,
         }
     }
@@ -3141,6 +3340,38 @@ mod tests {
         assert_eq!(social.request_sequence, 8);
         assert!(!social.subscribed);
     }
+    #[test]
+    fn profile_blocks_follow_authenticated_senders_and_filter_legacy_messages() {
+        let mut social = SocialClient::default();
+        let profile = "b".repeat(64);
+        social
+            .blocked_profiles
+            .insert(profile.clone(), "Player".to_owned()); // i18n-allow
+        let mut message = event(
+            2,
+            SocialEventKind::Chat {
+                channel: SocialChannel::Team,
+                text: "Mid".into(),
+            },
+        ); // i18n-allow
+        message.sender_profile = Some(profile);
+        for actor in [7, 41] {
+            message.player_id = actor;
+            social.receive_event(message.clone(), Instant::now());
+            assert!(!social.visible_sender(actor));
+        }
+        assert!(social.visible_sender(8));
+        social.blocked_profiles.clear();
+        assert!(social.visible_sender(41));
+        let count = social.events.len();
+        message.kind = SocialEventKind::Chat {
+            channel: SocialChannel::Match,
+            text: "https://example.org".into(),
+        }; // i18n-allow
+        social.receive_event(message, Instant::now());
+        assert_eq!(social.events.len(), count);
+    }
+
     #[test]
     fn log_is_bounded_mute_hides_chat_and_reactions_and_wrong_ack_keeps_draft() {
         let mut social = SocialClient::default();

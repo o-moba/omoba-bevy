@@ -1,4 +1,9 @@
 {
+  "protect.delete.title": "删除账号",
+  "protect.delete.warning": "我们将在30天内永久删除你的账号、进度、关联设备和个人数据。删除后无法恢复。",
+  "protect.delete.cancel": "保留账号",
+  "protect.delete.confirm": "确认申请删除",
+  "protect.delete.pending": "已收到删除申请，将在30天内处理。",
   "protect.title": "保护你的进度",
   "protect.intro.vk": "你的排位分、等级和对局记录保存在服务器上，由此安装的密钥打开。重新安装或换新手机会开始一个新资料，除非你关联 VK ID 或保存恢复码。进度跟随关联了 VK 的账号：在任何设备上用同一个 VK ID 登录即可继续。",
   "protect.intro.codes": "你的排位分、等级和对局记录保存在服务器上，由此安装的密钥打开。重新安装或换新手机会开始一个新资料，除非你保存恢复码。",

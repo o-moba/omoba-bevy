@@ -402,3 +402,59 @@ async fn the_restricted_portal_role_serves_in_game_codes() {
         (7, 2)
     );
 }
+
+#[tokio::test]
+#[ignore = "requires isolated owner OMOBA_PORTAL_TEST_DATABASE_URL"]
+async fn player_safety_is_scoped_authenticated_and_idempotent() {
+    let app = app().await;
+    let key = random_key();
+    let profile = app
+        .career
+        .authenticate(&public(&key), "Safety")
+        .await
+        .unwrap();
+    let stranger = random_key();
+    let target = app
+        .career
+        .authenticate(&public(&stranger), "Other")
+        .await
+        .unwrap();
+    let report = RecoveryAction::ReportChat(Box::new(ChatReport {
+        server_epoch: 12,
+        match_id: 42,
+        event_id: 7,
+        player_id: 1,
+        sender: Some(target.profile_id.clone()),
+        nickname: "Other".into(),
+        text: "Reported test line".into(),
+    }));
+    for action in [RecoveryAction::RequestDeletion, report] {
+        let forgery = sign(&stranger, request(&key, action.clone()));
+        assert!(devices::native_recovery(&app, &forgery).await.is_err());
+        let body = signed(&key, action.clone());
+        let receipt = devices::native_recovery(&app, &body).await.unwrap();
+        assert!(protection(&receipt).deletion_pending);
+        assert!(devices::native_recovery(&app, &body).await.is_err());
+        devices::native_recovery(&app, &signed(&key, action))
+            .await
+            .unwrap();
+    }
+    let other = devices::native_recovery(&app, &signed(&stranger, RecoveryAction::Status))
+        .await
+        .unwrap();
+    assert!(!protection(&other).deletion_pending);
+    let reports: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM portal.chat_reports WHERE reporter=$1 AND reviewed_at IS NULL",
+    )
+    .bind(&profile.profile_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(reports, 1);
+    assert!(
+        app.career
+            .key_is_active(&public(&key), &profile.profile_id)
+            .await
+            .unwrap()
+    );
+}

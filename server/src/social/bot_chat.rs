@@ -76,6 +76,7 @@ impl ServerRuntime {
             self.social.append_event(
                 line.speaker_id,
                 line.persona.nickname().into(),
+                None,
                 social_team(line.team),
                 SocialEventKind::Chat {
                     channel: SocialChannel::Match,
