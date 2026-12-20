@@ -24,7 +24,13 @@ impl DeviceAccountApi {
             .id;
         // The portal checks the Account API and its own provider configuration.
         let body = self.inner.portal_bytes("api/auth/methods", 1024)?;
-        methods_in_region(&body, region)
+        let mut methods = methods_in_region(&body, region)?;
+        // A saved Global account is not evidence of the device's current location.
+        if methods.contains(&SignInMethod::Google) {
+            let current = self.inner.get_bytes("v1/auth/region", 256).ok();
+            restrict_google(&mut methods, region, current.as_deref());
+        }
+        Ok(methods)
     }
     pub fn send(&self, proof: &SignedDeviceEnrollment) -> Result<DeviceEnrollmentStatus, String> {
         let now = std::time::SystemTime::now()
@@ -130,6 +136,24 @@ impl DeviceAccountApi {
     }
 }
 
+fn restrict_google(
+    methods: &mut Vec<SignInMethod>,
+    region: shared::region::RegionId,
+    reply: Option<&[u8]>,
+) {
+    use shared::region::RegionId;
+    #[derive(serde::Deserialize)]
+    struct Location {
+        region: Option<RegionId>,
+    }
+    let location = reply
+        .and_then(|data| serde_json::from_slice::<Location>(data).ok())
+        .and_then(|r| r.region);
+    if region != RegionId::Global || location != Some(RegionId::Global) {
+        methods.retain(|method| *method != SignInMethod::Google);
+    }
+}
+
 fn methods_in_region(
     body: &[u8],
     region: shared::region::RegionId,
@@ -186,6 +210,29 @@ fn connection_path(code: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn google_needs_both_a_global_profile_and_an_explicit_current_global_location() {
+        use super::{
+            SignInMethod::{Email, Google},
+            restrict_google,
+        };
+        use shared::region::RegionId::{Global, Ru};
+        let international: &[u8] = br#"{"region":"global"}"#;
+        for (region, reply, allowed) in [
+            (Ru, Some(international), false),
+            (Global, Some(international), true),
+            (Global, Some(br#"{"region":"ru"}"#.as_slice()), false),
+            (Global, Some(br#"{"region":null}"#.as_slice()), false),
+            (Global, Some(b"broken".as_slice()), false),
+            (Global, None, false),
+        ] {
+            let mut methods = vec![Google, Email];
+            restrict_google(&mut methods, region, reply);
+            assert_eq!(methods.contains(&Google), allowed);
+            assert!(methods.contains(&Email));
+        }
+    }
+
     #[test]
     fn the_native_picker_only_offers_methods_from_its_regional_portal() {
         use super::{SignInMethod, methods_in_region};
