@@ -4,8 +4,15 @@ The native client uses [Ekza Bevy SDK 0.10.0](https://github.com/ekza-space/ekza
 for every animated display. The SDK owns validation, rasterization and frame timing.
 A loop changes only the local display material on a model with an `OMOBA_Face`
 surface. It follows the head in Collection, the local lobby slot and the match.
-No player photos, animation files or choices are sent to other players.
+Remote hero models with a face display use locally bundled expressions by
+class. No player photos, animation files or choices are sent to other players.
+Reduced motion holds each expression on its first frame.
 The existing profile picture, uploaded photo and black finish remain available.
+
+A profile without a saved face starts with Ember Wink. A saved choice takes
+precedence. Home displays the favorite hero with the eligible saved skin
+or the bundled default. The card portrait is independent. The [roster portraits](../client/assets/ui/hero-portraits/README.md)
+use fixed expressions so players can recognize a hero before selection.
 
 Open **Avatars → Face** to choose Ember Wink, Frost Giggle, Star Paws,
 Love Rush, Mint Shades, Knockout or Power Nap. On desktop, **Import animation**
@@ -13,6 +20,17 @@ reads one local JSON file. A successful import replaces the previous imported
 slot. The game keeps this slot and both photos in the regional preferences file.
 An invalid import leaves the previous selection intact. A mobile build includes
 the same bundled faces and uses the existing native photo picker.
+
+## Hero preferences
+
+The regional settings directory holds a versioned hero look map for the
+active local profile or guest. It references stable hero IDs, eligible skin
+slugs and existing face slots. It contains no image bytes. Selecting a face
+in Collection changes the current hero. During a draft a face preview lasts
+for the match unless the player chooses **Use for this hero**. Returning to
+Home clears the temporary choice. The older regional face file remains the
+fallback for heroes without a choice. Replacing a shared custom photo or
+imported animation changes the content of that slot for all heroes using it.
 
 ## Creator workflow
 

@@ -98,6 +98,7 @@ struct StatusLine(Option<StatusSpec>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PostMatchAction {
+    Favorite,
     PlayAgain,
     Details,
     BackToMenu,
@@ -174,6 +175,7 @@ struct StatsModel {
 
 #[derive(Clone, Debug, PartialEq)]
 struct TeamPlayerStats {
+    hero: shared::HeroClass,
     player_id: u64,
     nickname: String,
     team: shared::map::Team,
@@ -191,6 +193,7 @@ fn team_stats(latch: &PostMatchLatch, result: Option<&MatchResult>) -> Vec<TeamP
             .map(|p| TeamPlayerStats {
                 player_id: p.player_id,
                 nickname: p.nickname.clone(),
+                hero: p.hero_class,
                 team: p.team,
                 local: local_id == Some(p.player_id),
                 kda: (p.stats.kills, p.stats.deaths, p.stats.assists),
@@ -210,6 +213,7 @@ fn team_stats(latch: &PostMatchLatch, result: Option<&MatchResult>) -> Vec<TeamP
         .map(|p| TeamPlayerStats {
             player_id: p.player_id,
             nickname: p.nickname.clone(),
+            hero: p.hero_class,
             team: p.team,
             local: local_id == Some(p.player_id),
             kda: (p.kills, p.deaths, p.assists),
@@ -778,6 +782,7 @@ fn desktop_layout(root: &mut ChildSpawnerCommands, model: &ResultModel) -> PostM
                         (parts.play_again, parts.play_again_spinner) =
                             spawn_play_again(row, form, 260.0);
                         parts.details = spawn_details(row, form, 200.0, model);
+                        favorite_button(row, form);
                     });
                 column
                     .spawn(Node {
@@ -888,6 +893,7 @@ fn phone_layout(
     ))
     .with_children(|row| {
         spawn_back(row, form, 150.0);
+        favorite_button(row, form);
         row.spawn(Node {
             flex_grow: 1.0,
             ..default()
@@ -1108,7 +1114,7 @@ fn spawn_team_stats(parent: &mut ChildSpawnerCommands, rows: &[TeamPlayerStats],
                         team_row(
                             panel,
                             tr(key),
-                            tr("edge.kda"),
+                            tr("edge.column.kda"),
                             tr("postmatch.gold_earned"),
                             phone,
                             ink,
@@ -1116,9 +1122,18 @@ fn spawn_team_stats(parent: &mut ChildSpawnerCommands, rows: &[TeamPlayerStats],
                             false,
                         );
                         for row in rows.iter().filter(|row| row.team == team) {
+                            let label = if row.local {
+                                format!(
+                                    "{} · {}",
+                                    crate::i18n::data::hero_name(row.hero),
+                                    row.nickname
+                                )
+                            } else {
+                                row.nickname.clone()
+                            };
                             team_row(
                                 panel,
-                                &row.nickname,
+                                &label,
                                 &format!("{} / {} / {}", row.kda.0, row.kda.1, row.kda.2),
                                 &row.gold
                                     .map_or_else(|| "—".to_owned(), |gold| gold.to_string()),
@@ -1216,6 +1231,7 @@ fn team_row(
                         overflow: Overflow::clip(),
                         ..default()
                     },
+                    super::widgets::FittedLabel,
                     Name::new(child_name),
                 ));
             }
@@ -1801,6 +1817,20 @@ fn details_state(details: &Cell<()>) -> (Visibility, bool) {
     }
 }
 
+fn favorite_button(row: &mut ChildSpawnerCommands, form: Form) {
+    let button = crate::ui::widgets::controls::sized_icon_button(
+        row,
+        Icon::NavStar,
+        form,
+        ButtonKind::Secondary,
+        PostMatchAction::Favorite,
+        "PostMatchFavorite",
+    );
+    row.commands()
+        .entity(button)
+        .insert(AccessibleLabel(tr("team.gallery.save").into()));
+}
+
 fn spawn_back(row: &mut ChildSpawnerCommands, form: Form, width: f32) {
     row.spawn((
         Node {
@@ -2096,6 +2126,8 @@ fn animate_post_match(
 
 #[allow(clippy::too_many_arguments)]
 fn post_match_actions(
+    mut card: Option<ResMut<super::card::ProfileCard>>,
+    mut toasts: Option<ResMut<Messages<surfaces::ToastRequest>>>,
     mut commands: MessageWriter<NetworkCommand>,
     mut session_ui: MessageWriter<SessionUiCommand>,
     mut activated: MessageReader<Activated<PostMatchAction>>,
@@ -2121,7 +2153,34 @@ fn post_match_actions(
         if locked {
             continue;
         }
+        let played = roots
+            .single()
+            .ok()
+            .and_then(|r| r.0.as_ref())
+            .and_then(|result| crate::career::local_participant(result, career.as_deref()?))
+            .map(|p| p.hero_class)
+            .or_else(|| latch.as_ref()?.live.as_ref().map(|p| p.hero_class));
         match action {
+            PostMatchAction::Favorite => {
+                let saved = played
+                    .zip(card.as_deref_mut())
+                    .is_some_and(|(class, card)| card.save_favorite(class).is_ok());
+                if let Some(toasts) = toasts.as_mut() {
+                    toasts.write(surfaces::ToastRequest {
+                        kind: if saved {
+                            surfaces::ToastKind::Success
+                        } else {
+                            surfaces::ToastKind::Warning
+                        },
+                        text: tr(if saved {
+                            "team.gallery.saved"
+                        } else {
+                            "team.gallery.failure"
+                        })
+                        .into(),
+                    });
+                }
+            }
             PostMatchAction::PlayAgain => {
                 if latch.as_ref().is_some_and(|latch| latch.play_again_pressed) {
                     continue;
@@ -2129,6 +2188,9 @@ fn post_match_actions(
                 if flow.as_ref().is_some_and(|flow| flow.allocation.is_some()) {
                     let solo = !party.as_ref().is_some_and(|party| party.in_party());
                     if solo && let Some(flow) = flow.as_mut() {
+                        if let Some(class) = played {
+                            flow.repeat_hero(class);
+                        }
                         flow.request_requeue();
                     }
                     // LeaveMatch clears the allocation before reconnecting to the

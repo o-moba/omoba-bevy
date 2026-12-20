@@ -137,6 +137,10 @@ fn drive(
             exit.write(AppExit::Success);
             return;
         }
+        Step::CheckDefault if applied(FaceChoice::Loop(0)) => {
+            controls.press("FaceUseProfile");
+            Step::CheckDefault
+        }
         Step::CheckDefault if applied(FaceChoice::Profile) && controls.press("FaceBlack") => {
             qa.original.clone_from(&local.0);
             Step::CheckBlack

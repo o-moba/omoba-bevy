@@ -154,15 +154,13 @@ impl Plugin for PartyPlugin {
     }
 }
 
-/// The avatar other members see: the profile card's showcase, else the hero
-/// last picked.
+/// Advertise a public hero ID through the existing bundled avatar field.
+/// The profile portrait and local face never leave this device.
 pub(crate) fn presence_avatar(
     card: &crate::frontend::card::ProfileCard,
-    selection: &crate::team::TeamSelection,
+    _selection: &crate::team::TeamSelection,
 ) -> Option<String> {
-    card.showcase_avatar
-        .clone()
-        .or_else(|| selection.avatar.clone())
+    Some(card.main_class.default_avatar_slug().to_owned())
 }
 
 fn announce_presence(

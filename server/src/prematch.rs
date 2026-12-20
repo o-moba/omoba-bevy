@@ -32,6 +32,7 @@ pub(super) struct PrematchRuntime {
     deadline: Option<Instant>,
     ranked_stage: Option<RankedDraftStage>,
     ranked_started: bool,
+    casual_loadout_started: bool,
     join_deadline_ms: Option<u64>,
     // Bind asynchronous ownership checks to the original admitted identity.
     pending: HashMap<SocketAddr, (u64, u64)>,
@@ -49,6 +50,31 @@ impl ServerRuntime {
             .values()
             .filter(|p| p.joined && !p.hero.identity.is_bot && p.draft.capable)
             .all(|p| test(&p.draft))
+    }
+
+    pub(crate) fn casual_loadout_started(&self) -> bool {
+        self.prematch.casual_loadout_started
+    }
+
+    fn offer_casual_loadout(&self) -> bool {
+        // Rollback switch for newly formed matches. A running clock is immutable.
+        if std::env::var("OMOBA_DISABLE_CASUAL_LOADOUT").as_deref() == Ok("1") {
+            return false;
+        }
+        self.match_service.worker().is_some_and(|worker| {
+            worker.manifest.preference == shared::match_service::MatchPreference::Casual
+        }) && self.allocated_humans_ready()
+            && !self.prematch.casual_loadout_started
+            && {
+                let mut humans = self
+                    .world
+                    .players
+                    .values()
+                    .filter(|p| p.joined && !p.hero.identity.is_bot);
+                humans.clone().count() >= 2
+                    && humans
+                        .all(|p| p.draft.capable && p.framed_snapshots && p.protocol_compatible)
+            }
     }
 
     pub(crate) fn prematch_required(&self) -> bool {
@@ -78,7 +104,12 @@ impl ServerRuntime {
         let loading = preserve && self.prematch.phase == Some(PrematchPhase::Loading);
         self.invalidate_prematch_allocation(now);
         self.prematch.generation = self.prematch.generation.saturating_add(1);
-        if !preserve_ranked {
+        // A seat change invalidates pending admissions, never the group clock.
+        let frozen_casual = preserve
+            && self.casual_loadout_started()
+            && (self.prematch.ranked_stage == Some(RankedDraftStage::Loadout)
+                || self.prematch.phase == Some(PrematchPhase::Countdown));
+        if !preserve_ranked && !frozen_casual {
             self.prematch.ranked_stage = self.ranked_draft().then_some(RankedDraftStage::Gathering);
             self.prematch.phase = Some(if loading {
                 PrematchPhase::Loading
@@ -104,7 +135,10 @@ impl ServerRuntime {
     /// Returns true while this module owns the formation boundary.
     pub(crate) fn tick_prematch(&mut self, now: Instant) -> bool {
         if !self.prematch_required() {
-            if !self.prematch.ranked_started || self.match_started_at.is_some() {
+            if !(self.prematch.ranked_started || self.casual_loadout_started())
+                || self.match_started_at.is_some()
+            {
+                self.prematch.casual_loadout_started = false;
                 self.prematch.phase = None;
                 self.prematch.deadline = None;
                 self.prematch.ranked_stage = None;
@@ -142,6 +176,18 @@ impl ServerRuntime {
             PrematchPhase::Draft if self.ranked_draft() => {
                 self.tick_ranked_draft(now, ready, needed);
             }
+            PrematchPhase::Draft
+                if self.prematch.ranked_stage == Some(RankedDraftStage::Loadout) =>
+            {
+                self.world.game_state = GameState::Forming { ready, needed };
+                if !self.all_drafters(|d| d.locked) && !self.finalize_unique_draft(now) {
+                    return true;
+                }
+                if remaining_ms(self.prematch.deadline, now) == 0 {
+                    self.close_loadout();
+                    self.start_countdown(now);
+                }
+            }
             PrematchPhase::Draft => {
                 self.world.game_state = GameState::Forming { ready, needed };
                 // Give the complete roster its own selection window. A
@@ -167,11 +213,15 @@ impl ServerRuntime {
                     if !self.finalize_unique_draft(now) {
                         return true;
                     }
-                    self.prematch.phase = Some(PrematchPhase::Countdown);
-                    self.prematch.deadline = Some(now + Duration::from_millis(COUNTDOWN_MS.into()));
-                    self.world.game_state = GameState::Starting {
-                        countdown_ms: COUNTDOWN_MS,
-                    };
+                    if self.offer_casual_loadout() {
+                        self.prematch.casual_loadout_started = true;
+                        self.prematch.ranked_stage = Some(RankedDraftStage::Loadout);
+                        self.prematch.deadline =
+                            Some(now + Duration::from_millis(shared::prematch::LOADOUT_MS.into()));
+                        self.prematch.join_deadline_ms = self.allocated_prestart_deadline_ms();
+                    } else {
+                        self.start_countdown(now);
+                    }
                 }
             }
             PrematchPhase::Countdown => {
@@ -230,6 +280,14 @@ impl ServerRuntime {
             }
         }
         true
+    }
+
+    fn start_countdown(&mut self, now: Instant) {
+        self.prematch.phase = Some(PrematchPhase::Countdown);
+        self.prematch.deadline = Some(now + Duration::from_millis(COUNTDOWN_MS.into()));
+        self.world.game_state = GameState::Starting {
+            countdown_ms: COUNTDOWN_MS,
+        };
     }
 
     fn enter_prematch_loading(&mut self, now: Instant, ready: u32, needed: u32) {
@@ -399,7 +457,9 @@ impl ServerRuntime {
         action: &PrematchAction,
         now: Instant,
     ) -> Option<&'static str> {
-        if self.ranked_draft() && !matches!(action, PrematchAction::Loaded) {
+        if (self.ranked_draft() || self.prematch.ranked_stage == Some(RankedDraftStage::Loadout))
+            && !matches!(action, PrematchAction::Loaded)
+        {
             return self.ranked_action_error(addr, action, now);
         }
         let allowed = match action {

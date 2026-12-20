@@ -72,12 +72,9 @@ impl Scene {
         }
     }
     fn expected(self) -> String {
-        use crate::i18n::{data, tr, trf};
+        use crate::i18n::{tr, trf};
         match self {
-            Self::Taken | Self::WideDraft => trf(
-                "draft.class_taken",
-                &[("hero", &data::hero_name(HeroClass::Warrior))],
-            ),
+            Self::Taken | Self::WideDraft => tr("draft.ranked.taken").into(),
             Self::RankedPick => tr("draft.ranked.title").into(),
             Self::RankedLoadout => tr("draft.ranked.loadout").into(),
             Self::WideLobby => tr("lobby.title").into(),
@@ -627,6 +624,16 @@ fn capture(
                 && (entity == target || hierarchy.iter_ancestors(entity).any(|e| e == target))
         })
     };
+    // The shared portrait renders the name and the reservation badge on
+    // separate lines. Both must belong to the same disabled hero tile.
+    if matches!(qa.scene, Scene::Taken | Scene::WideDraft)
+        && (!named_control(
+            "DraftClass-warrior",
+            crate::i18n::data::hero_name(HeroClass::Warrior),
+        ) || !named_control("DraftClass-warrior", crate::i18n::tr("draft.ranked.taken")))
+    {
+        return;
+    }
     let mut ranked_scene = serde_json::Value::Null;
     if qa.scene == Scene::RankedPick {
         let Some(allies_x) = visible_x("RankedAlliedTeam") else {

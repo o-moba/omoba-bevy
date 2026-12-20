@@ -23,6 +23,7 @@ use crate::frontend::{AppScreen, ScreenDriverPaused, preview::AvatarPreview};
 
 mod avatar;
 mod face;
+mod hero;
 mod party;
 
 /// Frames each screen is given to lay out. The collection also waits for a
@@ -69,6 +70,10 @@ impl Plugin for FrontendQaPlugin {
         else {
             return;
         };
+        if std::env::var_os("OMOBA_HERO_QA").is_some() {
+            hero::register(app, directory);
+            return;
+        }
         if std::env::var("OMOBA_PARTY_QA").as_deref() == Ok("1") {
             app.add_plugins(party::PartyQaPlugin { directory });
             return;
@@ -580,7 +585,7 @@ fn observe(
         let size = node.size() * transform.to_scale_angle_translation().0.abs();
         let min = transform.translation - size * 0.5;
         let visible = inherited.is_none_or(|visibility| visibility.get());
-        if name.as_str() == root_name {
+        if name.as_str() == root_name || (qa.stage == 3 && name.as_str() == "PracticePickerRoot") {
             root_fit = visible && fits(min, size, viewport);
             root_bounds = Some((min, size));
         }

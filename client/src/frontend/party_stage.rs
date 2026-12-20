@@ -71,7 +71,10 @@ impl StageSnapshot {
         self.store_states == other.store_states
             && self.members.len() == other.members.len()
             && self.members.iter().zip(&other.members).all(|(a, b)| {
-                a.avatar == b.avatar && a.character == b.character && a.leader == b.leader
+                a.avatar == b.avatar
+                    && a.hero_class == b.hero_class
+                    && a.character == b.character
+                    && a.leader == b.leader
             })
     }
 }
@@ -455,6 +458,10 @@ fn sync_stage(
             .id();
         if index == 0 {
             commands.entity(model).insert(crate::world::LocalFaceModel);
+        } else {
+            commands
+                .entity(model)
+                .insert(crate::world::PublicFaceModel(member.hero_class));
         }
         if let Some(gltf) = gltf.clone() {
             commands.entity(model).insert(ModelScaleSource {

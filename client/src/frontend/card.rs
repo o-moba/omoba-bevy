@@ -62,9 +62,7 @@ impl Default for ProfileCard {
     fn default() -> Self {
         Self {
             main_class: HeroClass::default(),
-            showcase_avatar: crate::passport::selectable_avatars()
-                .first()
-                .map(|avatar| avatar.slug.clone()),
+            showcase_avatar: Some(HeroClass::default().default_avatar_slug().to_owned()),
             accent: 0,
             title: 0,
         }
@@ -72,6 +70,27 @@ impl Default for ProfileCard {
 }
 
 impl ProfileCard {
+    pub(crate) fn save_favorite(&mut self, class: HeroClass) -> std::io::Result<()> {
+        let mut updated = self.clone();
+        updated.set_favorite(class);
+        let path = card_path().ok_or(std::io::ErrorKind::NotFound)?;
+        write_card(&path, &updated)?;
+        *self = updated;
+        Ok(())
+    }
+
+    fn set_favorite(&mut self, class: HeroClass) {
+        // Follow the standard portrait, but preserve personal and late-loading card art.
+        if self
+            .showcase_avatar
+            .as_deref()
+            .is_none_or(|slug| slug == self.main_class.default_avatar_slug())
+        {
+            self.showcase_avatar = Some(class.default_avatar_slug().to_owned());
+        }
+        self.main_class = class;
+    }
+
     pub(crate) fn portrait(&self, thumbnails: &AvatarThumbnails) -> Option<Handle<Image>> {
         self.showcase_avatar
             .as_ref()
@@ -148,7 +167,15 @@ pub fn write_card(path: &std::path::Path, card: &ProfileCard) -> std::io::Result
     }
     let bytes = serde_json::to_vec_pretty(card)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    std::fs::write(path, bytes)
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        getrandom::u64().map_err(|_| std::io::ErrorKind::Other)?
+    ));
+    let result = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
 }
 
 fn load_card(mut commands: Commands) {
@@ -228,6 +255,8 @@ impl Plugin for ProfileCardPlugin {
     }
 }
 
+pub(super) const PROFILE_CARD_WIDTH: f32 = 320.0;
+
 /// Renders the card itself. Shared by the home screen (read-only) and the
 /// customization screen (live preview), so both always agree.
 pub fn spawn_card(
@@ -242,7 +271,7 @@ pub fn spawn_card(
     parent
         .spawn((
             Node {
-                width: Val::Px(320.0),
+                width: Val::Px(PROFILE_CARD_WIDTH),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(18.0)),
                 row_gap: Val::Px(12.0),
@@ -577,7 +606,7 @@ fn card_actions(
             CardAction::Showcase => next.set(AppScreen::Collection),
             CardAction::ChoosePhoto => face.pick_profile_photo(),
             CardAction::UseAvatarPortrait => face.clear_profile_photo(),
-            CardAction::Class(class) => card.main_class = *class,
+            CardAction::Class(class) => card.set_favorite(*class),
             CardAction::Accent(index) => card.accent = *index,
             CardAction::Title(index) => {
                 if title_unlocked(*index, wins) {
@@ -743,6 +772,26 @@ mod tests {
         assert_eq!(
             card.display_portrait(&thumbnails, Some(&personal_photo)),
             Some(personal_photo)
+        );
+    }
+
+    #[test]
+    fn favorite_tracks_class_portraits_without_replacing_custom_card_art() {
+        let mut card = ProfileCard::default();
+        assert_eq!(
+            card.showcase_avatar.as_deref(),
+            Some(card.main_class.default_avatar_slug())
+        );
+        card.set_favorite(HeroClass::Mage);
+        assert_eq!(
+            card.showcase_avatar.as_deref(),
+            Some(HeroClass::Mage.default_avatar_slug())
+        );
+        card.showcase_avatar = Some("community-star-walker".into());
+        card.set_favorite(HeroClass::Ranger);
+        assert_eq!(
+            card.showcase_avatar.as_deref(),
+            Some("community-star-walker")
         );
     }
 
