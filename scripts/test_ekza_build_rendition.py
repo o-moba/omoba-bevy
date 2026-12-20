@@ -274,6 +274,26 @@ class Vrm1Renditions(unittest.TestCase):
         least = min(abs(sum(a * b for a, b in zip(thigh[0], q))) for q in thigh)
         self.assertGreater(spread - least, 0.01, "walk thigh rotation must vary")
 
+    def test_authored_clips_keep_their_indices_without_shadowing_game_slots(self) -> None:
+        document, bones = studio_vrm1()
+        doc = retarget.Gltf(document, b"\0" * 4)
+        clips = ["idle", "idle", "authored_idle", "walk", "attack", "cast", "death", "dance"]
+        retarget.inject_clips(doc, [
+            (name, [0.0, 1.0], {}, bones["hips"], [(0, 0, 0), (0, 1, 0)])
+            for name in clips
+        ])
+        _, built = self.build("animated.vrm", doc.to_glb_bytes())
+        animations = ekza_publish.glb_document(built)["animations"]
+        self.assertEqual([a["name"] for a in animations], [
+            "authored_idle_2", "authored_idle_3", "authored_idle", "authored_walk",
+            "authored_attack", "authored_cast", "authored_death", "dance",
+            "idle", "walk", "attack", "cast", "death",
+        ])
+        for original, actual in zip(doc.js["animations"], animations):
+            self.assertEqual(actual, {**original, "name": actual["name"]})
+        _, again = self.build("rebake.vrm", built)
+        self.assertEqual(again, built)
+
     def test_rebake_of_a_vrm1_rendition_does_not_turn_it_again(self) -> None:
         document, bones = studio_vrm1()
         _, built = self.build("studio.vrm", glb_with_bin(document, b"\0" * 4))
