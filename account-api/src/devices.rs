@@ -376,6 +376,7 @@ async fn protection(tx: &mut Transaction<'_, Postgres>, profile: &str) -> Result
 /// portal. The key alone authorizes it: it already reaches a fresh portal session
 /// through web pairing, so this grants nothing new. Signed
 /// `omoba.recovery.native.v1`, at most 60 s old, single-use nonce.
+/// A deleted profile has a separate receipt-only branch after validation.
 pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
     let signed: SignedNativeRecoveryRequest = parse(body)?;
     let r = &signed.request;
@@ -389,20 +390,40 @@ pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
         .map_err(|_| forbidden())?;
     app.rate(&r.public_key, "recovery-native-key", 10).await?;
     let mut tx = app.pool.begin().await?;
-    // A key never changes profile; only its revocation can race this request.
-    let profile: String = sqlx::query_scalar(
-        "SELECT profile_id FROM career_keys WHERE public_key=$1 AND revoked_at IS NULL",
+    // A revoked key can read a completion receipt only when the operator
+    // revoked it in the erasure transaction. Never expose account data here.
+    let (profile, revoked): (String, bool) = sqlx::query_as(
+        "SELECT profile_id,revoked_at IS NOT NULL FROM career_keys WHERE public_key=$1",
     )
     .bind(&r.public_key)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(forbidden)?;
+    if revoked {
+        if r.action != RecoveryAction::Status {
+            return Err(forbidden());
+        }
+        let completed: bool = sqlx::query_scalar(include_str!("deletion_receipt.sql"))
+            .bind(&r.public_key)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !completed {
+            return Err(forbidden());
+        }
+    }
     // The same single-use nonce store as native Supporter requests: nonces are random
     // per request, and the signature domain keeps the two kinds of proof apart. A
     // replay is refused before it can spend the profile's rotation budget.
     let consumed=sqlx::query("INSERT INTO portal.supporter_nonces(public_key,nonce,expires_at) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(&r.public_key).bind(&r.nonce).bind(r.expires_at as i64).execute(&mut *tx).await?.rows_affected();
     if consumed == 0 {
         return Err(Error(StatusCode::CONFLICT, "request_replayed"));
+    }
+    if revoked {
+        tx.commit().await?;
+        return Ok(
+            json!({"deletion_completed":true,"recovery_codes_remaining":0,
+            "active_devices":0,"linked_sign_ins":[]}),
+        );
     }
     if r.action == RecoveryAction::Rotate {
         app.rate(&profile, "recovery-rotate", 2).await?;

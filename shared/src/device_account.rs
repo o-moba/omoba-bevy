@@ -268,6 +268,9 @@ pub struct SignedNativeRecoveryRequest {
 pub struct AccountProtection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deletion_pending: bool,
+    /// A receipt only. A completed deletion never conveys account access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deletion_completed: bool,
     /// Unused recovery codes of the current set.
     pub recovery_codes_remaining: u32,
     /// Linked website sign-ins by provider (`vk`), never an identifier.
