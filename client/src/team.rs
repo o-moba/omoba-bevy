@@ -25,7 +25,7 @@ use crate::ui::{Activated, FocusEntry, TestId, UiAction, UiActionAppExt, UiSet};
 pub use shared::wire::CharacterChoice;
 
 mod practice_input;
-mod practice_picker;
+pub(crate) mod practice_picker;
 
 const TEAM_BUTTON_SIZE: f32 = 64.0;
 const TEAM_BUTTON_GAP: f32 = 28.0;
@@ -52,16 +52,22 @@ enum HeroSelectAction {
     Class(HeroClass),
     PracticeFilter(Option<Role>),
     PracticeSkin(i8),
+    Inspect(usize),
     Avatar(String),
     Sprite(String),
     LockIn(Team),
 }
 
 #[derive(Default, Resource)]
-struct PracticePickerState {
+pub(crate) struct FavoritePicker(pub Option<HeroClass>);
+
+#[derive(Default, Resource)]
+pub(crate) struct PracticePickerState {
     active: bool,
+    pub(crate) favorite: Option<HeroClass>,
     filter: Option<Role>,
     skin_index: usize,
+    inspect: Option<usize>,
     skins: Vec<&'static str>,
 }
 
@@ -71,6 +77,7 @@ impl PracticePickerState {
         self.skins.clear();
         self.skins.push(class.default_avatar_slug());
         self.skin_index = 0;
+        self.inspect = None;
     }
 
     fn skin_count(&self) -> usize {
@@ -135,6 +142,26 @@ pub(crate) fn combat_avatar_available(class: HeroClass, slug: &str) -> bool {
             && omoba_passport::avatars::avatar_definition(slug).is_some_and(|avatar| {
                 avatar.passport.is_some() && crate::passport::can_select(avatar)
             }))
+}
+
+/// The bundled hero is always available. An account look is offered only
+/// while both market policy and the current entitlement snapshot allow it.
+/// Re-evaluate on every catalogue revision without mutating saved preferences.
+pub(crate) fn eligible_skins<'a>(
+    hero: HeroClass,
+    library_enabled: bool,
+    catalogue: impl IntoIterator<Item = &'a str>,
+    can_use: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    let mut skins = vec![hero.default_avatar_slug()];
+    if library_enabled {
+        for slug in catalogue {
+            if !slug.is_empty() && !skins.contains(&slug) && can_use(slug) {
+                skins.push(slug);
+            }
+        }
+    }
+    skins
 }
 
 fn included_practice_avatar(slug: &str) -> bool {
@@ -241,6 +268,7 @@ pub struct TeamSelectPlugin;
 impl Plugin for TeamSelectPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TeamSelection>()
+            .init_resource::<FavoritePicker>()
             .init_resource::<PracticePickerState>()
             .init_resource::<AvatarThumbnails>()
             .add_ui_action::<HeroSelectAction>()
@@ -269,6 +297,7 @@ impl Plugin for TeamSelectPlugin {
                         .before(crate::net::ClientNetPipeline::SendCommands),
                     sync_hero_panel.after(team_select_ui_system),
                     practice_picker::sync_selection.after(team_select_ui_system),
+                    practice_picker::sync_abilities.after(team_select_ui_system),
                     sync_hero_select_status,
                     apply_phone_copy,
                 )
@@ -291,7 +320,8 @@ impl Plugin for TeamSelectPlugin {
         );
         app.add_systems(
             PostUpdate,
-            sync_picker_scrollbar
+            (practice_picker::reveal_pick, sync_picker_scrollbar)
+                .chain()
                 .after(bevy::ui::UiSystems::Layout)
                 .run_if(in_state(AppScreen::HeroSelect)),
         );
@@ -445,6 +475,8 @@ fn update_sprite_selection(selection: &mut TeamSelection, requested: &str) -> bo
 }
 
 fn setup_team_select_ui(
+    mut favorite: Option<ResMut<FavoritePicker>>,
+    card: Option<Res<crate::frontend::card::ProfileCard>>,
     mut selection: ResMut<TeamSelection>,
     mut practice: ResMut<PracticePickerState>,
     visual_mode: Res<PlayerVisualMode>,
@@ -461,12 +493,12 @@ fn setup_team_select_ui(
     selection.team = None;
     let sandbox = crate::sandbox::requested();
     *practice = PracticePickerState::default();
-    practice.active = session.is_offline()
-        && !session.is_aram()
-        && !sandbox
-        && *visual_mode == PlayerVisualMode::Models3d;
+    practice.favorite = favorite.as_mut().and_then(|f| f.0.take());
+    practice.active =
+        practice.favorite.is_some() || (!sandbox && *visual_mode == PlayerVisualMode::Models3d);
+    let initial = practice.favorite.unwrap_or(selection.hero_class);
     if practice.active {
-        practice.select_hero(selection.hero_class);
+        practice.select_hero(initial);
     }
     load_avatar_thumbnails(&asset_server, *visual_mode, &mut thumbnails);
     if let Some(slug) = practice.join_avatar(&selection, sandbox, session.is_offline()) {
@@ -477,7 +509,24 @@ fn setup_team_select_ui(
     let image = preview.image.clone();
     let compact = is_compact(&windows);
     if practice.active {
-        practice_picker::spawn(&mut commands, &selection, &thumbnails, image, compact);
+        let labels = if practice.favorite.is_some() {
+            ("team.gallery.favorite", "team.gallery.save")
+        } else if session.is_aram() {
+            ("home.button.aram", "team.join.aram")
+        } else if session.is_offline() {
+            ("team.practice.title", "team.join.practice")
+        } else {
+            ("team.gallery.heroes", "team.join.find_match")
+        };
+        practice_picker::spawn(
+            &mut commands,
+            initial,
+            &thumbnails,
+            image,
+            compact,
+            labels,
+            card.as_ref().map(|c| c.main_class),
+        );
     } else {
         spawn_team_select_ui(
             &mut commands,
@@ -1546,6 +1595,7 @@ fn spawn_team_button(row: &mut ChildSpawnerCommands, team: Team, name: &str) {
 /// Applies hero-select presses. Runs after `UiSet::Dispatch` and before the
 /// network send, so a lock-in's join leaves in the same frame.
 fn team_select_ui_system(
+    mut card: Option<ResMut<crate::frontend::card::ProfileCard>>,
     mut commands: Commands,
     client_session: Res<ClientSession>,
     mut selection: ResMut<TeamSelection>,
@@ -1568,7 +1618,7 @@ fn team_select_ui_system(
         match action {
             HeroSelectAction::Back => {
                 if let Some(screen) = screen.as_deref_mut() {
-                    if client_session.is_offline() {
+                    if practice.favorite.is_none() && client_session.is_offline() {
                         session_ui_writer.write(SessionUiCommand::LeaveMatch);
                     }
                     screen.set(AppScreen::Home);
@@ -1576,6 +1626,11 @@ fn team_select_ui_system(
                 }
             }
             HeroSelectAction::Class(class) => {
+                if practice.favorite.is_some() {
+                    practice.favorite = Some(*class);
+                    practice.select_hero(*class);
+                    continue;
+                }
                 if practice.active && selection.hero_class != *class {
                     practice.select_hero(*class);
                 }
@@ -1585,6 +1640,11 @@ fn team_select_ui_system(
             HeroSelectAction::PracticeFilter(role) => {
                 if practice.active && practice.filter != *role {
                     practice.filter = *role;
+                }
+            }
+            HeroSelectAction::Inspect(index) => {
+                if practice.active {
+                    practice.inspect = (practice.inspect != Some(*index)).then_some(*index);
                 }
             }
             HeroSelectAction::PracticeSkin(direction) => {
@@ -1610,6 +1670,18 @@ fn team_select_ui_system(
                 selection_changed |= update_sprite_selection(&mut selection, id);
             }
             HeroSelectAction::LockIn(team) => {
+                if let Some(class) = practice.favorite {
+                    if let Some(card) = card.as_mut() {
+                        if card.save_favorite(class).is_ok() {
+                            if let Some(screen) = screen.as_deref_mut() {
+                                screen.set(AppScreen::Home);
+                            }
+                        } else if let Some(notice) = notice.as_deref_mut() {
+                            notice.0 = Some(tr("team.gallery.failure").into());
+                        }
+                    }
+                    return;
+                }
                 let sandbox = crate::sandbox::requested();
                 let offline = client_session.is_offline();
                 let avatar = practice.join_avatar(&selection, sandbox, offline);
@@ -2345,6 +2417,27 @@ mod tests {
                 } if a == HeroClass::Mage.default_avatar_slug()
             ));
         }
+    }
+
+    #[test]
+    fn optional_skins_require_market_and_ownership_and_never_displace_the_default() {
+        let hero = HeroClass::Cleric;
+        let empty = eligible_skins(hero, true, [], |_| true);
+        assert_eq!(empty, ["set01-healer"]);
+        let library = ["one", "two", "one", "set01-healer", ""];
+        assert_eq!(
+            eligible_skins(hero, false, library, |_| panic!("region disabled")),
+            empty
+        );
+        assert_eq!(
+            eligible_skins(hero, true, library, |s| s == "one"),
+            ["set01-healer", "one"]
+        );
+        assert_eq!(
+            eligible_skins(hero, true, library, |_| true),
+            ["set01-healer", "one", "two"]
+        );
+        assert_eq!(eligible_skins(hero, true, library, |_| false), empty);
     }
 
     #[test]

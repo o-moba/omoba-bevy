@@ -92,18 +92,45 @@ impl Default for HelpAutoShowState {
 }
 
 fn auto_show_help_on_first_match_start(
+    screen: Option<Res<State<crate::frontend::AppScreen>>>,
+    flow: Option<Res<crate::match_service::MatchServiceClient>>,
+    mut toasts: Option<ResMut<Messages<crate::ui::widgets::surfaces::ToastRequest>>>,
     snapshot: Res<GameStateSnapshot>,
     session: Option<Res<ClientSession>>,
     mut state: ResMut<HelpAutoShowState>,
     mut visible: ResMut<HelpOverlayVisible>,
     tips: Option<Res<BeginnerTips>>,
 ) {
+    // Remakes can deliver a result while the last snapshot still says Running.
+    if screen
+        .as_ref()
+        .is_some_and(|s| *s.get() != crate::frontend::AppScreen::InMatch)
+    {
+        if state.was_running {
+            visible.0 = false;
+            state.was_running = false;
+        }
+        return;
+    }
     let running = matches!(snapshot.state, GameState::Running)
         && session
             .as_ref()
             .is_none_or(|session| session.join_confirmed());
     if running && !state.was_running && state.pending && !crate::sandbox::requested() {
-        visible.0 = tips.as_ref().is_none_or(|tips| tips.enabled);
+        if session.as_ref().is_some_and(|s| !s.is_offline())
+            || flow.as_ref().is_some_and(|flow| flow.allocation.is_some())
+        {
+            if tips.as_ref().is_none_or(|tips| tips.enabled)
+                && let Some(toasts) = toasts.as_mut()
+            {
+                toasts.write(crate::ui::widgets::surfaces::ToastRequest {
+                    kind: crate::ui::widgets::surfaces::ToastKind::Info,
+                    text: crate::i18n::tr("team.gallery.help").into(),
+                });
+            }
+        } else {
+            visible.0 = tips.as_ref().is_none_or(|tips| tips.enabled);
+        }
         state.pending = false;
     }
     state.was_running = running;
@@ -1208,6 +1235,28 @@ mod tests {
         app.world_mut().resource_mut::<GameStateSnapshot>().state = GameState::Lobby;
         app.update();
         app.world_mut().resource_mut::<GameStateSnapshot>().state = GameState::Running;
+        app.update();
+        assert!(!app.world().resource::<HelpOverlayVisible>().0);
+    }
+
+    #[test]
+    fn remade_round_cannot_open_the_first_match_guide_over_results() {
+        use crate::frontend::AppScreen;
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(State::new(AppScreen::PostMatch))
+            .insert_resource(GameStateSnapshot {
+                state: GameState::Running,
+                ..default()
+            })
+            .add_plugins(HelpOverlayPlugin);
+        app.update();
+        assert!(!app.world().resource::<HelpOverlayVisible>().0);
+        assert!(app.world().resource::<HelpAutoShowState>().pending);
+        app.insert_resource(State::new(AppScreen::InMatch));
+        app.update();
+        assert!(app.world().resource::<HelpOverlayVisible>().0);
+        app.insert_resource(State::new(AppScreen::PostMatch));
         app.update();
         assert!(!app.world().resource::<HelpOverlayVisible>().0);
     }

@@ -80,7 +80,7 @@ enum CollectionAction {
 }
 
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
-enum CollectionFilter {
+pub(super) enum CollectionFilter {
     #[default]
     All,
     Included,
@@ -605,7 +605,7 @@ fn spawn_collection(
     // Open on something: the current loadout avatar, else the showcase, else
     // the first entry.
     let initial = (*filter == CollectionFilter::Face)
-        .then(|| selection.hero_class.default_avatar_slug().to_owned())
+        .then(|| card.main_class.default_avatar_slug().to_owned())
         .or_else(|| {
             selection
                 .avatar
@@ -851,6 +851,7 @@ fn spawn_avatar_tile(
 }
 
 fn collection_actions(
+    mut face: Option<ResMut<crate::face_picture::FacePicture>>,
     mut preview: ResMut<AvatarPreview>,
     mut card: ResMut<ProfileCard>,
     mut selection: ResMut<TeamSelection>,
@@ -878,7 +879,7 @@ fn collection_actions(
                         .and_then(|assets| preview.supports_face_picture(assets))
                         != Some(true)
                 {
-                    preview.show_portrait(selection.hero_class.default_avatar_slug());
+                    preview.show_portrait(card.main_class.default_avatar_slug());
                 }
                 if let Some(filter) = filter.as_mut() {
                     **filter = *value;
@@ -920,6 +921,12 @@ fn collection_actions(
                 if let Some(slug) = preview.slug.as_deref()
                     && crate::team::combat_avatar_available(selection.hero_class, slug)
                 {
+                    if let Some(face) = face.as_mut()
+                        && !face.save_skin(selection.hero_class, slug)
+                    {
+                        warn!("Could not save hero appearance");
+                        continue;
+                    }
                     selection.avatar = (slug != selection.hero_class.default_avatar_slug())
                         .then(|| slug.to_owned());
                 }

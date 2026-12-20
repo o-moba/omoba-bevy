@@ -187,6 +187,7 @@ fn drive_flow(
     mut session_ui: MessageWriter<crate::net::SessionUiCommand>,
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     surface: Option<Res<super::offscreen::Surface>>,
+    help: Res<crate::help_overlay::HelpOverlayVisible>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if qa.finished {
@@ -342,6 +343,13 @@ fn drive_flow(
             }
         }
         FlowStep::Capture => {
+            // A fresh profile sees the controls guide over the first match.
+            // Dismiss it through the actual button before testing re-entry.
+            if help.0 {
+                press(&mut buttons, "HelpDismissButton");
+                qa.frames = 0;
+                return;
+            }
             if qa.frames < MATCH_FRAMES {
                 return;
             }

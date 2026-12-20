@@ -71,7 +71,7 @@ impl Plugin for DraftScreenPlugin {
             .add_systems(Update, send_requests.in_set(DraftSet::Send))
             .add_systems(
                 Update,
-                (render_draft, update_selection_clock)
+                (render_draft, update_selection_clock, refresh_face_tiles)
                     .chain()
                     .in_set(DraftSet::Draw)
                     .run_if(in_state(AppScreen::Draft)),
@@ -156,8 +156,8 @@ struct PendingRequest {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum PickerTab {
-    #[default]
     Avatars,
+    #[default]
     Classes,
     Weapons,
 }
@@ -169,6 +169,7 @@ pub(super) struct DraftClient {
     choice: Option<Choice>,
     picker_tab: PickerTab,
     role_filter: Option<Role>,
+    face_slot: Option<u8>,
     ranked_stage: Option<RankedDraftStage>,
     pending: Option<PendingRequest>,
     desired_lock: Option<bool>,
@@ -205,6 +206,7 @@ impl DraftClient {
 }
 
 fn sync_draft(
+    mut face: Option<ResMut<crate::face_picture::FacePicture>>,
     game: Res<GameStateSnapshot>,
     mut state: ResMut<DraftClient>,
     mut selection: Option<ResMut<crate::team::TeamSelection>>,
@@ -215,7 +217,8 @@ fn sync_draft(
     };
     let namespace = (game.meta.server_epoch, game.meta.match_id, draft.generation);
     let local = draft.players.iter().find(|p| p.player_id == game.your_id);
-    if state.namespace != Some(namespace) {
+    let fresh = state.namespace != Some(namespace);
+    if fresh {
         state.reset();
         state.namespace = Some(namespace);
         state.next_request_id = draft.last_request_id;
@@ -263,11 +266,13 @@ fn sync_draft(
         state.ranked_stage = draft.ranked_stage;
         state.choice = local.map(Choice::from);
         state.desired_lock = None;
-        if draft.phase == PrematchPhase::Loading {
-            // Late ownership replies cannot change the match roster or delay
-            // this client's asset acknowledgement.
-            state.pending = None;
-        }
+    }
+    if draft.phase != PrematchPhase::Draft {
+        // The accepted server roster wins over any outstanding wardrobe request.
+        state
+            .pending
+            .take_if(|pending| !matches!(pending.request.action, PrematchAction::Loaded));
+        state.desired_lock = None;
     }
     if state.choice.is_none()
         || draft.phase != PrematchPhase::Draft
@@ -277,6 +282,21 @@ fn sync_draft(
     {
         state.choice = local.map(Choice::from);
     }
+    if (fresh || previous_ranked_stage != draft.ranked_stage)
+        && let Some(player) = local
+        && may_edit_loadout(draft, player)
+        && let Some(face) = face.as_mut()
+        && let Some(choice) = state.choice.as_mut()
+        && (draft.last_request_id == 0
+            || (!fresh
+                && draft.ranked_stage == Some(RankedDraftStage::Loadout)
+                && previous_ranked_stage.is_some()))
+        && draft.error.is_none()
+        && choice.avatar.as_deref() == Some(player.hero_class.default_avatar_slug())
+        && let Some(slug) = face.preferred_skin(player.hero_class)
+    {
+        choice.avatar = Some(slug.into());
+    }
     if local.is_some_and(|local| Some(local.locked) == state.desired_lock) {
         state.desired_lock = None;
     }
@@ -284,6 +304,10 @@ fn sync_draft(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DraftAction {
+    NextFace,
+    Face(u8),
+    InspectSeat(u64),
+    Remember,
     Picker(PickerTab),
     Filter(Option<Role>),
     Class(HeroClass),
@@ -320,6 +344,7 @@ fn may_change_lock(draft: &PrematchSnapshot, local: &DraftPlayer) -> bool {
 }
 
 fn draft_actions(
+    mut face: Option<ResMut<crate::face_picture::FacePicture>>,
     mut activated: MessageReader<Activated<DraftAction>>,
     game: Res<GameStateSnapshot>,
     selection: Option<Res<crate::team::TeamSelection>>,
@@ -345,8 +370,73 @@ fn draft_actions(
                 state.reset();
                 session.write(SessionUiCommand::LeaveMatch);
             }
+            DraftAction::InspectSeat(id) => {
+                if let Some(player) = stage::own_team(draft, game.your_id)
+                    .into_iter()
+                    .find(|p| p.player_id == *id)
+                {
+                    state.notice = Some(if player.locked || *id == game.your_id {
+                        format!(
+                            "{} · {} · {}",
+                            player.nickname,
+                            data::hero_name(player.hero_class),
+                            data::role(player.role)
+                        )
+                    } else {
+                        format!("{} · {}", player.nickname, tr("draft.roster.picking"))
+                    });
+                }
+            }
+            DraftAction::NextFace | DraftAction::Face(_) if may_edit_loadout(draft, local) => {
+                if let Some(face) = face.as_mut()
+                    && let Some(choice) = &state.choice
+                {
+                    let count = crate::face_picture::bundled().len() as u8;
+                    let slot = state.face_slot.map_or_else(
+                        || match face.choice() {
+                            crate::face_picture::FaceChoice::Loop(i) if i < count => {
+                                (i + 1) % count
+                            }
+                            _ => 0,
+                        },
+                        |i| (i + 1) % count,
+                    );
+                    let slot = match action {
+                        DraftAction::Face(i) if *i < count => *i,
+                        DraftAction::Face(_) => continue,
+                        _ => slot,
+                    };
+                    face.preview_loop(choice.hero_class, slot);
+                    state.notice = None;
+                    state.face_slot = Some(slot);
+                }
+            }
+            DraftAction::Remember
+                if may_edit_loadout(draft, local)
+                    && state.pending.is_none()
+                    && state.choice == Some(Choice::from(local)) =>
+            {
+                if let Some(face) = face.as_mut() {
+                    let skin = local
+                        .avatar
+                        .as_deref()
+                        .unwrap_or(local.hero_class.default_avatar_slug());
+                    let ok = face.remember_look(local.hero_class, skin);
+                    state.notice = Some(
+                        tr(if ok {
+                            "team.gallery.saved"
+                        } else {
+                            "team.gallery.failure"
+                        })
+                        .into(),
+                    );
+                }
+            }
             DraftAction::Picker(tab) => state.picker_tab = *tab,
-            DraftAction::Filter(role) => state.role_filter = *role,
+            DraftAction::Filter(role) => {
+                state.role_filter = *role;
+                state.picker_tab = PickerTab::Classes;
+            }
             DraftAction::Lock if may_change_lock(draft, local) => {
                 let class = state
                     .choice
@@ -380,6 +470,9 @@ fn draft_actions(
                     continue;
                 }
                 if let Some(choice) = &mut state.choice {
+                    if choice.hero_class == *class {
+                        continue;
+                    }
                     let handheld = if draft.ranked_stage.is_some() {
                         shared::handheld::HandheldSelection::ClassDefault
                     } else {
@@ -389,6 +482,16 @@ fn draft_actions(
                             .unwrap_or_default()
                     };
                     choice.pick_class(*class, handheld);
+                    if draft.ranked_stage.is_none()
+                        && let Some(slug) =
+                            face.as_ref().and_then(|face| face.preferred_skin(*class))
+                    {
+                        choice.avatar = Some(slug.to_owned());
+                    }
+                    state.face_slot = None;
+                    if let Some(face) = face.as_mut() {
+                        face.clear_preview();
+                    }
                 }
                 state.notice = None;
             }
@@ -674,11 +777,23 @@ pub(super) fn roster_row(
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                min_height: Val::Px(if compact { 60.0 } else { 72.0 }),
+                min_height: Val::Px(if compact && loading {
+                    40.
+                } else if compact {
+                    44.0
+                } else {
+                    72.0
+                }),
                 flex_shrink: 0.0,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(6.0)),
+                padding: UiRect::all(Val::Px(if compact && loading {
+                    1.
+                } else if compact {
+                    3.0
+                } else {
+                    6.0
+                })),
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
@@ -692,11 +807,21 @@ pub(super) fn roster_row(
             Name::new(format!("DraftPlayer-{}", player.player_id)),
         ))
         .with_children(|row| {
-            let portrait = shared::bot_personas::portrait_asset_path(
-                player.is_bot,
-                player.bot_persona.as_deref(),
-            )
-            .map(|path| assets.load(path))
+            let portrait = (compact
+                .then(|| {
+                    thumbnails
+                        .0
+                        .get(player.hero_class.default_avatar_slug())
+                        .cloned()
+                })
+                .flatten())
+            .or_else(|| {
+                shared::bot_personas::portrait_asset_path(
+                    player.is_bot,
+                    player.bot_persona.as_deref(),
+                )
+                .map(|path| assets.load(path))
+            })
             .or_else(|| {
                 player
                     .avatar
@@ -708,8 +833,8 @@ pub(super) fn roster_row(
                 row.spawn((
                     ImageNode::new(image),
                     Node {
-                        width: Val::Px(40.0),
-                        height: Val::Px(40.0),
+                        width: Val::Px(if compact { 34. } else { 40. }),
+                        height: Val::Px(if compact { 34. } else { 40. }),
                         flex_shrink: 0.0,
                         ..default()
                     },
@@ -736,19 +861,27 @@ pub(super) fn roster_row(
                 );
                 text.spawn((
                     widgets::label(&identity, 13.0, theme::IVORY),
+                    widgets::FittedLabel,
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
                 ));
-                text.spawn(widgets::label(
-                    &trf(
-                        "draft.roster.class_role",
-                        &[
-                            ("hero", &data::hero_name(player.hero_class)),
-                            ("role", &data::role(player.role)),
-                        ],
+                text.spawn((
+                    widgets::label(
+                        &trf(
+                            "draft.roster.class_role",
+                            &[
+                                ("hero", &data::hero_name(player.hero_class)),
+                                ("role", &data::role(player.role)),
+                            ],
+                        ),
+                        12.0,
+                        theme::GOLD,
                     ),
-                    12.0,
-                    theme::GOLD,
+                    TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
+                    widgets::FittedLabel,
                 ));
+                if compact {
+                    return;
+                }
                 text.spawn((
                     widgets::label(&avatar_name(player.avatar.as_deref()), 11.0, theme::MUTED),
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
@@ -774,6 +907,87 @@ pub(super) fn roster_row(
                 },
             ));
         });
+}
+
+#[derive(Component)]
+struct FaceTile(u8);
+
+fn refresh_face_tiles(
+    face: Option<Res<crate::face_picture::FacePicture>>,
+    time: Res<Time<Real>>,
+    mut tiles: Query<(&FaceTile, &mut ImageNode)>,
+) {
+    let Some(face) = face else { return };
+    for (tile, mut image) in &mut tiles {
+        if let Some(frame) = face.loop_frame(tile.0, time.elapsed().as_millis() as u64)
+            && image.image != *frame
+        {
+            *image = ImageNode::new(frame.clone());
+        }
+    }
+}
+
+fn face_controls(parent: &mut ChildSpawnerCommands, state: &DraftClient) {
+    if state.ranked_stage == Some(RankedDraftStage::Loadout) {
+        for (index, expression) in crate::face_picture::bundled().iter().enumerate() {
+            let slot = index as u8;
+            let button = action_button(
+                parent,
+                "",
+                DraftAction::Face(slot),
+                &format!("DraftFace-{index}"),
+                44.,
+                false,
+                state.face_slot == Some(slot),
+            );
+            parent
+                .commands()
+                .entity(button)
+                .insert(AccessibleLabel(expression.name().to_owned()))
+                .with_children(|tile| {
+                    tile.spawn((
+                        FaceTile(slot),
+                        ImageNode::solid_color(Color::NONE),
+                        Node {
+                            width: Val::Px(32.),
+                            height: Val::Px(32.),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
+    } else {
+        let name = state
+            .face_slot
+            .and_then(|slot| crate::face_picture::bundled().get(usize::from(slot)))
+            .map(|a| a.name())
+            .unwrap_or(tr("team.gallery.face"));
+        action_button(
+            parent,
+            name,
+            DraftAction::NextFace,
+            "DraftNextFace",
+            112.,
+            false,
+            state.face_slot.is_some(),
+        );
+    }
+    let remember = action_button(
+        parent,
+        tr("team.gallery.remember"),
+        DraftAction::Remember,
+        "DraftRemember",
+        140.,
+        false,
+        false,
+    );
+    if state.pending.is_some() {
+        parent.commands().entity(remember).insert(Pressable {
+            disabled: true,
+            ..default()
+        });
+    }
 }
 
 fn render_draft(
@@ -851,6 +1065,7 @@ fn render_draft(
         window.height(),
         locale.as_ref().map_or(0, |locale| locale.generation())
     );
+    let key = format!("{key}:{:?}", state.face_slot);
     if *last == key && !roots.is_empty() {
         return;
     }
@@ -1049,8 +1264,8 @@ fn render_draft(
                             })
                             .with_children(|tabs| {
                                 for (tab, key, id) in [
+                                    (PickerTab::Classes, "team.gallery.heroes", "DraftTabClasses"),
                                     (PickerTab::Avatars, "draft.tab.avatars", "DraftTabAvatars"),
-                                    (PickerTab::Classes, "draft.tab.classes", "DraftTabClasses"),
                                     (PickerTab::Weapons, "collection.weapons", "DraftTabWeapons"),
                                 ] {
                                     action_button(
@@ -1058,11 +1273,32 @@ fn render_draft(
                                         tr(key),
                                         DraftAction::Picker(tab),
                                         id,
-                                        (picker_width - 8.0) / 3.0,
+                                        (picker_width - 12.0) / 4.0,
                                         false,
                                         state.picker_tab == tab,
                                     );
                                 }
+                                let next = match state.role_filter {
+                                    None => Some(Role::ALL[0]),
+                                    Some(r) => Role::ALL
+                                        .iter()
+                                        .position(|v| *v == r)
+                                        .and_then(|i| Role::ALL.get(i + 1).copied()),
+                                };
+                                let title = match state.role_filter {
+                                    None => tr("team.practice.all"),
+                                    Some(Role::Carry) => tr("team.practice.adc"),
+                                    Some(role) => data::role(role),
+                                };
+                                action_button(
+                                    tabs,
+                                    title,
+                                    DraftAction::Filter(next),
+                                    "DraftCycleFilter",
+                                    (picker_width - 12.) / 4.,
+                                    false,
+                                    state.role_filter.is_some(),
+                                );
                             });
                     }
                     if let Some(class) = choice
@@ -1158,39 +1394,30 @@ fn render_draft(
                         }
                     }
                     if !compact || state.picker_tab == PickerTab::Classes {
+                        let cols = if picker_width >= 510.0 { 5.0 } else { 4.0 };
                         picker
                             .spawn(Node {
-                                column_gap: Val::Px(4.0),
-                                row_gap: Val::Px(4.0),
+                                flex_shrink: 0.0,
+                                column_gap: Val::Px(4.),
+                                row_gap: Val::Px(4.),
                                 flex_wrap: FlexWrap::Wrap,
                                 ..default()
                             })
                             .with_children(|classes| {
-                                for class in HeroClass::ALL {
+                                for class in HeroClass::ALL.into_iter().filter(|h| {
+                                    state.role_filter.is_none_or(|r| r == h.primary_role())
+                                }) {
                                     let taken = class_pick_taken(draft, game.your_id, class);
-                                    let label = if taken {
-                                        trf(
-                                            "draft.class_taken",
-                                            &[("hero", &data::hero_name(class))],
-                                        )
-                                    } else {
-                                        data::hero_name(class).to_owned()
-                                    };
-                                    let button = action_button(
+                                    ranked::hero_portrait(
                                         classes,
-                                        &label,
-                                        DraftAction::Class(class),
-                                        &format!("DraftClass-{}", class.id()),
-                                        (picker_width - 12.0) / 4.0,
-                                        false,
+                                        class,
+                                        &thumbnails,
+                                        (picker_width - 4. * (cols - 1.)) / cols,
+                                        if compact { 78. } else { 94. },
                                         choice.is_some_and(|c| c.hero_class == class),
+                                        locked || taken,
+                                        taken,
                                     );
-                                    if taken {
-                                        classes.commands().entity(button).insert(Pressable {
-                                            disabled: true,
-                                            ..default()
-                                        });
-                                    }
                                 }
                             });
                         picker
@@ -1230,6 +1457,15 @@ fn render_draft(
                                 Name::new("DraftAvatarCatalogue"),
                             ))
                             .with_children(|avatars| {
+                                let eligible = crate::team::eligible_skins(
+                                    class,
+                                    studio_available,
+                                    catalogue
+                                        .entries
+                                        .iter()
+                                        .map(|entry| entry.avatar.slug.as_str()),
+                                    |slug| crate::team::combat_avatar_available(class, slug),
+                                );
                                 for &defaults in
                                     super::collection::avatar_sections(studio_available)
                                 {
@@ -1239,10 +1475,7 @@ fn render_draft(
                                         .filter(|entry| {
                                             (entry.avatar.slug == class.default_avatar_slug())
                                                 == defaults
-                                                && crate::team::combat_avatar_available(
-                                                    class,
-                                                    &entry.avatar.slug,
-                                                )
+                                                && eligible.contains(&entry.avatar.slug.as_str())
                                         })
                                         .peekable();
                                     if entries.peek().is_none() {
@@ -1373,6 +1606,9 @@ fn render_draft(
                     },
                     Name::new("DraftNotice"),
                 ));
+                if !locked {
+                    face_controls(footer, &state);
+                }
                 let button = action_button(
                     footer,
                     if state.pending.is_some() {
@@ -2359,6 +2595,14 @@ mod tests {
         let requests = drain_requests(&mut app);
         assert_eq!(requests.len(), 1);
         assert!(matches!(requests[0].action, PrematchAction::Loaded));
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(650));
+        app.update();
+        let retry = drain_requests(&mut app);
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].request_id, requests[0].request_id);
+        assert!(matches!(retry[0].action, PrematchAction::Loaded));
     }
 
     #[test]
@@ -2509,8 +2753,22 @@ mod tests {
         let label = |app: &mut App, id: &str| {
             let button = crate::ui::test_id::harness::find(app.world_mut(), id)
                 .unwrap_or_else(|| panic!("no {id}"));
-            let child = app.world().get::<Children>(button).unwrap()[0];
-            app.world().get::<Text>(child).unwrap().0.clone()
+            let world = app.world();
+            world
+                .get::<Children>(button)
+                .unwrap()
+                .iter()
+                .find_map(|child| {
+                    world.get::<Text>(child).or_else(|| {
+                        world
+                            .get::<Children>(child)?
+                            .iter()
+                            .find_map(|e| world.get::<Text>(e))
+                    })
+                })
+                .unwrap()
+                .0
+                .clone()
         };
         let texts = |app: &mut App| -> Vec<String> {
             app.world_mut()

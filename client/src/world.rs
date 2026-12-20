@@ -1,6 +1,8 @@
 mod face;
 
-pub(crate) use face::{FACE_MATERIAL_NAME, FaceMaterialSystems, LocalFaceModel, LocalFacePortrait};
+pub(crate) use face::{
+    FACE_MATERIAL_NAME, FaceMaterialSystems, LocalFaceModel, LocalFacePortrait, PublicFaceModel,
+};
 
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;

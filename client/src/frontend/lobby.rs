@@ -105,9 +105,15 @@ pub(crate) fn stage_members(
     own_avatar: Option<String>,
     character: crate::team::CharacterChoice,
 ) -> Vec<StageMember> {
+    let class_for = |slug: Option<&str>| {
+        shared::HeroClass::ALL
+            .into_iter()
+            .find(|class| Some(class.default_avatar_slug()) == slug)
+            .unwrap_or_default()
+    };
     if view.party.is_none() {
         return vec![StageMember {
-            hero_class: Default::default(),
+            hero_class: class_for(own_avatar.as_deref()),
             handheld: shared::handheld::HandheldSelection::Unequipped,
             avatar: own_avatar,
             character,
@@ -117,21 +123,24 @@ pub(crate) fn stage_members(
     }
     ordered_members(view)
         .iter()
-        .map(|member| StageMember {
-            hero_class: Default::default(),
-            handheld: shared::handheld::HandheldSelection::Unequipped,
-            avatar: member.avatar.clone().or_else(|| {
-                (member.player_id == view.you)
-                    .then(|| own_avatar.clone())
-                    .flatten()
-            }),
-            character: if member.player_id == view.you {
-                character
+        .map(|member| {
+            let avatar = if member.player_id == view.you {
+                own_avatar.clone().or_else(|| member.avatar.clone())
             } else {
-                default()
-            },
-            leader: member.leader,
-            revealed: true,
+                member.avatar.clone()
+            };
+            StageMember {
+                hero_class: class_for(avatar.as_deref()),
+                handheld: shared::handheld::HandheldSelection::Unequipped,
+                revealed: avatar.is_some(),
+                avatar,
+                character: if member.player_id == view.you {
+                    character
+                } else {
+                    default()
+                },
+                leader: member.leader,
+            }
         })
         .collect()
 }

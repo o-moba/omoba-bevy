@@ -53,10 +53,17 @@ pub(crate) fn image_size(width: f32, height: f32) -> Vec2 {
     Vec2::new(width, width * 9.0 / 16.0)
 }
 
-/// Keep each label centred on its own projected hero, including parties
-/// with an empty right/outer seat. Limit width to the nearest occupied seat.
+/// Compact crowded teams use equal columns in projected order. Wider
+/// layouts can center each name directly below its hero.
 fn plate_bounds(index: usize, count: usize, image: Vec2, width: f32, compact: bool) -> (f32, f32) {
     let anchor = slot_anchor(index, count).x;
+    if compact && count >= 4 {
+        let rank = (0..count)
+            .filter(|&i| slot_anchor(i, count).x < anchor)
+            .count();
+        let step = width / count as f32;
+        return (step * rank as f32 + 1., step - 2.);
+    }
     let separation = (0..count)
         .filter(|&other| other != index)
         .map(|other| (anchor - slot_anchor(other, count).x).abs() * image.x)
@@ -158,130 +165,149 @@ pub(crate) fn spawn_team_stage(
                         let mine = player.player_id == your_id;
                         let (left, plate_width) =
                             plate_bounds(index, members.len(), image, width, compact);
-                        plates
-                            .spawn((
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: Val::Px(left),
-                                    bottom: Val::Px(0.0),
-                                    width: Val::Px(plate_width),
-                                    min_width: Val::Px(0.0),
-                                    flex_direction: FlexDirection::Column,
-                                    align_items: AlignItems::Center,
-                                    padding: UiRect::all(Val::Px(if compact { 3.0 } else { 6.0 })),
-                                    border: UiRect::top(Val::Px(if mine { 2.0 } else { 1.0 })),
-                                    overflow: Overflow::clip(),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(0.022, 0.051, 0.044, 0.94)),
-                                BorderColor::all(if mine {
-                                    theme::GOLD
-                                } else {
-                                    theme::PANEL_EDGE
-                                }),
-                                Name::new(format!("PrematchStagePlayer-{}", player.player_id)),
-                            ))
-                            .with_children(|plate| {
-                                if let Some(path) = shared::bot_personas::portrait_asset_path(
+                        let mut entity = plates.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(left),
+                                bottom: Val::Px(0.0),
+                                width: Val::Px(plate_width),
+                                min_width: Val::Px(0.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::Center,
+                                padding: UiRect::all(Val::Px(if compact { 3.0 } else { 6.0 })),
+                                border: UiRect::top(Val::Px(if mine { 2.0 } else { 1.0 })),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.022, 0.051, 0.044, 0.94)),
+                            BorderColor::all(if mine { theme::GOLD } else { theme::PANEL_EDGE }),
+                            Name::new(format!("PrematchStagePlayer-{}", player.player_id)),
+                        ));
+                        if !loading && compact {
+                            entity.insert((
+                                crate::ui::Button,
+                                crate::ui::UiAction(super::DraftAction::InspectSeat(
+                                    player.player_id,
+                                )),
+                                crate::ui::TestId::new(format!(
+                                    "PrematchStagePlayer-{}",
+                                    player.player_id
+                                )),
+                                AccessibleLabel(player.nickname.clone()),
+                            ));
+                        }
+                        entity.with_children(|plate| {
+                            if !compact
+                                && let Some(path) = shared::bot_personas::portrait_asset_path(
                                     player.is_bot,
                                     player.bot_persona.as_deref(),
-                                ) {
-                                    let size = if compact { 24.0 } else { 32.0 };
-                                    plate.spawn((
-                                        ImageNode::new(assets.load(path)),
-                                        Node {
-                                            width: Val::Px(size),
-                                            height: Val::Px(size),
-                                            flex_shrink: 0.0,
-                                            ..default()
-                                        },
-                                        Pickable::IGNORE,
-                                        Name::new("PrematchBotPortrait"),
-                                    ));
-                                }
-                                let identity = if mine {
-                                    format!("{}{}", player.nickname, tr("draft.roster.you"))
-                                } else {
-                                    player.nickname.clone()
-                                };
-                                for (line, (text, ink, size)) in [
-                                    (
-                                        identity.as_str(),
-                                        theme::IVORY,
-                                        if compact { 10.0 } else { 13.0 },
-                                    ),
-                                    (
-                                        data::hero_name(player.hero_class),
-                                        theme::GOLD,
-                                        if compact { 10.0 } else { 12.0 },
-                                    ),
-                                    (
-                                        data::role(player.role),
-                                        theme::MUTED,
-                                        if compact { 10.0 } else { 12.0 },
-                                    ),
-                                    (
-                                        if player.is_bot {
-                                            tr("draft.roster.bot_label")
-                                        } else if loading {
-                                            if player.loaded {
-                                                tr("draft.roster.ready")
-                                            } else {
-                                                tr("draft.roster.loading")
-                                            }
-                                        } else if player.locked {
-                                            tr("draft.roster.locked")
+                                )
+                            {
+                                let size = 32.0;
+                                plate.spawn((
+                                    ImageNode::new(assets.load(path)),
+                                    Node {
+                                        width: Val::Px(size),
+                                        height: Val::Px(size),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    Pickable::IGNORE,
+                                    Name::new("PrematchBotPortrait"),
+                                ));
+                            }
+                            let identity = if mine && compact {
+                                tr("draft.roster.you")
+                                    .trim()
+                                    .trim_matches(['(', ')', '·', ' '])
+                                    .to_owned()
+                            } else if mine {
+                                format!("{}{}", player.nickname, tr("draft.roster.you"))
+                            } else {
+                                player.nickname.clone()
+                            };
+                            for (line, (text, ink, size)) in [
+                                (
+                                    identity.as_str(),
+                                    theme::IVORY,
+                                    if compact { 10.0 } else { 13.0 },
+                                ),
+                                (
+                                    data::hero_name(player.hero_class),
+                                    theme::GOLD,
+                                    if compact { 10.0 } else { 12.0 },
+                                ),
+                                (
+                                    data::role(player.role),
+                                    theme::MUTED,
+                                    if compact { 10.0 } else { 12.0 },
+                                ),
+                                (
+                                    if player.is_bot {
+                                        tr("draft.roster.bot_label")
+                                    } else if loading {
+                                        if player.loaded {
+                                            tr("draft.roster.ready")
                                         } else {
-                                            tr("draft.roster.picking")
-                                        },
-                                        if player.locked && !player.is_bot {
-                                            theme::JADE
-                                        } else {
-                                            theme::MUTED
-                                        },
-                                        if compact { 9.0 } else { 10.0 },
-                                    ),
-                                ]
-                                .into_iter()
-                                .enumerate()
-                                {
-                                    let size: f32 = size;
-                                    // Menu typography raises phone labels to its
-                                    // readable minimum. Budget at that actual
-                                    // size, not the smaller design size, so a
-                                    // centred line never loses its beginning.
-                                    let measured_size = if compact {
-                                        size.max(theme::metric::PHONE_LABEL_MIN)
+                                            tr("draft.roster.loading")
+                                        }
+                                    } else if player.locked {
+                                        tr("draft.roster.locked")
                                     } else {
-                                        size
-                                    };
-                                    let fitted = super::super::lobby::plate_name(
+                                        tr("draft.roster.picking")
+                                    },
+                                    if player.locked && !player.is_bot {
+                                        theme::JADE
+                                    } else {
+                                        theme::MUTED
+                                    },
+                                    if compact { 9.0 } else { 10.0 },
+                                ),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let size: f32 = size;
+                                // Menu typography raises phone labels to its
+                                // readable minimum. Budget at that actual
+                                // size, not the smaller design size, so a
+                                // centred line never loses its beginning.
+                                let measured_size = if compact {
+                                    size.max(theme::metric::PHONE_LABEL_MIN)
+                                } else {
+                                    size
+                                };
+                                let fitted = if compact {
+                                    text.to_owned()
+                                } else {
+                                    super::super::lobby::plate_name(
                                         text,
                                         plate_width,
                                         measured_size,
-                                    );
-                                    plate.spawn((
-                                        widgets::label(fitted, size, ink),
-                                        TextLayout::justify(Justify::Center)
-                                            .with_linebreak(LineBreak::NoWrap),
-                                        Node {
-                                            // A content-sized node shrinks together with
-                                            // the elided text and eventually leaves only
-                                            // an ellipsis. Keep the plate's full width
-                                            // stable for the actual-glyph fitter.
-                                            width: Val::Percent(100.0),
-                                            min_width: Val::Px(0.0),
-                                            ..default()
-                                        },
-                                        widgets::FittedLabel,
-                                        Name::new(format!(
-                                            "PrematchStageText-{}-{line}",
-                                            player.player_id
-                                        )),
-                                        Pickable::IGNORE,
-                                    ));
-                                }
-                            });
+                                    )
+                                };
+                                plate.spawn((
+                                    widgets::label(fitted, size, ink),
+                                    TextLayout::justify(Justify::Center)
+                                        .with_linebreak(LineBreak::NoWrap),
+                                    Node {
+                                        // A content-sized node shrinks together with
+                                        // the elided text and eventually leaves only
+                                        // an ellipsis. Keep the plate's full width
+                                        // stable for the actual-glyph fitter.
+                                        width: Val::Percent(100.0),
+                                        min_width: Val::Px(0.0),
+                                        ..default()
+                                    },
+                                    widgets::FittedLabel,
+                                    Name::new(format!(
+                                        "PrematchStageText-{}-{line}",
+                                        player.player_id
+                                    )),
+                                    Pickable::IGNORE,
+                                ));
+                            }
+                        });
                     }
                 });
         });
@@ -385,7 +411,12 @@ mod tests {
                     assert!(left >= last_right);
                     assert!(left + card_width <= width);
                     let expected = (width - image.x) * 0.5 + slot_anchor(index, count).x * image.x;
-                    assert!((left + card_width * 0.5 - expected).abs() < 0.001);
+                    if compact && count >= 4 {
+                        assert!(card_width >= 76.);
+                        assert!((left + card_width * 0.5 - expected).abs() < card_width);
+                    } else {
+                        assert!((left + card_width * 0.5 - expected).abs() < 0.001);
+                    }
                     last_right = left + card_width;
                 }
             }

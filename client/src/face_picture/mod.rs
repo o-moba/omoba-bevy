@@ -3,6 +3,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod bitmap;
+mod looks;
 mod loops;
 use ekza_bevy_sdk::face::{FaceAnimation, MAX_BYTES};
 pub(crate) use loops::{IMPORTED, bundled};
@@ -26,7 +27,7 @@ const PIXELS: usize = (EDGE * EDGE * 4) as usize;
 const MAX_FILE: usize = 16 * 1024 * 1024;
 const MAGIC: &[u8] = b"OMFP\x01";
 
-#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum FaceChoice {
     #[default]
     Profile,
@@ -63,6 +64,15 @@ struct Saved {
 }
 
 impl Saved {
+    fn load_or_initial(path: Option<&Path>) -> Self {
+        path.and_then(Self::read).unwrap_or_else(|| Self {
+            // The first bundled slot is Ember Wink. Never put a profile photo
+            // onto a model unless the player has chosen Profile explicitly.
+            choice: FaceChoice::Loop(0),
+            ..default()
+        })
+    }
+
     fn read(path: &Path) -> Option<Self> {
         let bytes = read_limited(path, 2 * PIXELS + MAX_BYTES + MAGIC.len() + 2).ok()?;
         let (&tag, content) = bytes.strip_prefix(MAGIC)?.split_first()?;
@@ -169,6 +179,8 @@ type PickResult = Result<Option<Vec<u8>>, PickError>;
 #[derive(Resource, Default)]
 pub(crate) struct FacePicture {
     saved: Saved,
+    looks: looks::Looks,
+    reduced_motion: bool,
     frames: std::collections::HashMap<u8, loops::Frames>,
     path: Option<PathBuf>,
     image: Option<Handle<Image>>,
@@ -182,7 +194,14 @@ pub(crate) struct FacePicture {
 
 impl FacePicture {
     pub(crate) fn choice(&self) -> FaceChoice {
-        self.saved.choice
+        self.looks
+            .choice()
+            .filter(|choice| match choice {
+                FaceChoice::Custom => self.image.is_some(),
+                FaceChoice::Loop(slot) => self.frames.contains_key(slot),
+                _ => true,
+            })
+            .unwrap_or(self.saved.choice)
     }
     pub(crate) fn profile_photo(&self) -> Option<&Handle<Image>> {
         self.profile_image.as_ref()
@@ -223,6 +242,16 @@ impl FacePicture {
             self.discard_pending = self.busy();
         }
         self.error = None;
+        if let Some(hero) = self.looks.hero {
+            if self
+                .looks
+                .save(hero, |look| look.face = Some(choice))
+                .is_err()
+            {
+                self.error = Some((Destination::Face, PickError::Save));
+            }
+            return;
+        }
         if self.saved.choice == choice {
             return;
         }
@@ -238,7 +267,12 @@ impl FacePicture {
 
     fn persist(&self, choice: FaceChoice, rgba: &[u8], profile: &[u8]) -> Result<(), PickError> {
         let path = self.path.as_deref().ok_or(PickError::Save)?;
-        Saved::write(path, choice, rgba, profile, self.saved.imported.as_ref())
+        let fallback = if self.looks.hero.is_some() {
+            self.saved.choice
+        } else {
+            choice
+        };
+        Saved::write(path, fallback, rgba, profile, self.saved.imported.as_ref())
             .map_err(|_| PickError::Save)
     }
 
@@ -268,6 +302,14 @@ impl FacePicture {
         self.profile_image = None;
     }
 
+    fn finish_choice(&mut self, choice: FaceChoice) {
+        if self.looks.hero.is_some() {
+            self.choose(choice);
+        } else {
+            self.saved.choice = choice;
+        }
+    }
+
     fn finish_pick(&mut self, reply: PickResult, images: &mut Assets<Image>) {
         match reply {
             Ok(Some(pixels)) => match self.target {
@@ -290,7 +332,7 @@ impl FacePicture {
                         IMPORTED,
                         loops::Frames::upload(self.saved.imported.as_ref().unwrap(), images),
                     );
-                    self.saved.choice = choice;
+                    self.finish_choice(choice);
                 }
                 Destination::Face => {
                     if self
@@ -301,7 +343,7 @@ impl FacePicture {
                         return;
                     }
                     self.image = Some(texture(pixels.clone(), images));
-                    self.saved.choice = FaceChoice::Custom;
+                    self.finish_choice(FaceChoice::Custom);
                     self.saved.rgba = pixels;
                 }
                 Destination::ProfileCard => {
@@ -363,7 +405,8 @@ fn texture(rgba: Vec<u8>, images: &mut Assets<Image>) -> Handle<Image> {
     ))
 }
 
-fn poll(
+fn load_region(
+    motion: Option<Res<crate::ui::living_background::MotionSettings>>,
     mut face: ResMut<FacePicture>,
     mut images: ResMut<Assets<Image>>,
     mut market: Local<Option<shared::market::Market>>,
@@ -372,7 +415,7 @@ fn poll(
     if *market != Some(active) {
         *market = Some(active);
         let path = crate::platform::settings_directory().map(|dir| dir.join("avatar-face.bin"));
-        let saved = path.as_deref().and_then(Saved::read).unwrap_or_default();
+        let saved = Saved::load_or_initial(path.as_deref());
         let image = (!saved.rgba.is_empty()).then(|| texture(saved.rgba.clone(), &mut images));
         let profile_image = (!saved.profile_rgba.is_empty())
             .then(|| texture(saved.profile_rgba.clone(), &mut images));
@@ -385,6 +428,13 @@ fn poll(
         };
         face.prepare(&mut images);
     }
+    let reduced = motion.is_some_and(|m| m.reduce);
+    if face.reduced_motion != reduced {
+        face.reduced_motion = reduced;
+    }
+}
+
+fn poll(mut face: ResMut<FacePicture>, mut images: ResMut<Assets<Image>>) {
     let Some(pending) = face.pending.as_ref() else {
         return;
     };
@@ -434,7 +484,7 @@ impl Plugin for FacePicturePlugin {
             .init_resource::<LocalFacePortrait>()
             .add_systems(
                 Update,
-                (poll, resolve)
+                (load_region, looks::bind, poll, resolve)
                     .chain()
                     .after(crate::account_region::ActivateRegion),
             );
@@ -448,7 +498,7 @@ mod tests {
     use crate::team::AvatarThumbnails;
 
     #[test]
-    fn default_tracks_card_and_personal_photo_without_losing_a_saved_override() {
+    fn profile_mode_tracks_card_and_personal_photo_without_losing_a_saved_override() {
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .init_resource::<Assets<Image>>()
@@ -574,10 +624,15 @@ mod tests {
         let tmp =
             std::env::temp_dir().join(format!("omoba-face-test-{:x}", getrandom::u64().unwrap()));
         let path = tmp.join("avatar-face.bin");
+        assert_eq!(
+            Saved::load_or_initial(Some(&path)).choice,
+            FaceChoice::Loop(0)
+        );
+        assert!(!path.exists());
         let a = vec![12; PIXELS];
         let b = vec![23; PIXELS];
         Saved::write(&path, FaceChoice::Black, &a, &b, None).unwrap();
-        let saved = Saved::read(&path).unwrap();
+        let saved = Saved::load_or_initial(Some(&path));
         assert_eq!(saved.choice, FaceChoice::Black);
         assert_eq!(saved.rgba, a);
         assert_eq!(saved.profile_rgba, b);
