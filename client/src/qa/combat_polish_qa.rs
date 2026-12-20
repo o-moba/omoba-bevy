@@ -7,7 +7,7 @@ use crate::{
 use bevy::{
     app::AppExit,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{ScreenshotCaptured, save_to_disk},
     window::PrimaryWindow,
 };
 use std::{path::PathBuf, time::Instant};
@@ -487,7 +487,11 @@ fn prepare(
         player(game.your_id, "Wildspark", (*team).into()),
         player(
             999,
-            "Target dummy",
+            if crate::i18n::active().code() == "ru" {
+                "Соль"
+            } else {
+                "Target dummy"
+            },
             if *team == crate::team::Team::Green {
                 shared::map::Team::Blue
             } else {
@@ -570,6 +574,7 @@ fn prepare(
 }
 fn capture(
     mut commands: Commands,
+    surface: Option<Res<super::offscreen::Surface>>,
     pacing: Res<crate::render_settings::FramePacingDiagnostics>,
     geometry: Query<(&Name, Option<&Mesh3d>, Option<&ViewVisibility>)>,
     mut qa: ResMut<Qa>,
@@ -834,7 +839,9 @@ fn capture(
     let path = qa.directory.join(qa.files()[qa.stage]);
     qa.pending = true;
     commands
-        .spawn(Screenshot::primary_window())
+        .spawn(super::offscreen::screenshot(
+            surface.as_deref().map(|s| &s.image),
+        ))
         .observe(save_to_disk(path))
         .observe(readback);
 }
@@ -870,7 +877,7 @@ fn readback(shot: On<ScreenshotCaptured>, mut qa: ResMut<Qa>, mut exit: MessageW
                 })
                 .collect::<Vec<_>>()
         });
-        let report = serde_json::json!({"presentation_fixture":true,"synthetic_window_focus":std::env::var("OMOBA_QA_SYNTHETIC_FOCUS").as_deref()==Ok("1"),"authoritative_multiplayer_verified":false,"physical_device_verified":false,"viewport":[viewport.x,viewport.y],"language":"en","fixture_actors":fixture_actors,"files":if qa.round2 && !qa.first_only {vec![IPHONE_FILES[0],IPHONE_FILES[5]]} else {qa.files().to_vec()},"round2_aim_geometry_injected":qa.round2 && qa.interaction.is_none(),"synthetic_tower":(qa.round2 && qa.interaction.is_none()).then_some(serde_json::json!({"position_xz":[-12.0,-2.0],"radius":10.0})),"stages":qa.reports});
+        let report = serde_json::json!({"presentation_fixture":true,"synthetic_window_focus":std::env::var("OMOBA_QA_SYNTHETIC_FOCUS").as_deref()==Ok("1"),"authoritative_multiplayer_verified":false,"physical_device_verified":false,"viewport":[viewport.x,viewport.y],"language":crate::i18n::active().code(),"fixture_actors":fixture_actors,"files":if qa.round2 && !qa.first_only {vec![IPHONE_FILES[0],IPHONE_FILES[5]]} else {qa.files().to_vec()},"round2_aim_geometry_injected":qa.round2 && qa.interaction.is_none(),"synthetic_tower":(qa.round2 && qa.interaction.is_none()).then_some(serde_json::json!({"position_xz":[-12.0,-2.0],"radius":10.0})),"stages":qa.reports});
         let _ = std::fs::write(
             qa.directory.join("capture.json"),
             serde_json::to_vec_pretty(&report).unwrap(),

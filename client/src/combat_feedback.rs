@@ -88,7 +88,10 @@ impl Plugin for CombatFeedbackPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (place_numbers, draw_impacts)
+                (
+                    place_numbers.after(crate::i18n::I18nSystems::Font),
+                    draw_impacts,
+                )
                     .after(bevy::camera::CameraUpdateSystems)
                     .before(bevy::ui::UiSystems::Layout),
             );
@@ -751,6 +754,7 @@ fn spawn_number(
 
 fn place_numbers(
     mut commands: Commands,
+    hud: Option<Res<crate::combat::TacticalHud>>,
     clock: Res<crate::vfx_clock::VfxClock>,
     mode: Res<PlayerVisualMode>,
     ui_scale: Option<Res<UiScale>>,
@@ -792,8 +796,15 @@ fn place_numbers(
         if let Some(screen) = screen {
             let screen = crate::hud_layout::world_to_ui(screen, ui_scale.as_deref());
             node.display = Display::Flex;
-            node.left = Val::Px(screen.x - 12.0 + number.lane * (5.0 + 8.0 * progress));
-            node.top = Val::Px(screen.y - 25.0 - 42.0 * progress);
+            let left = screen.x - 12.0 + number.lane * (5.0 + 8.0 * progress);
+            let top = screen.y - 25.0 - 42.0 * progress;
+            node.left = Val::Px(left);
+            // Keep the largest number line clear of mobile names and vitals.
+            node.top = Val::Px(hud.as_deref().map_or(top, |hud| {
+                hud.avoid_overlays(Rect::new(left, top, left + 52.0, top + 28.0))
+                    .min
+                    .y
+            }));
             let opacity = ((1.0 - progress) * 3.0).min(1.0);
             color.0 = number.color.with_alpha(opacity);
             shadow.color = Color::srgba(0.0, 0.0, 0.0, 0.8 * opacity);

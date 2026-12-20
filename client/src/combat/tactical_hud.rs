@@ -4,6 +4,7 @@ use crate::ui::Button;
 use crate::{
     camera::MainCamera,
     combat::CombatStats,
+    hud_layout::{HudLayout, HudRegion},
     mobile_controls::MobileControls,
     net::{ClientSession, GameStateSnapshot, NetworkPlayerId, PlayerProgression},
     player::Player,
@@ -17,7 +18,8 @@ use std::collections::HashMap;
 pub(super) struct AlliedPortrait(u64);
 
 #[derive(Default, Resource)]
-pub(super) struct TacticalHud {
+pub(crate) struct TacticalHud {
+    occupied: Vec<Rect>,
     plates: HashMap<Entity, [Entity; 4]>,
     allies: Option<Entity>,
     feed_root: Option<Entity>,
@@ -151,11 +153,61 @@ fn portrait(
     }
 }
 
+const PLATE_SIZE: Vec2 = Vec2::new(104.0, 36.0);
+const SELF_HP: Color = Color::srgb(1.0, 0.85, 0.2);
+const ALLY_HP: Color = Color::srgb(0.2, 0.9, 0.56);
+const ENEMY_HP: Color = Color::srgb(1.0, 0.26, 0.24);
+const MANA: Color = Color::srgb(0.12, 0.55, 1.0);
+
+fn overhead_hp(local: bool, team: Team, viewer: Option<Team>) -> Color {
+    if local {
+        SELF_HP
+    } else if viewer == Some(team) {
+        ALLY_HP
+    } else if viewer.is_some() {
+        ENEMY_HP
+    } else {
+        Color::WHITE
+    }
+}
+
+impl TacticalHud {
+    // Try above the anchor first. Near the top edge, walk down from the
+    // original row instead. Each step clears at least one occupied rectangle.
+    pub(crate) fn avoid_overlays(&self, base: Rect) -> Rect {
+        let mut rect = base;
+        for below in [false, true] {
+            rect = base;
+            while let Some(other) = self.occupied.iter().find(|p| !p.intersect(rect).is_empty()) {
+                let dy = if below {
+                    other.max.y + 2.0 - rect.min.y
+                } else {
+                    other.min.y - 2.0 - rect.max.y
+                };
+                rect.min.y += dy;
+                rect.max.y += dy;
+            }
+            if rect.min.y >= 0.0 {
+                break;
+            }
+        }
+        rect
+    }
+
+    fn place_plate(&mut self, anchor: Vec2, viewport: Vec2) -> Rect {
+        let start = anchor - Vec2::new(PLATE_SIZE.x * 0.5, PLATE_SIZE.y);
+        let start = start.clamp(Vec2::ZERO, (viewport - PLATE_SIZE).max(Vec2::ZERO));
+        let plate = self.avoid_overlays(Rect::from_corners(start, start + PLATE_SIZE));
+        self.occupied.push(plate);
+        plate
+    }
+}
+
 fn overhead_plate_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
-        width: Val::Px(104.0),
-        height: Val::Px(36.0),
+        width: Val::Px(PLATE_SIZE.x),
+        height: Val::Px(PLATE_SIZE.y),
         ..default()
     }
 }
@@ -198,8 +250,8 @@ fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 4] {
         ))
         .id();
     let fills = [
-        (18.0, 8.0, Color::srgb(0.3, 1.0, 0.3), "HeroOverheadHp"),
-        (28.0, 4.0, Color::srgb(0.12, 0.55, 1.0), "HeroOverheadMana"),
+        (18.0, 8.0, SELF_HP, "HeroOverheadHp"),
+        (28.0, 4.0, MANA, "HeroOverheadMana"),
     ]
     .map(|(top, height, color, name)| {
         let track = commands
@@ -238,6 +290,10 @@ pub(super) fn update_overhead(
     scale: Option<Res<UiScale>>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     anchors: Query<(&super::bars::CombatBarAnchor, &Transform)>,
+    local_team: Query<&Team, With<Player>>,
+    regions: Query<(&HudRegion, &Node)>,
+    mut labels: Query<&mut Text>,
+    mut projected: Local<Vec<(Vec2, u64, Entity)>>,
     owners: Query<(
         &CombatStats,
         &NetworkPlayerId,
@@ -258,14 +314,37 @@ pub(super) fn update_overhead(
     let enabled = mobile.as_ref().is_some_and(|m| m.enabled)
         && session.join_confirmed()
         && matches!(game.state, crate::net::GameState::Running);
+    let viewer = local_team.single().ok().copied().or_else(|| {
+        game.scoreboard
+            .as_ref()?
+            .players
+            .iter()
+            .find(|p| p.player_id == game.your_id)
+            .map(|p| p.team.into())
+    });
+    state.occupied.clear();
+    projected.clear();
+    if let Some(mobile) = mobile.as_deref().filter(|_| enabled) {
+        let layout = HudLayout::phone(mobile);
+        for (&region, node) in &regions {
+            if node.display != Display::None
+                && matches!(region, HudRegion::TargetFrame | HudRegion::BrushChip)
+            {
+                state.occupied.push(layout.region(region));
+            }
+        }
+    }
+    let camera = camera.single().ok();
+    let viewport = camera
+        .and_then(|(c, _)| c.logical_viewport_size())
+        .map(|size| crate::hud_layout::world_to_ui(size, scale.as_deref()))
+        .unwrap_or_default();
     for (anchor, pose) in &anchors {
         let Ok((stats, id, progress, team, local, class)) = owners.get(anchor.target) else {
             continue;
         };
         let position = if enabled && stats.is_alive() {
             camera
-                .single()
-                .ok()
                 .and_then(|(camera, transform)| {
                     camera.world_to_viewport(transform, pose.translation).ok()
                 })
@@ -273,22 +352,26 @@ pub(super) fn update_overhead(
         } else {
             None
         };
+        let Some(p) = position.filter(|p| Rect::from_corners(Vec2::ZERO, viewport).contains(*p))
+        else {
+            if let Some(ids) = state.plates.get(&anchor.target) {
+                commands.entity(ids[0]).insert(Node {
+                    display: Display::None,
+                    ..overhead_plate_node()
+                });
+            }
+            continue;
+        };
         let ids = *state
             .plates
             .entry(anchor.target)
             .or_insert_with(|| spawn_overhead_plate(&mut commands));
-        let mut node = overhead_plate_node();
-        if let Some(p) = position {
-            node.left = Val::Px(p.x - 52.0);
-            node.top = Val::Px(p.y - 36.0);
-        } else {
-            node.display = Display::None;
-        }
-        commands.entity(ids[0]).insert(node);
+        projected.push((p, id.0, ids[0]));
         let name = game
             .scoreboard
             .as_ref()
             .and_then(|b| b.players.iter().find(|p| p.player_id == id.0))
+            .filter(|p| !p.nickname.trim().is_empty())
             .map(|p| p.nickname.chars().take(13).collect::<String>())
             .unwrap_or_else(|| {
                 crate::i18n::data::hero_name(class.map_or(shared::HeroClass::Warrior, |c| c.0))
@@ -296,22 +379,34 @@ pub(super) fn update_overhead(
                     .take(13)
                     .collect()
             });
-        commands.entity(ids[1]).insert(label(
-            format!("{}  {}", progress.map_or(1, |p| p.level), name),
-            11.0,
-            Color::WHITE,
-        ));
+        // The theme selects a script-specific font. Never replace that font
+        // with Bevy's default when refreshing a name or level.
+        let text = Text::new(format!("{}  {}", progress.map_or(1, |p| p.level), name));
+        if let Ok(mut current) = labels.get_mut(ids[1]) {
+            if current.0 != text.0 {
+                *current = text;
+            }
+        } else {
+            commands.entity(ids[1]).insert(text);
+        }
         for (entity, value) in [
             (ids[2], ratio(stats.hp, stats.max_hp)),
             (ids[3], ratio(stats.mana, stats.max_mana)),
         ] {
             commands.entity(entity).insert(overhead_fill_node(value));
         }
-        commands.entity(ids[2]).insert(BackgroundColor(if local {
-            Color::srgb(0.3, 1.0, 0.3)
-        } else {
-            team_color(*team)
-        }));
+        commands
+            .entity(ids[2])
+            .insert(BackgroundColor(overhead_hp(local, *team, viewer)));
+    }
+    projected.sort_unstable_by(|a, b| b.0.y.total_cmp(&a.0.y).then(a.1.cmp(&b.1)));
+    for &(anchor, _, root) in projected.iter() {
+        let plate = state.place_plate(anchor, viewport);
+        commands.entity(root).insert(Node {
+            left: Val::Px(plate.min.x),
+            top: Val::Px(plate.min.y),
+            ..overhead_plate_node()
+        });
     }
 }
 
@@ -586,6 +681,150 @@ pub(super) fn update_tactical_hud(
 mod tests {
     use super::*;
 
+    fn player(id: u64, team: shared::map::Team) -> LiveScorePlayer {
+        LiveScorePlayer {
+            player_id: id,
+            nickname: format!("Player{id}"),
+            is_bot: false,
+            bot_persona: None,
+            avatar: Some("agnes".into()),
+            team,
+            hero_class: shared::HeroClass::Wildspark,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            earned_gold: 0,
+            level: 1,
+            connected: true,
+            respawn_remaining_ms: 0,
+        }
+    }
+
+    #[test]
+    fn opponent_name_keeps_the_theme_font_between_snapshots() {
+        use crate::ui::theme::{UiTheme, apply_theme_font};
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let mut app = App::new();
+        let mut fonts = Assets::<Font>::default();
+        let inter = fonts.add(Font::from_bytes(
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/ui/Inter.ttf"),
+            )
+            .unwrap(),
+        ));
+        let mut opponent = player(2, shared::map::Team::Green);
+        opponent.nickname = "Соль".into();
+        app.insert_resource(UiTheme {
+            font: inter.clone(),
+            cjk_font: default(),
+            families: vec![],
+        })
+        .init_resource::<TacticalHud>()
+        .insert_resource(ClientSession::admitted_for_test())
+        .insert_resource(GameStateSnapshot {
+            your_id: 1,
+            state: crate::net::GameState::Running,
+            scoreboard: Some(LiveScoreboard {
+                players: vec![opponent],
+                ..default()
+            }),
+            ..default()
+        })
+        .init_resource::<MobileControls>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .insert_resource(crate::sprite::PlayerVisualMode::Models3d)
+        .add_systems(Startup, super::super::bars::setup_combat_visual_assets)
+        .add_systems(
+            PostUpdate,
+            (
+                super::super::bars::spawn_combat_bars_system,
+                update_overhead,
+                apply_theme_font,
+            )
+                .chain(),
+        );
+        app.world_mut().resource_mut::<MobileControls>().enabled = true;
+        app.world_mut().spawn((
+            MainCamera,
+            GlobalTransform::default(),
+            Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: Mat4::from_scale(Vec3::splat(0.1)),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(852, 393),
+                        scale_factor: 1.,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ));
+        app.world_mut().spawn((Player, Team::Blue));
+        let enemy = app
+            .world_mut()
+            .spawn((Team::Green, NetworkPlayerId(2), CombatStats::default()))
+            .id();
+        for _ in 0..3 {
+            app.update();
+            let world = app.world();
+            let [_, name, hp, mana] = world.resource::<TacticalHud>().plates[&enemy];
+            assert_eq!(world.get::<Text>(name).unwrap().0, "1  Соль");
+            assert_eq!(
+                world.get::<TextFont>(name).unwrap().font,
+                inter.clone().into()
+            );
+            assert_eq!(world.get::<BackgroundColor>(hp).unwrap().0, ENEMY_HP);
+            assert_eq!(world.get::<BackgroundColor>(mana).unwrap().0, MANA);
+        }
+    }
+
+    #[test]
+    fn mobile_health_colors_follow_the_viewer_on_either_side() {
+        for (us, them) in [(Team::Blue, Team::Green), (Team::Green, Team::Blue)] {
+            assert_eq!(overhead_hp(true, us, Some(us)), SELF_HP);
+            assert_eq!(overhead_hp(false, us, Some(us)), ALLY_HP);
+            assert_eq!(overhead_hp(false, them, Some(us)), ENEMY_HP);
+        }
+        assert_ne!(ALLY_HP, ENEMY_HP);
+        assert_ne!(ENEMY_HP, MANA);
+        assert_ne!(SELF_HP, ALLY_HP);
+    }
+
+    #[test]
+    fn clustered_heroes_keep_separate_names_and_clear_the_damage_lane() {
+        let viewport = Vec2::new(852.0, 393.0);
+        for anchor in [Vec2::new(501.0, 170.0), Vec2::new(12.0, 21.0)] {
+            let mut hud = TacticalHud::default();
+            let first = hud.place_plate(anchor, viewport);
+            let second = hud.place_plate(anchor - Vec2::splat(3.0), viewport);
+            let third = hud.place_plate(anchor - Vec2::splat(6.0), viewport);
+            assert!(first.intersect(second).is_empty());
+            assert!(first.intersect(third).is_empty());
+            assert!(second.intersect(third).is_empty());
+            let number = hud.avoid_overlays(Rect::from_center_size(
+                first.center(),
+                Vec2::new(36.0, 28.0),
+            ));
+            for plate in hud.occupied {
+                assert!(plate.min.cmpge(Vec2::ZERO).all() && plate.max.cmple(viewport).all());
+                assert!(plate.intersect(number).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn enemy_name_clears_the_selected_target_card() {
+        let viewport = Vec2::new(852.0, 393.0);
+        let mut hud = TacticalHud::default();
+        let card = Rect::new(354.0, 4.0, 498.0, 44.0);
+        hud.occupied.push(card);
+        let plate = hud.place_plate(Vec2::new(426.0, 70.0), viewport);
+        assert!(plate.min.y > card.max.y);
+        assert_eq!(plate.center().x, 426.0);
+    }
+
     #[test]
     fn phone_kill_feed_rows_fit_the_left_stack_without_clipping() {
         let mut mobile = MobileControls::default();
@@ -689,22 +928,6 @@ mod tests {
 
     #[test]
     fn kills_are_global_identity_only_deduplicated_expire_and_reset() {
-        let player = |id, team| LiveScorePlayer {
-            player_id: id,
-            nickname: format!("Player{id}"),
-            is_bot: false,
-            bot_persona: None,
-            avatar: Some("agnes".into()),
-            team,
-            hero_class: shared::HeroClass::Wildspark,
-            kills: 0,
-            deaths: 0,
-            assists: 0,
-            earned_gold: 0,
-            level: 1,
-            connected: true,
-            respawn_remaining_ms: 0,
-        };
         let mut board = LiveScoreboard {
             elapsed_secs: 0,
             kills: vec![],
