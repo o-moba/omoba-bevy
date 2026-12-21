@@ -151,6 +151,9 @@ pub fn normalize_chat_text(raw: &str) -> Result<String, &'static str> {
     Ok(text.to_owned())
 }
 
+/// Stable validation message mapped to a localized status by the client.
+pub const CHAT_CONTENT_REJECTED: &str = "This message contains a link or abusive language.";
+
 /// Basic harassment and link screening before fan-out. Keep this separate from
 /// structural validation so an abusive line can still be submitted as evidence.
 pub fn chat_content_allowed(text: &str) -> bool {
@@ -203,7 +206,7 @@ pub fn validate_request(request: &SocialRequest) -> Result<(), &'static str> {
         SocialCommand::Chat { text, .. } => {
             let line = normalize_chat_text(text)?;
             if !chat_content_allowed(&line) {
-                return Err("This message contains a link or abusive language.");
+                return Err(CHAT_CONTENT_REJECTED);
             }
             Ok(())
         }

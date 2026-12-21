@@ -199,10 +199,7 @@ impl SocialStatus {
 /// `shared::social`'s fixed validation messages (the server sends the same
 /// text) and their keys.
 const SHARED_MESSAGES: [(&str, &str); 6] = [
-    (
-        "This message contains a link or abusive language.",
-        "social.filter",
-    ), // i18n-allow
+    (shared::social::CHAT_CONTENT_REJECTED, "social.filter"),
     (
         "Chat must be one line without control characters, up to 160 characters.", // i18n-allow
         "social.status.one_line",
