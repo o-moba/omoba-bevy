@@ -5356,6 +5356,7 @@ version = "0.48.0"
 dependencies = [
  "bevy",
  "common",
+ "ekza-bevy-sdk",
  "serde_json",
  "shared",
 ]

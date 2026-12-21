@@ -18,6 +18,7 @@ use crate::ui::kit_assets::Icon;
 use crate::ui::living_background::{self, LivingBands, LivingScene};
 use crate::ui::theme::{self, ButtonKind, TextStyle};
 use crate::ui::tokens::{Metric, TextRole, border, color, radius, space};
+use crate::ui::widgets::surfaces::{ToastKind, ToastRequest};
 use crate::ui::widgets::{self as kit, ButtonSize, screen_button};
 use crate::ui::{Activated, Pressable, UiActionAppExt, UiSet};
 
@@ -29,6 +30,7 @@ pub(crate) struct HomeViews;
 impl Plugin for HomeScreenPlugin {
     fn build(&self, app: &mut App) {
         app.add_ui_action::<HomeAction>()
+            .add_message::<ToastRequest>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
             .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, spawn_home))
             .add_systems(Update, layout_home_chrome.run_if(in_state(AppScreen::Home)))
@@ -1024,7 +1026,6 @@ fn spawn_home(
                                     (),
                                 );
                                 if !session.is_connected() || required.is_some() || session.compatibility_issue.is_some() || session.directory_notice.is_some()
-                                    || (action == HomeAction::Ranked && (career.view.ranked_season_open == Some(false) || career.view.profile.as_ref().is_none_or(|p| !p.ranked_unlocked())))
                                 {
                                     row.commands().entity(button).insert(Pressable {
                                         disabled: true,
@@ -1528,6 +1529,49 @@ fn queue_of(action: HomeAction) -> shared::match_service::MatchPreference {
     }
 }
 
+/// Recheck on activation so a late profile or season update cannot launch a locked queue.
+pub(super) fn explain_ranked_lock(
+    career: &mut CareerClient,
+    notices: Option<&mut Messages<ToastRequest>>,
+) -> bool {
+    use shared::career::{RANKED_REQUIRED_PUBLIC_MATCHES, error_code};
+    let view = &mut career.view;
+    let (code, text) = if view.ranked_season_open == Some(false) {
+        (
+            Some(error_code::RANKED_SEASON_ENDED),
+            tr("queue.failed.ranked_season_ended").to_owned(),
+        )
+    } else if view.match_service.is_some() {
+        match &view.profile {
+            Some(profile) if profile.ranked_unlocked() => return false,
+            Some(profile) => (
+                Some(error_code::RANKED_LOCKED),
+                trf(
+                    "home.ranked.explain",
+                    &[
+                        ("played", &profile.completed_public_matches),
+                        ("total", &RANKED_REQUIRED_PUBLIC_MATCHES),
+                    ],
+                ),
+            ),
+            None => (None, tr("home.ranked.wait").to_owned()),
+        }
+    } else {
+        return false;
+    };
+    if let Some(code) = code {
+        view.error = Some(code.into());
+        view.error_code = Some(code.into());
+    }
+    if let Some(notices) = notices {
+        notices.write(ToastRequest {
+            kind: ToastKind::Info,
+            text,
+        });
+    }
+    true
+}
+
 fn home_actions(
     mut next: ResMut<NextState<AppScreen>>,
     mut career: ResMut<CareerClient>,
@@ -1544,10 +1588,11 @@ fn home_actions(
     mut server_entry: Option<ResMut<crate::mobile_ui::ServerEntry>>,
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     mut update: Option<ResMut<crate::update::ClientUpdate>>,
-    (mut prompt, mut gallery, mut filter): (
+    (mut prompt, mut gallery, mut filter, mut notices): (
         Option<ResMut<crate::career::protection::ProtectPrompt>>,
         Option<ResMut<crate::team::FavoritePicker>>,
         Option<ResMut<super::collection::CollectionFilter>>,
+        Option<ResMut<Messages<ToastRequest>>>,
     ),
 ) {
     let in_party = party.as_ref().is_some_and(|p| p.in_party());
@@ -1567,21 +1612,8 @@ fn home_actions(
             // keeps its owning-worker compatibility checks; offline stays usable.
             continue;
         }
-        if *action == HomeAction::Ranked && career.view.ranked_season_open == Some(false) {
-            career.view.error = Some(shared::career::error_code::RANKED_SEASON_ENDED.into());
-            career.view.error_code = Some(shared::career::error_code::RANKED_SEASON_ENDED.into());
-            continue;
-        }
-        if *action == HomeAction::Ranked
-            && career.view.match_service.is_some()
-            && career
-                .view
-                .profile
-                .as_ref()
-                .is_none_or(|p| !p.ranked_unlocked())
+        if *action == HomeAction::Ranked && explain_ranked_lock(&mut career, notices.as_deref_mut())
         {
-            career.view.error = Some(shared::career::error_code::RANKED_LOCKED.into());
-            career.view.error_code = Some(shared::career::error_code::RANKED_LOCKED.into());
             continue;
         }
         match action {
@@ -3016,6 +3048,7 @@ mod tests {
             crate::update::ClientUpdate::for_test(None, || Ok(vec![])),
             session,
         );
+        app.add_message::<ToastRequest>();
         app.insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Mobile));
         app.world_mut().spawn((
             Window {
@@ -3064,7 +3097,7 @@ mod tests {
                 .world()
                 .get::<Pressable>(button)
                 .is_some_and(|p| p.disabled);
-            assert_eq!(disabled, count < 10);
+            assert!(!disabled, "locked progress must be tappable");
             let label = app
                 .world()
                 .get::<Children>(button)
@@ -3079,6 +3112,26 @@ mod tests {
                 "1199".to_owned()
             };
             assert!(label.contains(&expected));
+            if count < 10 {
+                harness::press(app.world_mut(), "HomeRanked");
+                app.update();
+                let notices: Vec<_> = app
+                    .world_mut()
+                    .resource_mut::<Messages<ToastRequest>>()
+                    .drain()
+                    .collect();
+                assert_eq!(notices.len(), 1);
+                assert!(notices[0].text.contains(&expected));
+                assert!(
+                    app.world()
+                        .resource::<Messages<NetworkCommand>>()
+                        .is_empty()
+                );
+                assert_eq!(
+                    *app.world().resource::<State<AppScreen>>().get(),
+                    AppScreen::Home
+                );
+            }
         }
         harness::press(app.world_mut(), "HomeRatingProfile");
         app.update();
@@ -3153,7 +3206,7 @@ mod tests {
                 .world()
                 .get::<Pressable>(button)
                 .is_some_and(|p| p.disabled);
-            assert_eq!(disabled, open == Some(false));
+            assert!(!disabled, "between-season details must be tappable");
             let label = app
                 .world()
                 .get::<Children>(button)

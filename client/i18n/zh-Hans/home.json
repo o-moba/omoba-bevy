@@ -47,6 +47,8 @@
   "home.button.leaderboard": "在网站查看排行榜 ↗",
   "home.leaderboard.error": "无法打开排行榜，请重试。",
   "home.recovery.afk": "你长时间未操作，英雄由AI控制。移动或使用技能可恢复控制。本局的挂机记录将保留。",
-  "home.ranked.locked": "排位未解锁\n公开对局 {played}/{total}",
+  "home.ranked.locked": "排位赛 · ?\n公开对局 {played}/{total}",
+  "home.ranked.explain": "完成 {total} 场公开对局后解锁排位赛。请完成普通对战或在线人机对战。进度：{played}/{total}。",
+  "home.ranked.wait": "正在加载个人资料，请稍后重试。",
   "home.ranked.between_seasons": "排位赛\n赛季已结束"
 }

@@ -1,5 +1,6 @@
 // The canvas remains the real Bevy renderer. Only the touch controls live here.
 window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
+  if (new URLSearchParams(location.search).get("mode") === "explore") return;
   if (!navigator.maxTouchPoints && !matchMedia("(pointer:coarse)").matches)
     return;
   const el = (id) => document.getElementById(id);

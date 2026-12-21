@@ -106,6 +106,7 @@ pub fn setup(
             let handle = assets.load(format!("verdant/{id}.glb#Scene0"));
             let scale = shared::map::WORLD_SCALE;
             commands.spawn((
+                explorer::Scenery(id),
                 WorldAssetRoot(handle.clone()),
                 Transform::from_scale(Vec3::new(scale, 1., scale)),
             ));
@@ -204,11 +205,17 @@ pub fn render(
     };
     let mut poses = HashMap::new();
     let me = players.iter().find(|p| p.id == *your_id);
-    if let Some(hero) = me {
+    let exploring = explorer::active();
+    if exploring {
+        let (focus, distance, mark) = explorer::view();
+        **camera =
+            Transform::from_translation(focus + OFFSET * distance).looking_at(focus, Vec3::Y);
+        circle(&mut gizmos, pos(mark.x, mark.z, 0.25), 1.35, GOLD);
+    } else if let Some(hero) = me {
         let target = pos(hero.x, hero.z, 0.) + OFFSET;
         camera.translation = camera.translation.lerp(target, 0.22);
     }
-    for p in players.iter().filter(|p| p.hp > 0.) {
+    for p in players.iter().filter(|_| !exploring).filter(|p| p.hp > 0.) {
         let mine = p.id == *your_id;
         let origin = pos(p.x, p.z, 0.04);
         let c = if mine {
@@ -254,9 +261,11 @@ pub fn render(
                 sequence: 0,
             },
         );
-        bar(&mut gizmos, origin + Vec3::Y * 6.4, s.hp / s.max_hp, 3.5, c);
+        if !exploring {
+            bar(&mut gizmos, origin + Vec3::Y * 6.4, s.hp / s.max_hp, 3.5, c);
+        }
     }
-    for m in minions.iter().filter(|m| m.hp > 0.) {
+    for m in minions.iter().filter(|_| !exploring).filter(|m| m.hp > 0.) {
         let origin = pos(m.x, m.z, 0.7);
         poses.insert(
             (2, m.id),
@@ -277,7 +286,7 @@ pub fn render(
             if m.team == Team::Green { GREEN } else { BLUE },
         );
     }
-    for n in neutrals.iter().filter(|n| n.hp > 0.) {
+    for n in neutrals.iter().filter(|_| !exploring).filter(|n| n.hp > 0.) {
         let scale = if n.camp_type.is_boss() { 2.9 } else { 1.42 };
         let origin = pos(n.x, n.z, 0.7 * scale);
         poses.insert(
@@ -366,6 +375,12 @@ pub fn render(
             entity.insert(WorldAssetRoot(handle.clone()));
         } else if key.0 == 1 {
             entity.insert(WorldAssetRoot(art.tower[p.tint].clone()));
+            if let Some(target) = shared::map_creator::targets().iter().skip(1).find(|t| {
+                (t.position[0] - p.position.x).abs() < 0.01
+                    && (t.position[1] - p.position.z).abs() < 0.01
+            }) {
+                entity.insert(explorer::Site::new(&target.requirement_id));
+            }
         } else {
             entity.insert((
                 Mesh3d(if key.0 == 4 {
@@ -404,7 +419,7 @@ pub fn render(
             }
         }
     }
-    if !art.models.is_empty()
+    if (exploring || !art.models.is_empty())
         && art
             .scenery
             .iter()
@@ -462,5 +477,105 @@ pub fn animate(
             .get(parent.parent())
             .map_or(Quat::IDENTITY, |n| sample(n.as_str()));
         transform.rotation = parent_rotation.inverse() * sample(name.as_str());
+    }
+}
+
+#[path = "../../client/src/game_vfx/forest_wings.rs"]
+mod forest_wings;
+
+#[derive(Component)]
+pub struct Wing {
+    anchor: Vec3,
+    pickup: usize,
+    side: f32,
+    phase: f32,
+}
+
+// The tour only shows the authored pickup positions. It cannot collect them.
+pub fn tour_wings(
+    mut commands: Commands,
+    mut initialized: Local<bool>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    time: Res<Time>,
+    mut wings: Query<(&Wing, &mut Transform)>,
+) {
+    if !explorer::active() {
+        return;
+    }
+    if !*initialized {
+        *initialized = true;
+        let mesh = meshes.add(forest_wings::wing_mesh());
+        let texture = images.add(forest_wings::texture(true));
+        let palette = [
+            Color::srgb(0.35, 1., 0.7),
+            Color::srgb(1., 0.72, 0.22),
+            Color::srgb(0.33, 0.84, 1.),
+            Color::srgb(1., 0.48, 0.82),
+        ]
+        .map(|base_color| {
+            materials.add(StandardMaterial {
+                base_color,
+                base_color_texture: Some(texture.clone()),
+                unlit: true,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            })
+        });
+        for (pickup, [x, z]) in shared::forest_pickups::pickup_layout()
+            .into_iter()
+            .enumerate()
+        {
+            for member in 0..3 {
+                let phase = (pickup * 3 + member) as f32 * 2.399;
+                for side in [-1., 1.] {
+                    commands.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(palette[0].clone()),
+                        Wing {
+                            anchor: pos(x, z, 0.),
+                            pickup,
+                            side,
+                            phase,
+                        },
+                        Transform::default(),
+                    ));
+                }
+            }
+        }
+        commands.insert_resource(WingPalette(palette));
+    }
+    let rotation = Transform::from_translation(OFFSET)
+        .looking_at(Vec3::ZERO, Vec3::Y)
+        .rotation;
+    for (wing, mut t) in &mut wings {
+        let flap = (time.elapsed_secs() * 12. + wing.phase).sin() * 0.9;
+        t.translation =
+            forest_wings::butterfly_position(wing.anchor, wing.phase, time.elapsed_secs_f64());
+        t.scale = Vec3::new(wing.side * 1.85, 1.85, 1.);
+        t.rotation = rotation
+            * Quat::from_rotation_z(wing.phase.sin() * 0.42)
+            * Quat::from_rotation_y(wing.side * flap);
+    }
+}
+
+#[derive(Resource)]
+pub struct WingPalette([Handle<StandardMaterial>; 4]);
+
+pub fn color_wings(
+    palette: Option<Res<WingPalette>>,
+    mut wings: Query<(&Wing, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    let Some(palette) = palette else {
+        return;
+    };
+    let styles = explorer::wing_styles();
+    for (wing, mut material) in &mut wings {
+        let selected = &palette.0[styles[wing.pickup] as usize];
+        if material.0 != *selected {
+            material.0 = selected.clone();
+        }
     }
 }

@@ -2,7 +2,10 @@
 //! No socket, account, identity key, career write, or simulated online session.
 
 mod arena;
+mod explorer;
 mod touch;
+#[path = "../../passport/src/scene_graph.rs"]
+mod weapons;
 
 use bevy::{
     picking::{events::PointerPress, hover::Hovered, pointer::PointerButton},
@@ -136,6 +139,7 @@ struct PauseButton;
 
 fn main() {
     let mut app = App::new();
+    explorer::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.025, 0.055, 0.045)))
         .insert_resource(Practice::new(1, 1))
         .add_plugins(
@@ -159,6 +163,7 @@ fn main() {
         )
         .add_observer(activate_button)
         .add_systems(Startup, (setup, arena::setup))
+        .add_systems(Update, (arena::tour_wings, arena::color_wings).chain())
         .add_systems(
             Update,
             (
@@ -345,6 +350,9 @@ fn input(
     window: Single<&Window>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
 ) {
+    if explorer::active() {
+        return;
+    }
     let touch = touch::take();
     let tapped = |n: usize| touch.taps & (1u32 << n) != 0;
     if tapped(6) || keys.just_pressed(KeyCode::Escape) {
@@ -555,7 +563,7 @@ fn nearest_target(practice: &Practice, position: Vec2) -> Option<TargetId> {
 }
 
 fn simulate(mut practice: ResMut<Practice>, time: Res<Time>) {
-    if arena::omoba_practice_3d() == 1 && !practice.paused {
+    if !explorer::active() && arena::omoba_practice_3d() == 1 && !practice.paused {
         practice.simulation.advance(time.delta_secs().min(0.05));
     }
     practice.frame = practice.simulation.snapshot();
@@ -614,7 +622,7 @@ fn hud(
         "LOCAL PRACTICE | BOTS | NO RATING"
     };
     let hero = players.iter().find(|p| p.id == *your_id);
-    if touch::enabled() {
+    if explorer::active() || touch::enabled() {
         for mut panel in &mut panels {
             if panel.display != Display::None {
                 panel.display = Display::None;
