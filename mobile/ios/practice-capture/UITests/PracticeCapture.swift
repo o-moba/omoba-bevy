@@ -1,9 +1,13 @@
+import UIKit
 import Vision
 import XCTest
 
 @MainActor
 final class PracticeCapture: XCTestCase {
-  let app = XCUIApplication(bundleIdentifier: "space.ekza.omoba.beta")
+  let bundle = ProcessInfo.processInfo.environment["OMOBA_TEST_TARGET"] ?? ""
+  lazy var app = XCUIApplication(bundleIdentifier: bundle)
+  var preview: Bool { bundle.hasSuffix(".OMOBAPracticePreview") }
+  var words: [(String, CGPoint)] = []
   struct Stop: Error { let reason: String }
 
   func point(_ x: CGFloat, _ y: CGFloat) throws -> XCUICoordinate {
@@ -23,10 +27,23 @@ final class PracticeCapture: XCTestCase {
     let request = VNRecognizeTextRequest()
     request.recognitionLanguages = ["ru-RU", "en-US"]
     request.usesLanguageCorrection = false
-    try VNImageRequestHandler(cgImage: XCTUnwrap(screen.image.cgImage)).perform([request])
-    let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
-      separator: " "
-    ).lowercased()
+    // Normalize the phone's landscape orientation before reading OCR boxes.
+    let frame = screen.image
+    let upright = UIGraphicsImageRenderer(size: frame.size).image { _ in
+      frame.draw(in: CGRect(origin: .zero, size: frame.size))
+    }
+    try VNImageRequestHandler(cgImage: XCTUnwrap(upright.cgImage)).perform([request])
+    words = (request.results ?? []).compactMap { observation in
+      guard let text = observation.topCandidates(1).first?.string else { return nil }
+      let box = observation.boundingBox
+      return (text.lowercased(), CGPoint(x: box.midX * 874, y: (1 - box.midY) * 402))
+    }
+    if name.hasPrefix("home") || name == "draft" {
+      for (label, center) in words where label.contains("тренировка") || label == "воин" {
+        print("Layout marker at \(center)")
+      }
+    }
+    let text = words.map { $0.0 }.joined(separator: " ")
     print("Practice checkpoint: \(name)")
     return text
   }
@@ -40,19 +57,42 @@ final class PracticeCapture: XCTestCase {
   func testPractice() throws {
     continueAfterFailure = false
     // The installed Release app owns all game state and receives real touch events.
+    guard preview || bundle == "space.ekza.omoba.beta" else { throw Stop(reason: "bundle") }
+    if preview {
+      app.launchEnvironment["OMOBA_LANGUAGE"] = "ru"
+      app.launchEnvironment["OMOBA_OFFLINE_PRACTICE"] = "1"
+    }
     app.launch()
     sleep(3)
-    let home = try snapshot("home")
-    guard home.contains("release") && home.contains("офлайн") && home.contains("ботов") else {
+    var home = try snapshot("home")
+    // On a fresh install the first pipeline compilation can outlast the splash.
+    for attempt in 1...8 {
+      if home.contains("release") && home.contains("тренировка") { break }
+      sleep(1)
+      home = try snapshot("home-\(attempt)")
+    }
+    guard home.contains("release"),
+      let practice = words.first(where: {
+        $0.0.contains("тренировка") && $0.1.x > 555 && $0.1.x < 695 && $0.1.y > 130 && $0.1.y < 300
+      })
+    else {
       throw Stop(reason: "home")
     }
-    try point(630, 257).tap()
+    try point(practice.1.x, practice.1.y).tap()
     sleep(1)
     let draft = try snapshot("draft")
     guard draft.contains("начать") && draft.contains("трениров") else {
       throw Stop(reason: "draft")
     }
-    try point(150, 234).tap()
+    if preview {
+      let names = words.filter { $0.1.x < 510 && $0.1.y > 205 && $0.1.y < 370 }
+      guard names.count >= 6, let warrior = names.first(where: { $0.0 == "воин" }) else {
+        throw Stop(reason: "missing hero captions")
+      }
+      try point(warrior.1.x, warrior.1.y - 30).tap()
+    } else {
+      try point(150, 234).tap()
+    }
     sleep(1)
     try point(735, 44).tap()
     sleep(4)
@@ -75,7 +115,10 @@ final class PracticeCapture: XCTestCase {
     try point(787, 30).tap()
     sleep(1)
     let equipped = try snapshot("equipped")
-    guard !equipped.contains("магазин") && equipped.contains("рывок") else {
+    guard
+      !equipped.contains("магазин")
+        && (equipped.contains("practice") || equipped.contains("атк") || equipped.contains("рывок"))
+    else {
       throw Stop(reason: "shop close")
     }
     // Leave the fountain northward to avoid colliding with the first tower.

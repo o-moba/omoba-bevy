@@ -32,13 +32,17 @@ def select_device(devices):
     return phones[0]
 
 
-def check_build(apps):
+def check_build(apps, bundle=APP):
+    preview = bundle != APP
+    if preview and not re.fullmatch(r"(?:[A-Za-z0-9-]+\.){2,}OMOBAPracticePreview", bundle):
+        raise SystemExit("Expected a separate OMOBAPracticePreview bundle.")
+    expected = "1" if preview else "24"
     if not any((a.get("bundleIdentifier"), a.get("version"), a.get("bundleVersion"))
-               == (APP, "0.48.0", "24") for a in apps):
-        raise SystemExit("This test requires the installed production OMOBA 0.48.0 (24).")
+               == (bundle, "0.48.0", expected) for a in apps):
+        raise SystemExit(f"Expected OMOBA 0.48.0 ({expected}) in the requested bundle.")
 
 
-def record(work, folder, device, command):
+def record(work, folder, device, command, bundle):
     movie = folder / "practice.mp4"
     log = folder / "test.log"
     capture = subprocess.Popen([work / "capture", device, movie])
@@ -65,7 +69,7 @@ def record(work, folder, device, command):
                         lines = pending.split("\n")
                         pending = lines.pop()
                         for line in lines:
-                            if "Launch " + APP in line:
+                            if "Launch " + bundle in line:
                                 armed = True
                             if armed and "Setting up automation session" in line:
                                 Path(str(movie) + ".go").touch()
@@ -90,6 +94,17 @@ def record(work, folder, device, command):
     if test.returncode or capture.returncode or not movie.exists():
         raise SystemExit("Incomplete take. Inspect test.log and Practice.xcresult.")
     check(movie)
+    if bundle != APP:
+        # Use full-size rendered pixels to catch square placeholders that
+        # would be invisible to a test of the string stored in game state.
+        frames = work / "combat"
+        frames.mkdir()
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-ss", "35", "-i", movie,
+            "-vf", "fps=1", "-frames:v", "60", frames / "%03d.png",
+        ], check=True)
+        subprocess.run(["xcrun", "swiftc", HERE / "CheckNames.swift", "-o", work / "names"], check=True)
+        subprocess.run([work / "names", *sorted(frames.glob("*.png"))], check=True)
     print(movie)
 
 
@@ -98,10 +113,12 @@ def main():
     parser.add_argument("folder", type=Path, help="New private output directory")
     parser.add_argument("--team", required=True, help="Existing Apple development team ID")
     parser.add_argument("--runner", required=True, help="Separate test runner bundle ID")
+    parser.add_argument("--preview-bundle", help="Installed local Release preview ending in .OMOBAPracticePreview")
     args = parser.parse_args()
+    bundle = args.preview_bundle or APP
     if not re.fullmatch(r"[A-Z0-9]{10}", args.team):
         parser.error("Expected a ten-character development team ID")
-    if not re.fullmatch(r"(?:[A-Za-z0-9-]+\.){2,}[A-Za-z0-9-]+", args.runner) or args.runner.startswith("space.ekza.omoba"):
+    if args.runner == bundle or not re.fullmatch(r"(?:[A-Za-z0-9-]+\.){2,}[A-Za-z0-9-]+", args.runner) or args.runner.startswith("space.ekza.omoba"):
         parser.error("Use a dedicated test runner bundle ID outside the app namespace")
     os.umask(0o077)
     folder = args.folder.resolve()
@@ -109,9 +126,10 @@ def main():
         work = Path(temp)
         phone = select_device(device_info(work, "list", "devices")["devices"])
         udid = phone["hardwareProperties"]["udid"]
-        apps = device_info(work, "device", "info", "apps", "--device", udid, "--bundle-id", APP)
-        check_build(apps["apps"])
-        shutil.copy(HERE / "project.yml", work)
+        apps = device_info(work, "device", "info", "apps", "--device", udid, "--bundle-id", bundle)
+        check_build(apps["apps"], bundle)
+        project = (HERE / "project.yml").read_text().replace("space.ekza.omoba.beta", bundle)
+        (work / "project.yml").write_text(project)
         shutil.copytree(HERE / "UITests", work / "UITests")
         subprocess.run(["xcodegen", "generate"], cwd=work, check=True)
         subprocess.run(["xcrun", "swiftc", HERE / "Capture.swift", "-o", work / "capture"], check=True)
@@ -123,7 +141,7 @@ def main():
             "PRACTICE_TEST_BUNDLE=" + args.runner, "-parallel-testing-enabled", "NO",
             "-only-testing:PracticeCaptureTests/PracticeCapture/testPractice", "test",
         ]
-        record(work, folder, phone["deviceProperties"]["name"], command)
+        record(work, folder, phone["deviceProperties"]["name"], command, bundle)
 
 
 if __name__ == "__main__":

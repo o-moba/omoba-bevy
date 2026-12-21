@@ -21,6 +21,8 @@ schemes:
         PracticeCaptureTests: [test]
     test:
       gatherCoverageData: false
+      environmentVariables:
+        OMOBA_TEST_TARGET: space.ekza.omoba.beta
       targets:
         - name: PracticeCaptureTests
           parallelizable: false
