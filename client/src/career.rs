@@ -429,6 +429,12 @@ impl CareerClient {
         self.open_profile();
     }
 
+    /// Reading the season summary must not focus the rename field.
+    pub(crate) fn open_rating_profile(&mut self) {
+        self.open_profile();
+        self.nickname_focused = false;
+    }
+
     fn close(&mut self) {
         self.web.dismiss();
         self.devices.focused = false;
@@ -531,6 +537,7 @@ struct CareerScroll;
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
     Supporter,
+    WebLeaderboard,
     DevicesOpen,
     DevicesStart,
     DevicesPoll,
@@ -762,6 +769,21 @@ fn actions(
         devices::act(action, &mut career, &identity, &mut device_worker);
         protection::act(action, &mut career, &identity, &mut protection_worker);
         match action {
+            Action::WebLeaderboard => {
+                if career.modal == CareerModal::Profile
+                    && career.view.profile.is_some()
+                    && show_web_leaderboard(cfg!(target_os = "ios"), crate::account_region::bound())
+                {
+                    let result =
+                        omoba_passport::web_account::WebAccountApi::from_env().and_then(|api| {
+                            let link = format!("{}/leaderboard", api.origin.trim_end_matches('/'));
+                            crate::platform::open_external_url(&link)
+                        });
+                    if result.is_err() {
+                        career.form_error = Some(tr("home.leaderboard.error").to_owned());
+                    }
+                }
+            }
             // A build without Supporter has no panel to open.
             Action::Supporter if !crate::account_region::features().supporter => {}
             Action::Supporter => {
@@ -1800,6 +1822,10 @@ fn result_body(
         }
     }
 }
+fn show_web_leaderboard(ios: bool, bound: bool) -> bool {
+    !ios && bound
+}
+
 fn profile_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     label(
         parent,
@@ -1818,6 +1844,14 @@ fn profile_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             "CareerProfileProgress",
         );
         ranked_profile_labels(parent, profile);
+        if show_web_leaderboard(cfg!(target_os = "ios"), crate::account_region::bound()) {
+            button(
+                parent,
+                tr("home.button.leaderboard"),
+                Action::WebLeaderboard,
+                "CareerLeaderboard",
+            );
+        }
     } else {
         label(
             parent,
@@ -3049,6 +3083,14 @@ mod tests {
                 assert_eq!(server_error_text(&view).unwrap(), tr(key));
             }
         }
+    }
+
+    #[test]
+    fn web_leaderboard_requires_a_bound_non_apple_client() {
+        assert!(!show_web_leaderboard(true, true));
+        assert!(!show_web_leaderboard(true, false));
+        assert!(!show_web_leaderboard(false, false));
+        assert!(show_web_leaderboard(false, true));
     }
 
     #[test]

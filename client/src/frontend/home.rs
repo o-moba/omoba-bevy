@@ -29,13 +29,12 @@ pub(crate) struct HomeViews;
 impl Plugin for HomeScreenPlugin {
     fn build(&self, app: &mut App) {
         app.add_ui_action::<HomeAction>()
-            .init_resource::<HomePortal>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
             .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, spawn_home))
             .add_systems(Update, layout_home_chrome.run_if(in_state(AppScreen::Home)))
             .add_systems(
                 Update,
-                (home_actions, leaderboard_actions, refresh_home)
+                (home_actions, refresh_home)
                     .chain()
                     .in_set(HomeViews)
                     .after(UiSet::Dispatch)
@@ -61,7 +60,7 @@ enum HomeAction {
     Card,
     Collection,
     History,
-    Leaderboard,
+    ViewRating,
     Profile,
     Party,
     Help,
@@ -81,47 +80,6 @@ enum HomeAction {
 
 #[derive(Component)]
 struct HomeRoot;
-
-#[derive(Resource)]
-struct HomePortal {
-    origin: Result<String, String>,
-    open: fn(&str) -> Result<(), String>,
-    opened: Option<String>,
-}
-
-impl Default for HomePortal {
-    fn default() -> Self {
-        Self {
-            origin: omoba_passport::web_account::WebAccountApi::from_env().map(|api| api.origin),
-            open: crate::platform::open_external_url,
-            opened: None,
-        }
-    }
-}
-
-fn leaderboard_actions(
-    mut activated: MessageReader<Activated<HomeAction>>,
-    mut portal: ResMut<HomePortal>,
-    mut toasts: MessageWriter<kit::surfaces::ToastRequest>,
-) {
-    for Activated { action, .. } in activated.read() {
-        if *action != HomeAction::Leaderboard {
-            continue;
-        }
-        let result = portal.origin.clone().and_then(|origin| {
-            let link = format!("{}/leaderboard", origin.trim_end_matches('/'));
-            portal.opened = Some(link.clone());
-            (portal.open)(&link)
-        });
-        if let Err(error) = result {
-            warn!("Leaderboard did not open: {error}");
-            toasts.write(kit::surfaces::ToastRequest {
-                kind: kit::surfaces::ToastKind::Warning,
-                text: tr("home.leaderboard.error").to_owned(),
-            });
-        }
-    }
-}
 
 fn rating_line(profile: Option<&shared::career::ProfileSummary>) -> String {
     let Some(profile) = profile else {
@@ -1302,23 +1260,6 @@ fn spawn_home_identity(
                         .entity(account)
                         .insert(kit::controls::icon_button_node(account_side, radius::PILL));
                 });
-            kit::spawn_button(
-                column,
-                Node {
-                    width: Val::Px(PROFILE_CARD_WIDTH),
-                    height: Val::Px(home_control_size(44.0, mobile, fit)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                tr("home.button.leaderboard"),
-                TextStyle::new(TextRole::Button),
-                ButtonKind::Secondary,
-                Some(Icon::NavUsers),
-                HomeAction::Leaderboard,
-                "HomeLeaderboard".into(),
-                (),
-            );
             if let Some(last) = last_match {
                 column
                     .spawn((
@@ -1417,11 +1358,11 @@ fn spawn_home_identity(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            HomeAction::Leaderboard,
-            "HomeLeaderboard",
+            HomeAction::ViewRating,
+            "HomeRatingProfile",
             default(),
         ),
-        AccessibleLabel(tr("home.button.leaderboard").into()),
+        AccessibleLabel(tr("home.profile").into()),
         Name::new("HomeIdentity"),
     ))
     .with_children(|chip| {
@@ -1719,7 +1660,7 @@ fn home_actions(
             HomeAction::Card => next.set(AppScreen::Card),
             HomeAction::Collection => next.set(AppScreen::Collection),
             HomeAction::History => crate::career::open_history_modal(&mut career, &mut requests),
-            HomeAction::Leaderboard => {}
+            HomeAction::ViewRating => career.open_rating_profile(),
             HomeAction::Profile => career.open_profile_modal(),
             HomeAction::Help => {
                 if let Some(help) = help.as_deref_mut() {
@@ -2152,7 +2093,7 @@ mod tests {
         let mut right = 0.0;
         for (id, action) in [
             ("HomeCustomizeCard", HomeAction::Card),
-            ("HomeLeaderboard", HomeAction::Leaderboard),
+            ("HomeRatingProfile", HomeAction::ViewRating),
         ] {
             let entity = harness::press(app.world_mut(), id);
             let node = app.world().get::<Node>(entity).unwrap();
@@ -3062,28 +3003,20 @@ mod tests {
     }
 
     #[test]
-    fn phone_home_updates_placement_and_opens_its_trusted_ladder() {
+    fn phone_home_updates_placement_and_opens_profile_without_editing() {
         if crate::i18n::testing::isolated(
-            "frontend::home::tests::phone_home_updates_placement_and_opens_its_trusted_ladder",
+            "frontend::home::tests::phone_home_updates_placement_and_opens_profile_without_editing",
         ) {
             return;
         }
         use crate::ui::test_id::harness;
-        use kit::surfaces::ToastRequest;
         let mut session = ClientSession::default();
         session.set_state_for_test(ClientConnectionState::Connected);
         let mut app = update_home(
             crate::update::ClientUpdate::for_test(None, || Ok(vec![])),
             session,
         );
-        app.insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Mobile))
-            .insert_resource(HomePortal {
-                origin: Ok("https://portal.example/".into()),
-                open: |_| Ok(()),
-                opened: None,
-            })
-            .add_message::<ToastRequest>()
-            .add_systems(Update, leaderboard_actions.after(UiSet::Dispatch));
+        app.insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Mobile));
         app.world_mut().spawn((
             Window {
                 resolution: (852, 393).into(),
@@ -3147,12 +3080,12 @@ mod tests {
             };
             assert!(label.contains(&expected));
         }
-        harness::press(app.world_mut(), "HomeLeaderboard");
+        harness::press(app.world_mut(), "HomeRatingProfile");
         app.update();
-        assert_eq!(
-            app.world().resource::<HomePortal>().opened.as_deref(),
-            Some("https://portal.example/leaderboard")
-        );
+        let career = app.world().resource::<CareerClient>();
+        assert_eq!(career.modal, crate::career::CareerModal::Profile);
+        assert!(!career.nickname_editor_open());
+        app.world_mut().resource_mut::<CareerClient>().modal = crate::career::CareerModal::Closed;
         // Only the count changes: the render signature must still refresh.
         app.world_mut()
             .resource_mut::<CareerClient>()
@@ -3167,16 +3100,6 @@ mod tests {
             named_text(&mut app, "HomeRating").as_deref(),
             Some("Рейтинг 1199 · Серебро")
         );
-        app.world_mut().resource_mut::<HomePortal>().origin = Err("test unavailable".into());
-        harness::press(app.world_mut(), "HomeLeaderboard");
-        app.update();
-        let sent: Vec<_> = app
-            .world_mut()
-            .resource_mut::<Messages<ToastRequest>>()
-            .drain()
-            .collect();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].text, tr("home.leaderboard.error"));
         {
             let mut career = app.world_mut().resource_mut::<CareerClient>();
             let profile = career.view.profile.as_mut().unwrap();

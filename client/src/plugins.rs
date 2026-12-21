@@ -203,6 +203,7 @@ impl PluginGroup for UiPlugins {
 
 /// [`UiPlugins`] of a build with `features` selling through `providers`.
 fn ui_plugins(features: Features, providers: &[PaymentProvider]) -> PluginGroupBuilder {
+    let features = crate::account_region::client_features(features, cfg!(target_os = "ios"));
     let group = PluginGroupBuilder::start::<UiPlugins>()
         .add(UiKitPlugin)
         .add(crate::connection_profile::ConnectionProfilePlugin)
@@ -247,6 +248,18 @@ mod tests {
 
     fn market_ui(market: Market, features: Features) -> PluginGroupBuilder {
         ui_plugins(features, shared::market::providers_of(market, features))
+    }
+
+    #[test]
+    fn ios_without_an_approved_catalog_has_no_supporter_or_aura_systems() {
+        for market in [Market::Global, Market::Ru, Market::Cn] {
+            let features = crate::account_region::client_features(market.default_features(), true);
+            assert!(!features.supporter);
+            let ui = market_ui(market, features);
+            assert!(!ui.enabled::<SupporterPlugin>());
+            assert!(!ui.enabled::<SupporterStoreKitPlugin>());
+            assert!(ui.enabled::<CareerPlugin>());
+        }
     }
 
     #[test]

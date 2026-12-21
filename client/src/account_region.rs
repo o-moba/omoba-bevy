@@ -164,11 +164,23 @@ pub(crate) fn bound() -> bool {
     !switch_pending() && (cfg!(test) || shared::region::active().is_some())
 }
 
+/// Apply the distribution policy both when plugins are registered and when
+/// a region is bound later. Paid cosmetics require a reviewed Apple catalog.
+pub(crate) fn client_features(
+    mut features: shared::market::Features,
+    ios: bool,
+) -> shared::market::Features {
+    if ios && !crate::supporter::apple_catalog_enabled() {
+        features.supporter = false;
+    }
+    features
+}
+
 /// No regional integration starts before first confirmation or after a pending
 /// switch. In particular, polling a screen cannot construct an Ekza HTTP client.
 pub(crate) fn features() -> shared::market::Features {
     if bound() {
-        shared::region::features()
+        client_features(shared::region::features(), cfg!(target_os = "ios"))
     } else {
         shared::market::Features {
             ekza: false,
