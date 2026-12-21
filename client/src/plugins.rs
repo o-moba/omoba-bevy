@@ -65,7 +65,7 @@ use crate::{
     shop::ShopPlugin,
     social::SocialPlugin,
     sprite::SpriteVisualsPlugin,
-    supporter::SupporterPlugin,
+    supporter::{MatchAuraPlugin, SupporterPlugin},
     supporter_storekit::SupporterStoreKitPlugin,
     team::TeamSelectPlugin,
     team_vision::TeamVisionPlugin,
@@ -203,6 +203,16 @@ impl PluginGroup for UiPlugins {
 
 /// [`UiPlugins`] of a build with `features` selling through `providers`.
 fn ui_plugins(features: Features, providers: &[PaymentProvider]) -> PluginGroupBuilder {
+    ui_plugins_for(features, providers, cfg!(target_os = "ios"))
+}
+
+fn ui_plugins_for(
+    features: Features,
+    providers: &[PaymentProvider],
+    ios: bool,
+) -> PluginGroupBuilder {
+    let match_auras = features.supporter;
+    let features = crate::account_region::client_features(features, ios);
     let group = PluginGroupBuilder::start::<UiPlugins>()
         .add(UiKitPlugin)
         .add(crate::connection_profile::ConnectionProfilePlugin)
@@ -226,8 +236,14 @@ fn ui_plugins(features: Features, providers: &[PaymentProvider]) -> PluginGroupB
         .add(SocialPlugin)
         .add(PartyPlugin)
         .add(CareerPlugin)
+        .add(MatchAuraPlugin)
         .add(SupporterPlugin)
         .add(SupporterStoreKitPlugin);
+    let group = if match_auras {
+        group
+    } else {
+        group.disable::<MatchAuraPlugin>()
+    };
     let group = if features.supporter {
         group
     } else {
@@ -247,6 +263,23 @@ mod tests {
 
     fn market_ui(market: Market, features: Features) -> PluginGroupBuilder {
         ui_plugins(features, shared::market::providers_of(market, features))
+    }
+
+    #[test]
+    fn ios_keeps_match_auras_without_supporter_controls_or_storekit() {
+        for market in [Market::Global, Market::Ru, Market::Cn] {
+            let features = market.default_features();
+            let ui = ui_plugins_for(
+                features,
+                shared::market::providers_of(market, features),
+                true,
+            );
+            assert_eq!(ui.enabled::<MatchAuraPlugin>(), features.supporter);
+            assert!(!crate::account_region::client_features(features, true).supporter);
+            assert!(!ui.enabled::<SupporterPlugin>());
+            assert!(!ui.enabled::<SupporterStoreKitPlugin>());
+            assert!(ui.enabled::<CareerPlugin>());
+        }
     }
 
     #[test]
