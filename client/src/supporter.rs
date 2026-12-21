@@ -98,9 +98,10 @@ pub(crate) fn payment_surface() -> PaymentSurface {
     )
 }
 
-/// Only ship new purchases after the StoreKit catalog has been approved.
-pub(crate) fn apple_catalog_enabled() -> bool {
-    option_env!("OMOBA_IOS_STOREKIT_CATALOG") == Some("approved")
+/// No approved StoreKit catalog ships in this release. Keep the UI and
+/// native bridge off until a reviewed catalog is included in the build.
+pub(crate) const fn apple_catalog_enabled() -> bool {
+    false
 }
 
 /// The purchase surface for a provider list on iOS or another platform.
@@ -2298,14 +2299,7 @@ mod tests {
         let global = Market::Global.payment_providers();
         assert_eq!(payment_surface_for(ru, false), PaymentSurface::Website);
         assert_eq!(payment_surface_for(ru, true), PaymentSurface::None);
-        assert_eq!(
-            payment_surface_for(global, true),
-            if apple_catalog_enabled() {
-                PaymentSurface::StoreKit
-            } else {
-                PaymentSurface::None
-            }
-        );
+        assert_eq!(payment_surface_for(global, true), PaymentSurface::None);
         // Global desktop and Android are unchanged: no in-game purchase link.
         assert_eq!(payment_surface_for(global, false), PaymentSurface::None);
         assert_eq!(payment_surface_for(&[], false), PaymentSurface::None);
