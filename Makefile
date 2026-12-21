@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: compatibility-manifest compatibility-check help server server-dev practice practice-server game game2d start start-release play play-bots bots stop restart verify-task-12 verify-gameplay verify-public-mvp iphone-check iphone iphone-box android-check android android-universal check fmt fmt-check lint check-no-qa test test-scripts test-postgres test-postgres-harness release-check release-all release-publish release-local release-mac release-linux release-android release-ios release-testflight release-ci release-draft release-notes release-dev release-markets release-ru release-ru-preflight release-ru-publish release-ru-verify-downloads showcase demo-video trailer-clips sdk-pin-check
+.PHONY: compatibility-manifest compatibility-check help server server-dev practice practice-server game game2d start start-release play play-bots bots stop restart verify-task-12 verify-gameplay verify-public-mvp iphone-check iphone iphone-box android-check android android-universal rustore rustore-check check fmt fmt-check lint check-no-qa test test-scripts test-postgres test-postgres-harness release-check release-all release-publish release-local release-mac release-linux release-android release-ios release-testflight release-ci release-draft release-notes release-dev release-markets release-ru release-ru-preflight release-ru-publish release-ru-verify-downloads showcase demo-video trailer-clips sdk-pin-check
 
 # ---------------------------------------------------------------------------
 # Match modes (TASK-22)
@@ -55,6 +55,15 @@ check-no-qa: ## Clippy on the client library without the default `qa` feature
 test: ## Rust unit and integration tests (harness excluded; see verify-gameplay)
 	cargo test --workspace --locked --exclude harness
 
+.PHONY: product-health product-release-check
+product-health: ## Check deployed services without player credentials or writes
+	python3 scripts/product_health.py
+
+product-release-check: ## Compare both lobbies with this checkout and require complete rollout
+	@set -eu; manifest=$$(mktemp); trap 'rm -f "$$manifest"' EXIT; \
+	  $(MAKE) --no-print-directory -s compatibility-manifest > "$$manifest"; \
+	  python3 scripts/product_health.py --strict --contract "$$manifest"
+
 test-scripts: ## Python launcher, packaging, asset-gate and iOS tooling tests
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 	python3 -m unittest discover -s mobile/ios -p 'test_*.py'
@@ -96,6 +105,12 @@ iphone-box: ## Build an unsigned physical iPhone package into a timestamped buil
 # an Android SDK (platforms;android-35, build-tools;35.0.0) and NDK r27+ first.
 # ANDROID_HOME/ANDROID_SDK_ROOT and ANDROID_NDK_HOME are picked up automatically;
 # see mobile/README.md for the one-time setup this depends on.
+rustore: ## Build the unsigned RU-only Android release for RuStore (arm64)
+rustore-check: ## Check RuStore toolchain, package and version code without building
+rustore rustore-check:
+	$(if $(strip $(ANDROID_SERVER)),$(error RuStore does not allow ANDROID_SERVER))
+	python3 mobile/android/build.py --channel rustore --unsigned --output "$(ANDROID_OUTPUT)/rustore" $(if $(VERSION_CODE),--version-code "$(VERSION_CODE)") $(if $(filter rustore-check,$@),--check)
+
 android-check: ## Check Android SDK/NDK/Rust target build prerequisites
 	python3 mobile/android/build.py --check
 

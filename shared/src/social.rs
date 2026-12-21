@@ -86,6 +86,9 @@ pub struct BotChatTranslation {
 /// Every field is supplied by the server after admission and audience checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocialEvent {
+    /// Public player reference from the authenticated server profile, never a device key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_profile: Option<String>,
     pub id: u64,
     pub player_id: u64,
     pub nickname: String,
@@ -148,6 +151,32 @@ pub fn normalize_chat_text(raw: &str) -> Result<String, &'static str> {
     Ok(text.to_owned())
 }
 
+/// Stable validation message mapped to a localized status by the client.
+pub const CHAT_CONTENT_REJECTED: &str = "This message contains a link or abusive language.";
+
+/// Basic harassment and link screening before fan-out. Keep this separate from
+/// structural validation so an abusive line can still be submitted as evidence.
+pub fn chat_content_allowed(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let compact: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
+    !["https://", "http://", "www.", "discord.gg/", "t.me/"]
+        .iter()
+        .any(|s| lower.contains(s))
+        && ![
+            "killyourself",
+            "gokillyourself",
+            "убейсебя",
+            "сдохни",
+            "去死",
+            "自杀吧",
+        ]
+        .iter()
+        .any(|s| compact.contains(s))
+        && !lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| matches!(word, "kys" | "retard" | "fuck" | "сука" | "дебил" | "мудак"))
+}
+
 /// IDs never double as URLs, local file paths, mint addresses or proof claims.
 pub fn valid_reaction_id(id: &str) -> bool {
     !id.is_empty()
@@ -174,7 +203,13 @@ pub fn validate_request(request: &SocialRequest) -> Result<(), &'static str> {
     }
     match &request.command {
         SocialCommand::Subscribe => Ok(()),
-        SocialCommand::Chat { text, .. } => normalize_chat_text(text).map(|_| ()),
+        SocialCommand::Chat { text, .. } => {
+            let line = normalize_chat_text(text)?;
+            if !chat_content_allowed(&line) {
+                return Err(CHAT_CONTENT_REJECTED);
+            }
+            Ok(())
+        }
         SocialCommand::Reaction { reaction_id } => {
             if !valid_reaction_id(reaction_id) || reaction(reaction_id).is_none() {
                 Err("This reaction is not in the server catalog.")
@@ -450,6 +485,24 @@ mod tests {
     }
 
     #[test]
+    fn chat_filter_preserves_game_calls_and_rejects_abuse() {
+        for line in ["Kill the tower", "Убей босса", "进攻中路"] {
+            assert!(chat_content_allowed(line));
+        }
+        for line in ["KILL your.self", "сДохни", "去死", "https://example.org"] {
+            assert!(!chat_content_allowed(line));
+            assert!(normalize_chat_text(line).is_ok());
+            assert!(
+                validate_request(&request(SocialCommand::Chat {
+                    channel: SocialChannel::Match,
+                    text: line.into()
+                }))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn chat_preserves_unicode_but_rejects_controls_bidi_and_excess() {
         assert_eq!(
             normalize_chat_text("  Привет 世界 👩‍🚀  ").unwrap(),
@@ -623,6 +676,7 @@ mod tests {
                 channel: SocialChannel::Team,
                 text: "走吧".into(),
             },
+            sender_profile: None,
             bot_chat: None,
         };
         let encoded = serde_json::to_vec(&event).unwrap();
@@ -642,6 +696,7 @@ mod tests {
                 channel: SocialChannel::Match,
                 text: "Удачи!".into(),
             },
+            sender_profile: None,
             bot_chat: Some(BotChatTranslation {
                 en: "Good luck!".into(),
                 zh_hans: "好运！".into(),

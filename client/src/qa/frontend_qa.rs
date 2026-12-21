@@ -628,7 +628,7 @@ fn observe(
                 "HomeParty",
                 "HomeRanked",
                 "HomeBotPractice",
-                "HomeLeaderboard",
+                "HomeRatingProfile",
                 "HomeRating",
             ]
         }
@@ -638,7 +638,7 @@ fn observe(
             "HomeCollection",
             "HomeHistory",
             "HomeParty",
-            "HomeLeaderboard",
+            "HomeRatingProfile",
             "HomeRating",
         ],
         0 if std::env::var("OMOBA_PUBLIC_MVP_QA").as_deref() == Ok("1") => &[
@@ -650,7 +650,6 @@ fn observe(
             "HomeCollection",
             "HomeHistory",
             "HomeParty",
-            "HomeLeaderboard",
         ],
         0 => &[
             "HomePlay",
@@ -659,7 +658,6 @@ fn observe(
             "HomeCollection",
             "HomeHistory",
             "HomeParty",
-            "HomeLeaderboard",
         ],
         1 => &["CardBack", "CardOpenCollection"],
         2 if viewport.y < 600.0 => &["CollectionBack", "AvatarShowcase", "AvatarEquip"],

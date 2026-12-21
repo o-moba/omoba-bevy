@@ -1160,6 +1160,7 @@ fn spawn_online_row(parent: &mut ChildSpawnerCommands, view: &PartyView, player:
 
 #[allow(clippy::too_many_arguments)]
 fn lobby_actions(
+    mut notices: Option<ResMut<Messages<crate::ui::widgets::surfaces::ToastRequest>>>,
     mut activated: MessageReader<Activated<LobbyAction>>,
     mut next: ResMut<NextState<AppScreen>>,
     mut requests: MessageWriter<NetworkCommand>,
@@ -1181,6 +1182,11 @@ fn lobby_actions(
             }
             LobbyAction::Friends => crate::career::open_friends_modal(&mut career, &mut requests),
             LobbyAction::Play(preference) => {
+                if preference == MatchPreference::Ranked
+                    && super::home::explain_ranked_lock(&mut career, notices.as_deref_mut())
+                {
+                    continue;
+                }
                 if party.view.is_leader() {
                     // The launch reaches every member, this client included,
                     // and moves them all to hero select (`crate::party`).

@@ -47,7 +47,7 @@ skill edits need no native rebuild.
 From the game checkout:
 
 ```sh
-python3 .claude/skills/omoba-ui-verification/scripts/capture_offscreen.py \
+python3 .agents/skills/omoba-ui-verification/scripts/capture_offscreen.py \
   --binary "$CARGO_TARGET_DIR/debug/client" \
   --scene remade-result --language ru --legal-version 0-draft \
   --output .agent/ui-proof/remade-result-unique
@@ -84,7 +84,7 @@ keep the matching build evidence.
 For the actual guide → dismiss → returned vote-prompt path:
 
 ```sh
-python3 .claude/skills/omoba-ui-verification/scripts/capture_offscreen.py \
+python3 .agents/skills/omoba-ui-verification/scripts/capture_offscreen.py \
   --binary "$CARGO_TARGET_DIR/debug/client" \
   --scene remake-prompt --guide --language ru --legal-version 0-draft \
   --output .agent/ui-proof/remake-guide-unique
@@ -143,7 +143,7 @@ surfaces need their own targeted acceptance.
 To repeat one long-name Home fixture using the bundled helper:
 
 ```sh
-python3 .claude/skills/omoba-ui-verification/scripts/capture_offscreen.py \
+python3 .agents/skills/omoba-ui-verification/scripts/capture_offscreen.py \
   --binary "$CARGO_TARGET_DIR/debug/client" --scene party-restart \
   --nickname 'WWWWWWWWWWWWWWWWWWWW#1234' --language ru \
   --legal-version 0-draft --output .agent/ui-proof/home-wide-unique

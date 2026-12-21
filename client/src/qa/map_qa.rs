@@ -823,9 +823,22 @@ fn observe(
         qa.settled = 0;
         return;
     }
+    let mut reviewed_groups = BTreeMap::<_, usize>::new();
+    for (_, prop, _) in &scene.props {
+        if prop
+            .active_model
+            .as_deref()
+            .is_some_and(|path| path.starts_with("ekza://map-visuals/"))
+            && let Some(group) = shared::map_creator::GROUPS
+                .iter()
+                .find(|group| group.matches(&prop.key, &prop.archetype))
+        {
+            *reviewed_groups.entry(group.requirement_id).or_default() += 1;
+        }
+    }
     let frame = serde_json::json!({"stage":qa.stage,"file":files[qa.stage],"pixels":qa.pixels.to_array(),"mobile_controls":mobile.enabled,"visual_mode":format!("{:?}",*mode),
         "snapshot_tick":snapshot.meta.snapshot_tick,"server_epoch":snapshot.meta.server_epoch,"match_id":snapshot.meta.match_id,"geometry_id":snapshot.geometry_id,"map_profile":snapshot.map_profile,
-        "structures":structures,"brush":brush,"selected_prop":prop_record,"world_2d":world_2d,"static_props_by_archetype":static_counts,"ready_static_props":ready_static_props,"prop_instances":scene.props.iter().count(),"scene_roots":scene.scenes.iter().count(),"mesh_assets":meshes.len(),"map_visual_cache_counts":cache.counts(),"nodes":nodes});
+        "structures":structures,"brush":brush,"selected_prop":prop_record,"world_2d":world_2d,"static_props_by_archetype":static_counts,"ready_static_props":ready_static_props,"reviewed_groups":reviewed_groups,"prop_instances":scene.props.iter().count(),"scene_roots":scene.scenes.iter().count(),"mesh_assets":meshes.len(),"map_visual_cache_counts":cache.counts(),"nodes":nodes});
     let index = qa.stage;
     qa.frames.push(frame);
     commands

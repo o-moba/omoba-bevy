@@ -174,14 +174,29 @@ pub struct SignedSocialLink {
 /// Lifetime of a [`NativeRecoveryRequest`].
 pub const RECOVERY_REQUEST_SECONDS: u64 = 60;
 
-/// What the game asks about its own account's protection (LR-18).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// User-submitted evidence. Never treat this payload as a verified chat log.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChatReport {
+    pub server_epoch: u64,
+    pub match_id: u64,
+    pub event_id: u64,
+    pub player_id: u64,
+    pub sender: Option<String>,
+    pub nickname: String,
+    pub text: String,
+}
+
+/// Operations authorized by the current device key.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryAction {
     /// Read the account's protection ([`AccountProtection`]).
     Status,
     /// Issue a new set of recovery codes; the unused codes of the old set stop working.
     Rotate,
+    RequestDeletion,
+    ReportChat(Box<ChatReport>),
 }
 
 /// A request of the game's **active** device key about its own account: read
@@ -201,6 +216,20 @@ pub struct NativeRecoveryRequest {
 }
 impl NativeRecoveryRequest {
     pub fn validate(&self, origin: &str, public_key: &str, now: u64) -> Result<(), &'static str> {
+        if let RecoveryAction::ReportChat(report) = &self.action
+            && (report.server_epoch == 0
+                || report.match_id == 0
+                || report.event_id == 0
+                || report
+                    .sender
+                    .as_ref()
+                    .is_some_and(|id| !crate::career::valid_profile_id(id))
+                || report.nickname.len() > 256
+                || crate::social::normalize_chat_text(&report.nickname).is_err()
+                || crate::social::normalize_chat_text(&report.text).is_err())
+        {
+            return Err("Invalid chat report.");
+        }
         if self.origin != origin
             || self.public_key != public_key
             || !lowercase_hex(&self.public_key, 32)
@@ -219,7 +248,7 @@ impl NativeRecoveryRequest {
             &self.public_key,
             &self.nonce,
             self.expires_at,
-            self.action,
+            &self.action,
         ))
         .expect("typed recovery request tuple")
     }
@@ -237,6 +266,11 @@ pub struct SignedNativeRecoveryRequest {
 // No Debug: the reply that issues codes carries them, and they are bearer secrets.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountProtection {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deletion_pending: bool,
+    /// A receipt only. A completed deletion never conveys account access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deletion_completed: bool,
     /// Unused recovery codes of the current set.
     pub recovery_codes_remaining: u32,
     /// Linked website sign-ins by provider (`vk`), never an identifier.
@@ -355,6 +389,10 @@ mod tests {
         let bytes = request.signing_bytes();
         assert!(bytes.starts_with(br#"["omoba.recovery.native.v1","#));
         for changed in [
+            NativeRecoveryRequest {
+                action: RecoveryAction::RequestDeletion,
+                ..request.clone()
+            },
             NativeRecoveryRequest {
                 action: RecoveryAction::Rotate,
                 ..request.clone()

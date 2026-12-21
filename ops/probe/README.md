@@ -1,5 +1,7 @@
 # External probe (LR-17)
 
+For the hourly cross-service checks, the release command and the isolated player journeys, see [product integration checks](../../docs/product-integration.md).
+
 A market's own host cannot report that it is gone. The external probe runs every
 minute on another machine and tells the owner on Telegram when a market's public
 servers stop answering. Host-side alerts (unit failures, disk, backups, stale match

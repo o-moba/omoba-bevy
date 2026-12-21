@@ -207,3 +207,63 @@ clearance and a full rematch. Inspect desktop and mobile framing, minimap
 markers, model footprints and 2D fallback. Run Rust tests and native capture
 verification with real server snapshots; inspect the resulting frames. A native
 touch preview does not establish performance or usability on Android/iOS.
+
+## Browser explorer and reviewed models
+
+Use the portal editor to launch the compiled WebGL client at
+`/game/index.html?mode=explore&target=verdant.map.lantern-green`.
+Drag or use WASD to move the camera, zoom with the wheel or buttons, and
+tap a prop to inspect it. The selector reaches occluded objects. For a
+group, the instance button cycles through its placements. The editor link
+keeps both the requirement and the selected instance. The tour suspends
+the simulation and hides combat input and the HUD.
+
+Global portal practice opts in with `?map=live`. A standalone launch with
+no parameters uses the packaged map. Neither mode passes player credentials
+to the model service. The portal supplies the authored placement snapshot
+and a read-only scene feed. The browser checks geometry ID and compiled
+target order, limits concurrent transfers to two, checks exact length and
+SHA-256, and validates the GLB before loading it from memory. Original
+children stay visible until Bevy can inspect the replacement meshes.
+Visuals never replace navigation, combat or collision data.
+
+The feed refreshes every 30 seconds and on returning to the page. Removing
+a binding restores the built-in version even at the same revision. After
+90 seconds without a valid response the client discards shared models.
+A download or scene load adds to the refresh interval. Only a rendered
+instance receives artist credits. Project approval adds a library entry.
+A separate owner selection activates a specific submission for the map.
+
+Build with `bash scripts/build-web.sh` and import the resulting package
+into the portal. The portal's linked browser test exercises the explorer
+and a concurrent practice session against a disposable Registry database.
+
+### Forest preview
+
+The category selector limits both the object list and picking. With the
+portal's `draft=1` tour link, a saved instance choice takes precedence over
+a group assignment. Built-in variants use packaged Verdant assets from the
+same group category. Community variants require an approved library digest
+for that target. The tour fits each replacement to the existing mesh bounds.
+It retains the original if validation or fitting fails. Shared play ignores
+local assignments.
+
+Healing butterflies are a separate preview layer. Their anchors, wing
+geometry, pattern and hover path come from the game. The preview only changes
+wing colors and cannot issue pickup events or change spawn timing or healing.
+
+### Embedded editor
+
+The browser package advertises `mapEditor: 1`. In the portal, open
+`/creators/map`, select **In-game 3D**, choose **Trees** and tap a tree.
+Switch its model and compare **Draft** with **Shared map**. The same camera
+stays active. An individual placement overrides its group.
+
+Only the embedded explorer (`mode=explore&editor=1`) accepts snapshots
+from its same-origin parent. Object picks return catalog and placement
+identifiers. The game resolves approved assets itself and discards stale
+results when the draft changes. No match command or public write is involved.
+
+After importing this build, run the portal's `test:creator-map` with
+`OMOBA_MAP_EDITOR=1` and `OMOBA_MAP_TEST_MODEL` pointing to
+`client/assets/map-props/calyx-lantern.glb` in the game checkout.

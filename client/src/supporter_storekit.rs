@@ -11,8 +11,9 @@ impl Plugin for SupporterStoreKitPlugin {
             ios::tick
                 .run_if(crate::legal::bound_and_accepted)
                 .run_if(|| {
-                    crate::account_region::payment_providers()
-                        .contains(&shared::market::PaymentProvider::Apple)
+                    crate::supporter::apple_catalog_enabled()
+                        && crate::account_region::payment_providers()
+                            .contains(&shared::market::PaymentProvider::Apple)
                 }),
         );
     }

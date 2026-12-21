@@ -40,13 +40,15 @@
   "home.recovery.idle": "Idle",
   "home.recovery.seat": "{name} · {policy}",
   "home.recovery.team": "Team control ({count})",
-  "home.rating.pending": "Rating · Leaderboard",
+  "home.rating.pending": "Rating pending",
   "home.rating.newcomer": "Rating {rating} · Placement {played}/{total}",
   "home.rating.rated": "Rating {rating} · {tier}",
   "home.ranked.rating": "Ranked\nRating {rating}",
-  "home.button.leaderboard": "Leaderboard",
+  "home.button.leaderboard": "Leaderboard on the web ↗",
   "home.leaderboard.error": "Could not open the leaderboard. Try again.",
   "home.recovery.afk": "You were inactive: AI controls your hero. Move or use a skill to take control again. The AFK mark remains for this match.",
-  "home.ranked.locked": "Ranked locked\nGames {played}/{total}",
+  "home.ranked.locked": "Ranked · ?\n{played}/{total} games",
+  "home.ranked.explain": "Ranked unlocks at {total} public matches. Finish Casual PvP or vs Bots online. Progress: {played}/{total}.",
+  "home.ranked.wait": "Waiting for your profile. Try Ranked again in a moment.",
   "home.ranked.between_seasons": "Ranked\nBetween seasons"
 }

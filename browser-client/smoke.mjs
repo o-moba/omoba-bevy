@@ -17,9 +17,9 @@ const state = () => page.evaluate(() => {
 });
 try {
   await page.goto(url, {waitUntil:'domcontentloaded'});
-  await page.waitForFunction(() => window.__omobaPractice?.omoba_practice_frames?.() > 10, null, {timeout:90000});
+  await page.waitForFunction(() => window.__omobaPractice?.omoba_practice_frames?.() > 10 && window.__omobaPractice.omoba_practice_3d() === 1 && document.querySelector("#loading").hidden, null, {timeout:150000});
   const before = await state();
-  await page.locator('canvas').click({position:{x:640,y:350}});
+  await page.locator('canvas#game').click({position:{x:640,y:350}});
   await page.keyboard.down('ArrowUp');
   await page.waitForTimeout(700);
   await page.keyboard.up('ArrowUp');
@@ -49,7 +49,7 @@ try {
   // Exercise the actual canvas buttons. The top edge of the bottom bar
   // is stable at this viewport, including when the labels fill less space.
   const buttons = await page.evaluate(() => {
-    const { x, y, width, height } = document.querySelector('canvas').getBoundingClientRect();
+    const { x, y, width, height } = document.querySelector('canvas#game').getBoundingClientRect();
     return { first: { x: x + 72, y: y + height - 37 }, viewport: [width, height] };
   });
   await page.mouse.click(buttons.first.x, buttons.first.y, {button:'right'});

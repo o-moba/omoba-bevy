@@ -1,8 +1,13 @@
 //! Browser-local renderer for the real OMOBA practice authority.
 //! No socket, account, identity key, career write, or simulated online session.
 
+mod arena;
+mod explorer;
+mod touch;
+#[path = "../../passport/src/scene_graph.rs"]
+mod weapons;
+
 use bevy::{
-    camera::ScalingMode,
     picking::{events::PointerPress, hover::Hovered, pointer::PointerButton},
     prelude::*,
     ui::Pressed,
@@ -23,15 +28,6 @@ const CLASSES: [HeroClass; 7] = [
     HeroClass::Stormfist,
     HeroClass::Veilstalker,
     HeroClass::Emberveil,
-];
-const SKINS: [&str; 7] = [
-    "mossback-teapot",
-    "neon-axolotl-courier",
-    "origami-storm-heron",
-    "clockwork-turnip-oracle",
-    "void-jelly-astronaut",
-    "cathedral-moth-bellringer",
-    "tidal-typewriter-crab",
 ];
 const GREEN: Color = Color::srgb(0.57, 0.85, 0.48);
 const BLUE: Color = Color::srgb(0.41, 0.65, 0.98);
@@ -100,7 +96,7 @@ impl Practice {
             character: CharacterChoice::Ipfs,
             hero_class: CLASSES[class],
             avatar: None,
-            sprite_character: Some(SKINS[class].into()),
+            sprite_character: None,
             session_id: None,
             passport_ticket: None,
         });
@@ -128,17 +124,10 @@ impl Practice {
         self.request
     }
 }
-#[derive(Resource)]
-struct Art {
-    heroes: Vec<Handle<Image>>,
-    frames: Handle<TextureAtlasLayout>,
-    props: Handle<Image>,
-    prop_frames: Handle<TextureAtlasLayout>,
-}
-#[derive(Component)]
-struct Actor(u64);
 #[derive(Component)]
 struct Hud;
+#[derive(Component)]
+struct DesktopPanel;
 #[derive(Component)]
 struct Skills;
 #[derive(Component)]
@@ -150,6 +139,7 @@ struct PauseButton;
 
 fn main() {
     let mut app = App::new();
+    explorer::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.025, 0.055, 0.045)))
         .insert_resource(Practice::new(1, 1))
         .add_plugins(
@@ -172,134 +162,26 @@ fn main() {
                 }),
         )
         .add_observer(activate_button)
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, arena::setup))
+        .add_systems(Update, (arena::tour_wings, arena::color_wings).chain())
         .add_systems(
             Update,
-            (paint_buttons, input, simulate, actors, draw, hud).chain(),
+            (
+                paint_buttons,
+                input,
+                simulate,
+                arena::render,
+                arena::animate,
+                hud,
+            )
+                .chain(),
         )
         .run();
 }
 
-fn setup(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut atlases: ResMut<Assets<TextureAtlasLayout>>,
-) {
+fn setup(mut commands: Commands) {
     commands.spawn((
-        Camera2d,
-        Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: 70.0,
-            },
-            ..OrthographicProjection::default_2d()
-        }),
-    ));
-    let terrain = assets.load("world2d/terrain-atlas.png");
-    let terrain_frames = atlases.add(TextureAtlasLayout::from_grid(
-        UVec2::splat(128),
-        8,
-        4,
-        None,
-        None,
-    ));
-    let props = assets.load("world2d/props-atlas.png");
-    let art = Art {
-        heroes: SKINS
-            .iter()
-            .map(|skin| assets.load(format!("sprites/{skin}.png")))
-            .collect(),
-        frames: atlases.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(256),
-            8,
-            2,
-            None,
-            None,
-        )),
-        props,
-        prop_frames: terrain_frames.clone(),
-    };
-    let lanes: Vec<_> = [
-        shared::map::Lane::Top,
-        shared::map::Lane::Mid,
-        shared::map::Lane::Bot,
-    ]
-    .map(shared::map::lane_points)
-    .into_iter()
-    .collect();
-    let geometry = shared::map::geometry();
-    let tile = 3.2;
-    let half = geometry.bounds.max[0];
-    let count = (half * 2.0 / tile).ceil() as i32;
-    for y in 0..count {
-        for x in 0..count {
-            let p = Vec2::new(
-                -half + (x as f32 + 0.5) * tile,
-                -half + (y as f32 + 0.5) * tile,
-            );
-            let road = lanes.iter().any(|lane| {
-                lane.windows(2).any(|s| {
-                    segment_distance(p, Vec2::from(s[0]), Vec2::from(s[1]))
-                        < shared::map::LANE_WIDTH * 0.5
-                })
-            });
-            let river = (p.x + p.y).abs() < 7.0;
-            let home = p.distance(Vec2::from(geometry.home)) < 16.0;
-            let away = p.distance(Vec2::from(geometry.away)) < 16.0;
-            let frame = if home {
-                20
-            } else if away {
-                21
-            } else if river && road {
-                17
-            } else if road {
-                6 + ((x + y) as usize % 2)
-            } else if river {
-                8 + ((x + y) as usize % 3)
-            } else {
-                ((x * 13 + y * 7) as usize) % 4
-            };
-            let mut sprite = Sprite::from_atlas_image(
-                terrain.clone(),
-                TextureAtlas {
-                    layout: terrain_frames.clone(),
-                    index: frame,
-                },
-            );
-            sprite.custom_size = Some(Vec2::splat(tile + 0.01));
-            commands.spawn((sprite, Transform::from_xyz(p.x, p.y, -100.0)));
-        }
-    }
-    for (i, obstacle) in shared::navigation::world_navigation()
-        .obstacles()
-        .iter()
-        .enumerate()
-    {
-        let middle = obstacle
-            .vertices
-            .iter()
-            .map(|v| Vec2::from(*v))
-            .sum::<Vec2>()
-            / obstacle.vertices.len() as f32;
-        let tree = obstacle.kind.contains("tree") || obstacle.kind.contains("forest");
-        let mut sprite = Sprite::from_atlas_image(
-            art.props.clone(),
-            TextureAtlas {
-                layout: art.prop_frames.clone(),
-                index: if tree { i % 3 } else { 9 },
-            },
-        );
-        sprite.custom_size = Some(if tree {
-            Vec2::new(7.0, 8.0)
-        } else {
-            Vec2::new(4.5, 3.5)
-        });
-        commands.spawn((
-            sprite,
-            Transform::from_xyz(middle.x, middle.y + 1.0, -20.0 - middle.y * 0.01),
-        ));
-    }
-    commands.insert_resource(art);
-    commands.spawn((
+        DesktopPanel,
         Node {
             position_type: PositionType::Absolute,
             top: px(16),
@@ -321,6 +203,7 @@ fn setup(
         )],
     ));
     commands.spawn((
+        DesktopPanel,
         Node {
             position_type: PositionType::Absolute,
             bottom: px(104),
@@ -342,6 +225,7 @@ fn setup(
     ));
     commands
         .spawn((
+            DesktopPanel,
             Node {
                 position_type: PositionType::Absolute,
                 bottom: px(15),
@@ -420,12 +304,6 @@ fn setup(
         });
 }
 
-fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let ab = b - a;
-    let t = ((p - a).dot(ab) / ab.length_squared().max(0.001)).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
 fn activate_button(
     event: On<PointerPress>,
     mut practice: ResMut<Practice>,
@@ -470,12 +348,17 @@ fn input(
     mouse: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     window: Single<&Window>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
+    if explorer::active() {
+        return;
+    }
+    let touch = touch::take();
+    let tapped = |n: usize| touch.taps & (1u32 << n) != 0;
+    if tapped(6) || keys.just_pressed(KeyCode::Escape) {
         practice.paused = !practice.paused;
     }
-    if keys.just_pressed(KeyCode::KeyN) {
+    if tapped(7) || keys.just_pressed(KeyCode::KeyN) {
         let class = practice.class;
         practice.restart(class);
     }
@@ -489,7 +372,7 @@ fn input(
         KeyCode::Digit7,
     ];
     for (i, key) in class_keys.into_iter().enumerate() {
-        if keys.just_pressed(key) {
+        if tapped(9 + i) || keys.just_pressed(key) {
             practice.restart(i);
         }
     }
@@ -503,12 +386,18 @@ fn input(
     let y = local.hero.y;
     let dash_sequence = local.hero.utility.dash_sequence;
     let speed = common::hero_stats::move_speed(local);
-    if let Some(cursor) = window.cursor_position()
-        && let Ok(aim) = camera.0.viewport_to_world_2d(camera.1, cursor)
+    if touch.enabled && touch.facing != Vec2::ZERO {
+        practice.aim = position + touch.facing.yx() * 10.;
+    } else if let Some(cursor) = touch
+        .target
+        .map(|p| p * window.size())
+        .or_else(|| (!touch.enabled).then(|| window.cursor_position()).flatten())
+        && let Ok(ray) = camera.0.viewport_to_world(camera.1, cursor)
+        && let Some(distance) = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))
     {
-        practice.aim = aim;
+        practice.aim = ray.get_point(distance).xz();
     }
-    if mouse.just_pressed(MouseButton::Right) {
+    if touch.target.is_some() || mouse.just_pressed(MouseButton::Right) {
         let discs: Vec<_> = practice
             .simulation
             .world
@@ -529,10 +418,12 @@ fn input(
             .unwrap_or_default();
     }
     let pressed = |key| if keys.pressed(key) { 1.0 } else { 0.0 };
-    let mut direction = Vec2::new(
-        pressed(KeyCode::ArrowRight) - pressed(KeyCode::ArrowLeft),
-        pressed(KeyCode::ArrowUp) - pressed(KeyCode::ArrowDown),
-    );
+    let mut direction = touch.stick
+        + Vec2::new(
+            pressed(KeyCode::ArrowRight) - pressed(KeyCode::ArrowLeft),
+            pressed(KeyCode::ArrowUp) - pressed(KeyCode::ArrowDown),
+        );
+    direction = direction.yx();
     if direction.length_squared() > 0.0 {
         practice.route.clear();
     } else if let Some(point) = practice.route.first().copied() {
@@ -555,12 +446,13 @@ fn input(
         });
     }
     let round = practice.simulation.match_id;
-    if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::Space) {
+    let attack = touch.attack || tapped(8) || keys.pressed(KeyCode::Space);
+    if mouse.pressed(MouseButton::Left) || attack {
         // Never attack through the DOM/HUD: bottom and top bands own their clicks.
         let on_world = window
             .cursor_position()
             .is_none_or(|p| p.y > 85.0 && p.y < window.height() - 95.0);
-        if (keys.pressed(KeyCode::Space) || on_world)
+        if (attack || on_world)
             && let Some(target) = nearest_target(&practice, position)
         {
             let request_id = practice.next_request();
@@ -576,7 +468,7 @@ fn input(
         .into_iter()
         .enumerate()
     {
-        if keys.just_pressed(key) {
+        if tapped(slot) || keys.just_pressed(key) {
             let request_id = practice.next_request();
             let aim = practice.aim.into();
             practice.send(ClientPacket::CastSkill {
@@ -588,11 +480,15 @@ fn input(
             });
         }
     }
-    for (key, action) in [
+    for (slot, (key, action)) in [
         (KeyCode::KeyF, shared::utility::UtilityAction::Dash),
         (KeyCode::KeyB, shared::utility::UtilityAction::Recall),
-    ] {
-        if keys.just_pressed(key) {
+        (KeyCode::KeyH, shared::utility::UtilityAction::Haste),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if tapped([4, 5, 16][slot]) || keys.just_pressed(key) {
             let request_id = practice.next_request();
             let direction = (practice.aim - position).normalize_or_zero().into();
             practice.send(ClientPacket::Utility {
@@ -667,7 +563,7 @@ fn nearest_target(practice: &Practice, position: Vec2) -> Option<TargetId> {
 }
 
 fn simulate(mut practice: ResMut<Practice>, time: Res<Time>) {
-    if !practice.paused {
+    if !explorer::active() && arena::omoba_practice_3d() == 1 && !practice.paused {
         practice.simulation.advance(time.delta_secs().min(0.05));
     }
     practice.frame = practice.simulation.snapshot();
@@ -680,213 +576,9 @@ fn simulate(mut practice: ResMut<Practice>, time: Res<Time>) {
     }
 }
 
-fn actors(
-    mut commands: Commands,
-    art: Res<Art>,
-    practice: Res<Practice>,
-    time: Res<Time>,
-    mut actors: Query<(Entity, &Actor, &mut Transform, &mut Sprite)>,
-    mut camera: Query<(&mut Transform, &Camera), (With<Camera2d>, Without<Actor>)>,
-) {
-    let ServerPacket::Snapshot {
-        players, your_id, ..
-    } = &practice.frame
-    else {
-        return;
-    };
-    let mut remaining: HashMap<_, _> = players
-        .iter()
-        .filter(|p| p.hp > 0.0)
-        .map(|p| (p.id, p))
-        .collect();
-    for (entity, actor, mut transform, mut sprite) in &mut actors {
-        if let Some(player) = remaining.remove(&actor.0) {
-            update_actor(
-                &mut transform,
-                &mut sprite,
-                player,
-                *your_id,
-                &art,
-                time.elapsed_secs(),
-            );
-        } else {
-            commands.entity(entity).despawn();
-        }
-    }
-    for player in remaining.values() {
-        let mut sprite = Sprite::from_atlas_image(
-            art.heroes[skin_index(player.hero_class)].clone(),
-            TextureAtlas {
-                layout: art.frames.clone(),
-                index: 0,
-            },
-        );
-        let mut transform = Transform::default();
-        update_actor(
-            &mut transform,
-            &mut sprite,
-            player,
-            *your_id,
-            &art,
-            time.elapsed_secs(),
-        );
-        commands.spawn((sprite, transform, Actor(player.id)));
-    }
-    if let Some(p) = players.iter().find(|p| p.id == *your_id) {
-        for (mut transform, camera) in &mut camera {
-            let viewport = camera
-                .logical_viewport_size()
-                .unwrap_or(Vec2::new(1280.0, 720.0));
-            let half = Vec2::new(35.0 * viewport.x / viewport.y.max(1.0), 35.0);
-            let bounds = shared::map::geometry().bounds;
-            let limit_x = (bounds.max[0] - half.x).max(0.0);
-            let limit_y = (bounds.max[1] - half.y).max(0.0);
-            let target = Vec3::new(
-                p.x.clamp(-limit_x, limit_x),
-                (p.z + 4.0).clamp(-limit_y, limit_y),
-                transform.translation.z,
-            );
-            transform.translation = transform.translation.lerp(target, 0.18);
-        }
-    }
-}
-fn skin_index(class: HeroClass) -> usize {
-    CLASSES
-        .iter()
-        .position(|c| *c == class)
-        .unwrap_or(class as usize % SKINS.len())
-}
-fn update_actor(
-    transform: &mut Transform,
-    sprite: &mut Sprite,
-    p: &PlayerState,
-    your_id: u64,
-    art: &Art,
-    elapsed: f32,
-) {
-    let old = transform.translation.truncate();
-    let moving = old.distance(Vec2::new(p.x, p.z)) > 0.005;
-    transform.translation = Vec3::new(p.x, p.z + 1.5, 10.0 - p.z * 0.01);
-    sprite.image = art.heroes[skin_index(p.hero_class)].clone();
-    sprite.custom_size = Some(Vec2::splat(if p.id == your_id { 5.5 } else { 5.0 }));
-    sprite.color = if p.team == Team::Green {
-        Color::WHITE
-    } else {
-        Color::srgb(0.75, 0.83, 1.0)
-    };
-    sprite.flip_x = p.yaw.sin() < 0.0;
-    if let Some(atlas) = &mut sprite.texture_atlas {
-        atlas.index =
-            (if moving { 8 } else { 0 }) + (elapsed * if moving { 12.0 } else { 6.0 }) as usize % 8;
-    }
-}
-
-fn draw(mut gizmos: Gizmos, practice: Res<Practice>, time: Res<Time>) {
-    let ServerPacket::Snapshot {
-        players,
-        your_id,
-        structures,
-        minions,
-        neutrals,
-        projectiles,
-        combat_events,
-        ..
-    } = &practice.frame
-    else {
-        return;
-    };
-    for p in players.iter().filter(|p| p.hp > 0.0) {
-        let pos = Vec2::new(p.x, p.z);
-        let color = if p.team == Team::Green { GREEN } else { BLUE };
-        gizmos.circle_2d(pos, if p.id == *your_id { 1.1 } else { 0.85 }, color);
-        bar(
-            &mut gizmos,
-            pos + Vec2::Y * 4.1,
-            p.hp / p.max_hp,
-            3.6,
-            color,
-        );
-    }
-    for s in structures {
-        let pos = Vec2::new(s.x, s.z);
-        let color = if s.team == Team::Green { GREEN } else { BLUE };
-        let radius = if s.kind == StructureKind::BaseTower {
-            3.2
-        } else {
-            1.5
-        };
-        gizmos.circle_2d(pos, radius, color);
-        gizmos.circle_2d(pos, radius * 0.72, color.with_alpha(0.5));
-        gizmos.rect_2d(pos, Vec2::splat(radius), GOLD);
-        bar(
-            &mut gizmos,
-            pos + Vec2::Y * (radius + 0.9),
-            s.hp / s.max_hp,
-            4.0,
-            color,
-        );
-    }
-    for m in minions {
-        let color = if m.team == Team::Green { GREEN } else { BLUE };
-        let pos = Vec2::new(m.x, m.z);
-        gizmos.circle_2d(pos, 0.65, color);
-        bar(
-            &mut gizmos,
-            pos + Vec2::Y * 1.1,
-            m.hp / m.max_hp,
-            1.4,
-            color,
-        );
-    }
-    for n in neutrals {
-        let pos = Vec2::new(n.x, n.z);
-        gizmos.circle_2d(pos, 1.2, GOLD);
-        bar(&mut gizmos, pos + Vec2::Y * 2.0, n.hp / n.max_hp, 3.0, GOLD);
-    }
-    for p in projectiles {
-        gizmos.circle_2d(
-            Vec2::new(p.x, p.z),
-            0.28,
-            if p.owner_team == Team::Green {
-                GOLD
-            } else {
-                BLUE
-            },
-        );
-    }
-    for event in combat_events.iter().rev().take(24) {
-        gizmos.circle_2d(
-            Vec2::new(event.x, event.z),
-            0.6 + (time.elapsed_secs() * 3.0).fract(),
-            Color::srgba(1.0, 0.58, 0.23, 0.65),
-        );
-    }
-    if let Some(p) = players.iter().find(|p| p.id == *your_id) {
-        let aim = practice.aim;
-        gizmos.circle_2d(aim, 0.5, GOLD.with_alpha(0.7));
-        if let Some(next) = practice.route.first() {
-            gizmos.line_2d(
-                Vec2::new(p.x, p.z),
-                Vec2::from(*next),
-                GREEN.with_alpha(0.3),
-            );
-        }
-    }
-}
-fn bar(gizmos: &mut Gizmos, position: Vec2, fraction: f32, width: f32, color: Color) {
-    gizmos.line_2d(
-        position - Vec2::X * width * 0.5,
-        position + Vec2::X * width * 0.5,
-        Color::srgb(0.04, 0.06, 0.04),
-    );
-    gizmos.line_2d(
-        position - Vec2::X * width * 0.5,
-        position + Vec2::X * width * (fraction.clamp(0.0, 1.0) - 0.5),
-        color,
-    );
-}
 fn hud(
     practice: Res<Practice>,
+    mut panels: Query<&mut Node, With<DesktopPanel>>,
     mut title: Single<&mut Text, With<Hud>>,
     mut skills: Single<&mut Text, (With<Skills>, Without<Hud>)>,
 ) {
@@ -930,6 +622,73 @@ fn hud(
         "LOCAL PRACTICE | BOTS | NO RATING"
     };
     let hero = players.iter().find(|p| p.id == *your_id);
+    if explorer::active() || touch::enabled() {
+        for mut panel in &mut panels {
+            if panel.display != Display::None {
+                panel.display = Display::None;
+            }
+        }
+        let mut values = [0; 32];
+        values[..7].copy_from_slice(&[
+            green,
+            blue,
+            seconds,
+            practice.class as u32,
+            if practice.paused {
+                1
+            } else if matches!(
+                game_state,
+                GameState::Victory {
+                    winner: Team::Green
+                }
+            ) {
+                2
+            } else if matches!(game_state, GameState::Victory { .. }) {
+                3
+            } else {
+                0
+            },
+            0,
+            0,
+        ]);
+        if let Some(hero) = hero {
+            values[5] = hero.hp.ceil() as u32;
+            values[6] = hero.max_hp.ceil() as u32;
+            values[7] = hero.mana as u32;
+            for (i, cd) in hero
+                .skill_cooldown_remaining_secs
+                .iter()
+                .enumerate()
+                .take(4)
+            {
+                values[8 + i] = cd.ceil() as u32;
+            }
+            values[12] = hero.level;
+            values[13] = hero.max_mana as u32;
+            values[14] = hero.utility.dash_remaining_secs.ceil() as u32;
+            values[15] = hero.utility.recall_remaining_secs.ceil() as u32;
+            values[16] = hero.utility.haste_remaining_secs.ceil() as u32;
+            values[17] = hero.gold;
+        }
+        // Map the live positions to the same axes as the 3D camera.
+        let half = shared::map::geometry().bounds.max[0];
+        let axis = |x: f32| ((x / half + 1.) * 500.).clamp(0., 1000.) as u32;
+        for (slot, p) in values[18..]
+            .iter_mut()
+            .zip(players.iter().filter(|p| p.hp > 0.))
+        {
+            let tint = if p.id == *your_id {
+                3
+            } else if p.team == Team::Green {
+                1
+            } else {
+                2
+            };
+            *slot = axis(p.z) | axis(-p.x) << 10 | tint << 20;
+        }
+        touch::publish(values);
+        return;
+    }
     **title = Text::new(format!(
         "OMOBA  /  VERDANT CONFLUENCE       {green}  :  {blue}       {:02}:{:02}\n{state}       {}{}",
         seconds / 60,

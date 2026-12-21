@@ -2,7 +2,7 @@
 
 The browser package is real OMOBA combat, hosted locally in WASM. It reuses the
 authoritative `common::offline::PracticeSession`, shared map/collision/hero kits
-and the shipped Verdant 2D terrain/character art. It is an additive browser
+and the authored Verdant 3D arena, structures and Set 01 rigs. It is an additive browser
 renderer rather than the native client's UDP/account/filesystem stack.
 
 It is explicitly **local practice with bots**. It does not join matchmaking,
@@ -19,16 +19,16 @@ is introduced: this package reuses Bevy 0.20, common and shared. Native shared
 has no Bevy dependency; only its wasm target uses the engine's monotonic clock.
 
 ```sh
-export CARGO_TARGET_DIR=/Volumes/Orico/omoba-build-cache/target-b
 scripts/build-web.sh
 python3 -m http.server 3186 --bind 127.0.0.1 --directory builds/browser-practice
 ```
 
-The default target directory resolves to canonical cache B in the primary
-checkout. Never build another worktree-local cache or run cargo clean.
+The build respects `CARGO_TARGET_DIR` and otherwise uses `target-b` when available
+or `target` in the primary checkout. Only tracked models are packaged. If the
+script reports stale GLBs, move them outside the generated asset directory.
 `builds/browser-practice/BUILD_INFO.json` records mode, version, source commit,
 dirty status, sizes and SHA-256 of every distributed file. The build script
-copies only two map atlases and seven character sheets plus a license notice.
+copies Verdant GLBs, the class models and attribution. The manifest records renderer webgl2-3d.
 Do not confuse a built artifact with deployment, live availability or a complete
 multiplayer browser release.
 
@@ -69,8 +69,9 @@ a route using the same collision/pathfinding map as the native game.
 The same controls and local-practice boundary appear inside the game. Health,
 mana, gold, levels, score and skill cooldowns come from the authority's state.
 Moving/attacking/casting can cancel recall according to normal game rules.
-Closing or reloading the page discards the local match. Touch input and a full
-mobile layout have not been accepted for this artifact.
+Closing or reloading the page discards the local match. On a touchscreen the stick moves the hero and sets the aim. Tap the arena to route to a point, hold Attack, and tap the four ability icons, Dash or Base. Open the menu to change class. The mobile camera follows the hero, and controls use display safe areas.
+
+On iPhone, open /game/index.html in Safari, tap Share, select Add to Home Screen and enable Open as Web App. The icon opens the standalone game with no portal frame. A network connection is needed to fetch the first-party assets. There is no offline cache guarantee or 2D fallback.
 
 ## Browser smoke diagnostics
 

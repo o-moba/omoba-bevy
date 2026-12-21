@@ -2,9 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <link rel="icon" href="data:," />
+  <meta name="theme-color" content="#081421" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="OMOBA" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./handheld/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./handheld/icon-180.png" />
+  <link rel="icon" href="./handheld/icon-192.png" />
+  <link data-trunk rel="copy-dir" href="handheld" />
+  <link rel="stylesheet" href="./handheld/touch.css" />
+  <link rel="stylesheet" href="./handheld/verdant.css" />
   <title>OMOBA · Browser practice</title>
   <link data-trunk rel="rust" href="Cargo.toml" data-bin="omoba-browser" data-wasm-opt="z" />
   <link data-trunk rel="copy-dir" href="static/assets" />
@@ -17,22 +27,73 @@
   </style>
 </head>
 <body>
-  <div id="loading" role="status"><strong>OMOBA</strong><div class="spinner"></div><span>Opening Verdant Confluence</span><small>Real OMOBA combat. A local practice match with bots, without rating or account writes.</small></div>
+  <div id="loading" role="status"><strong>OMOBA</strong><div class="spinner"></div><span>Loading Verdant Confluence · 3D</span><small>Real OMOBA combat. A local practice match with bots, without rating or account writes.</small></div>
   <canvas id="game" tabindex="0" aria-label="OMOBA local bot practice. Arrow keys or right-click to move, Q W E R for skills, Space to attack, F to dash, B to recall, Escape to pause, N to restart."></canvas>
+  <section id="controls" hidden aria-label="Touch controls">
+    <div id="field"></div>
+    <canvas id="radar" width="232" height="232" aria-label="Minimap"></canvas>
+    <div id="vitals"><div id="portrait"><b id="level"></b></div>
+      <div><div id="health"><span></span></div><div id="mana"></div></div>
+    </div>
+    <div id="toolbar">
+      <button id="menu" aria-label="Practice menu"><svg width="19" height="15" viewBox="0 0 19 15" aria-hidden="true"><path d="M0 1h19M0 7.5h19M0 14h19" stroke="currentColor" stroke-width="2"/></svg></button>
+
+      <button id="pause" aria-label="Pause">Ⅱ</button>
+    </div>
+    <div id="score"><b></b><time></time></div>
+    <div id="stick" aria-label="Move"><div></div></div>
+    <div id="actions">
+      <button data-key="0"></button><button data-key="1"></button>
+      <button data-key="2"></button><button data-key="3"></button>
+      <button data-key="5" aria-label="Recall"></button><button data-key="4" aria-label="Dash"></button>
+      <button data-key="16" aria-label="Haste"></button>
+      <button data-key="8" aria-label="Attack"></button>
+    </div>
+    <div id="sheet" hidden><div>
+      <b>OMOBA · BOT PRACTICE</b>
+      <p>Move with the stick or tap the map. Aim with the stick, then tap a skill. Hold Attack to fight.</p>
+      <select id="hero" aria-label="Class for new match"></select>
+      <button id="start">New match</button>
+      <p id="install">iPhone · In Safari, tap Share → Add to Home Screen → Open as Web App.</p>
+      <button id="close">Resume</button> <a href="/">Leave game</a> <a href="./assets/hud/icons.md" target="_blank" rel="noopener">Credits</a>
+    </div></div>
+  </section>
+  <script src="./assets/hud/skills.js"></script>
+  <script src="./handheld/verdant.js"></script>
+  <script src="./handheld/touch.js"></script>
   <script>
+    if(new URLSearchParams(location.search).get("mode")==="explore"){
+      document.querySelector("#loading small").textContent="Explore the map and discover the artists behind it.";
+    }
     const canvas=document.getElementById('game');
     canvas.addEventListener('contextmenu',event=>event.preventDefault());
     canvas.addEventListener('pointerdown',()=>canvas.focus());
+    // Cover startup failures before Trunk can publish its WASM exports.
+    let startupFailed=false;
+    const deadline=setTimeout(()=>failed(),120000);
     window.addEventListener('TrunkApplicationStarted',event=>{
       window.__omobaPractice=event.detail.wasm;
-      document.getElementById('loading').hidden=true;
+      const loading=document.getElementById('loading');
+      function ready(){
+        if(startupFailed) return;
+        if (event.detail.wasm.omoba_practice_frames()<3 || !event.detail.wasm.omoba_practice_3d()) {
+          requestAnimationFrame(ready);return;
+        }
+        clearTimeout(deadline);
+        loading.hidden=true;
+        parent.postMessage({type:'omoba-practice-ready'},location.origin);
+      }
+      requestAnimationFrame(ready);
       canvas.focus();
-      parent.postMessage({type:'omoba-practice-ready'},location.origin);
     });
     const failed=()=>{
+      if(startupFailed) return;
+      startupFailed=true;
+      clearTimeout(deadline);
+      document.querySelector('#loading .spinner').hidden=true;
       const loading=document.getElementById('loading');loading.hidden=false;
       loading.querySelector('span').textContent='The game could not start';
-      loading.querySelector('small').textContent='Reload to try again. Use a desktop browser with WebGL 2 enabled.';
+      loading.querySelector('small').textContent='Reload to try again. Use a browser with WebGL 2 enabled.';
       parent.postMessage({type:'omoba-practice-error'},location.origin);
     };
     window.addEventListener('error',failed);window.addEventListener('unhandledrejection',failed);

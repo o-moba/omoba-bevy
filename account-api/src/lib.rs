@@ -53,7 +53,7 @@ pub const YOOKASSA_MIGRATION: &str = include_str!("../migrations/009_yookassa_su
 pub const LEADERBOARD_MIGRATION: &str = include_str!("../migrations/011_leaderboard.sql");
 pub const REGIONAL_SIGN_IN_MIGRATION: &str = include_str!("../migrations/012_regional_sign_in.sql");
 /// Every portal schema version this build serves, in order.
-pub const PORTAL_SCHEMA: [i32; 14] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15];
+pub const PORTAL_SCHEMA: [i32; 15] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16];
 #[derive(Clone)]
 pub struct Config {
     pub origin: String,
@@ -278,6 +278,7 @@ pub async fn migrate(url: &str) -> std::result::Result<(), String> {
         (13, include_str!("../migrations/013_email_passwords.sql")),
         (14, include_str!("../migrations/014_registration_terms.sql")),
         (15, include_str!("../migrations/015_face_submissions.sql")),
+        (16, include_str!("../migrations/016_player_safety.sql")),
     ] {
         let applied: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM portal.schema_version WHERE version=$1)",

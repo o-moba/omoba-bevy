@@ -12,6 +12,9 @@ pub struct WebAccountApi {
 
 /// Anonymous first-launch lookup, before a regional account or device key exists.
 pub fn discover_region() -> Option<shared::region::RegionId> {
+    if shared::region::rustore_build() {
+        return Some(shared::region::RegionId::Ru);
+    }
     #[derive(Deserialize)]
     struct Suggestion {
         region: Option<shared::region::RegionId>,
@@ -33,8 +36,16 @@ pub fn discover_region() -> Option<shared::region::RegionId> {
     serde_json::from_slice::<Suggestion>(&response).ok()?.region
 }
 
+fn rustore_endpoints(base: &str, origin: &str, insecure_local: bool) -> bool {
+    let ru = shared::region::RegionId::Ru.profile();
+    !insecure_local && base == ru.account_api && origin == ru.portal
+}
+
 impl WebAccountApi {
     pub fn new(base: &str, origin: &str, insecure_local: bool) -> Result<Self, String> {
+        if shared::region::rustore_build() && !rustore_endpoints(base, origin, insecure_local) {
+            return Err("RuStore requires the Russian account service and portal.".into());
+        }
         if insecure_local && loopback_origin(base) != loopback_origin(origin) {
             return Err("A local account rehearsal requires both services on loopback.".into());
         }
@@ -277,6 +288,21 @@ fn trusted_url(raw: &str, insecure: bool) -> Result<Url, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rustore_requires_both_russian_production_origins() {
+        let ru = shared::region::RegionId::Ru.profile();
+        let global = shared::region::RegionId::Global.profile();
+        assert!(rustore_endpoints(ru.account_api, ru.portal, false));
+        assert!(!rustore_endpoints(ru.account_api, global.portal, false));
+        assert!(!rustore_endpoints(global.account_api, ru.portal, false));
+        assert!(!rustore_endpoints(ru.account_api, ru.portal, true));
+        assert!(!rustore_endpoints(
+            ru.account_api,
+            "https://omoba.ru.example",
+            false
+        ));
+    }
     #[test]
     fn native_login_refuses_a_foreign_account_region_and_supports_legacy_replies() {
         let expected = shared::region::RegionId::from_market(shared::market::MARKET)

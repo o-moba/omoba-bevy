@@ -59,15 +59,31 @@ profile merge and no discovery by submitting credentials to both regional backen
 ## RuStore Android build
 
 ```sh
-python3 mobile/android/build.py --channel rustore --version-code 1 --unsigned
+make rustore-check
+make rustore
 ```
 
-This channel uses the production Russian market, lobby and account portal.
-The Android application ID is the existing Russian ID `space.ekza.omoba.ru`.
-Sign the resulting `omoba-rustore-unsigned.apk` with the distribution key for
-that listing. Use a version code greater than the last uploaded build.
-The same command with `--check` reports the local toolchain.
-The build rejects a different market, a dev contour or a lobby override.
+The arm64 release APK is written to
+`target/mobile/android/rustore/omoba-rustore-unsigned.apk`. The build uses
+`--channel rustore`, compiles without QA and sets the application metadata
+`space.ekza.omoba.channel=rustore`. The package remains `space.ekza.omoba.ru`.
+The default version code follows the workspace release version. For a rebuild,
+use `make rustore VERSION_CODE=480010` with a code higher than the last upload.
+Sign with the existing distribution key for this listing and verify the signature
+before uploading. These targets never sign or publish the APK.
+
+The channel binds RU before reading saved region switches and skips GeoIP
+regardless of VPN location. Only the production Russian Account API and portal
+are accepted. The game validates the lobby and match worker ports and checks
+resolved UDP destinations against the production RU address. If the address or
+arena port range changes, update `client/src/session_config.rs` and its tests
+before moving traffic. Unknown destinations fail closed. A different market,
+dev contour or lobby override is rejected. Ekza and supporter payments are off.
+
+Verify on a device with and without a foreign VPN. Check that no region picker
+or Google button appears, that enrollment opens only `https://omoba.ru`, and
+that a match connects to the Russian lobby and worker. A VPN that replaces DNS
+answers with proxy addresses can prevent a connection. Never retry on Global.
 
 After the first acceptance of the Russian documents, the game offers VK ID
 and email when the Russian Account API and portal advertise those options.

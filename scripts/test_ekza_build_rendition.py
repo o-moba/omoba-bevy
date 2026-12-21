@@ -184,6 +184,23 @@ class BuildRenditionContract(unittest.TestCase):
         ekza_publish.validate_omoba_profile(data)  # the same rule the game enforces
         self.assertEqual([p.name for p in self.output.iterdir()], [result["sha256"] + ".glb"])
 
+    def test_avatar_rotations_preserve_published_rounding(self) -> None:
+        # Cancellation distinguishes the original left-to-right sum from
+        # the compensated float summation used by newer Python versions.
+        q = (0.5, 2.0 ** -30, -0.5, 0.0)
+        self.assertEqual(retarget.qdot(q, (0.5, 2.0 ** -30, 0.5, 0.0)), 0.0)
+
+    @unittest.skipUnless(os.environ.get("OMOBA_CHERRY_VRM"), "requires the original Cherry v2 VRM")
+    def test_cherry_studio_source_matches_the_wildspark_binding(self) -> None:
+        from prepare_cherry_skin import SOURCE as cherry_source
+
+        source = Path(os.environ["OMOBA_CHERRY_VRM"])
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), cherry_source)
+        code, result, stdout = run(source, self.output)
+        self.assertEqual(code, 0, stdout)
+        pin = ROOT / "assets-src/skins/wildspark-cherry/rendition.sha256"
+        self.assertEqual(result["sha256"], pin.read_text().strip())
+
     def test_repeated_build_is_idempotent(self) -> None:
         first = run(SOURCE, self.output)[1]
         second = run(SOURCE, self.output)[1]

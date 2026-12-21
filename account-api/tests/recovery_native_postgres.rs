@@ -402,3 +402,133 @@ async fn the_restricted_portal_role_serves_in_game_codes() {
         (7, 2)
     );
 }
+
+#[tokio::test]
+#[ignore = "requires isolated owner OMOBA_PORTAL_TEST_DATABASE_URL"]
+async fn player_safety_is_scoped_authenticated_and_idempotent() {
+    let app = app().await;
+    let key = random_key();
+    let profile = app
+        .career
+        .authenticate(&public(&key), "Safety")
+        .await
+        .unwrap();
+    let stranger = random_key();
+    let target = app
+        .career
+        .authenticate(&public(&stranger), "Other")
+        .await
+        .unwrap();
+    let report = RecoveryAction::ReportChat(Box::new(ChatReport {
+        server_epoch: 12,
+        match_id: 42,
+        event_id: 7,
+        player_id: 1,
+        sender: Some(target.profile_id.clone()),
+        nickname: "Other".into(),
+        text: "Reported test line".into(),
+    }));
+    for action in [RecoveryAction::RequestDeletion, report] {
+        let forgery = sign(&stranger, request(&key, action.clone()));
+        assert!(devices::native_recovery(&app, &forgery).await.is_err());
+        let body = signed(&key, action.clone());
+        let receipt = devices::native_recovery(&app, &body).await.unwrap();
+        assert!(protection(&receipt).deletion_pending);
+        assert!(devices::native_recovery(&app, &body).await.is_err());
+        devices::native_recovery(&app, &signed(&key, action))
+            .await
+            .unwrap();
+    }
+    let other = devices::native_recovery(&app, &signed(&stranger, RecoveryAction::Status))
+        .await
+        .unwrap();
+    assert!(!protection(&other).deletion_pending);
+    let reports: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM portal.chat_reports WHERE reporter=$1 AND reviewed_at IS NULL",
+    )
+    .bind(&profile.profile_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(reports, 1);
+    assert!(
+        app.career
+            .key_is_active(&public(&key), &profile.profile_id)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires isolated owner OMOBA_PORTAL_TEST_DATABASE_URL"]
+async fn a_signed_erasure_receipt_never_restores_a_revoked_key() {
+    let app = app().await;
+    let key = random_key();
+    let profile = app
+        .career
+        .authenticate(&public(&key), "Receipt")
+        .await
+        .unwrap();
+    let owner = &profile.profile_id;
+    let stranger = random_key();
+    // Match the timestamp binding in the operator transaction. A key revoked
+    // earlier than that transaction must not see the receipt.
+    sqlx::query("UPDATE career_keys SET revoked_at=clock_timestamp() WHERE profile_id=$1")
+        .bind(owner)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(
+        devices::native_recovery(&app, &signed(&key, RecoveryAction::Status))
+            .await
+            .is_err()
+    );
+    sqlx::query(
+        "INSERT INTO portal.audit_events(profile_id,event,created_at)
+        SELECT profile_id,'deletion_completed',revoked_at FROM career_keys WHERE public_key=$1",
+    )
+    .bind(public(&key))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let forged = sign(&stranger, request(&key, RecoveryAction::Status));
+    assert!(devices::native_recovery(&app, &forged).await.is_err());
+    let body = signed(&key, RecoveryAction::Status);
+    let receipt = devices::native_recovery(&app, &body).await.unwrap();
+    assert_eq!(
+        receipt,
+        json!({"deletion_completed":true,"recovery_codes_remaining":0,
+        "active_devices":0,"linked_sign_ins":[]})
+    );
+    assert!(protection(&receipt).deletion_completed);
+    assert!(devices::native_recovery(&app, &body).await.is_err());
+    for action in [RecoveryAction::Rotate, RecoveryAction::RequestDeletion] {
+        assert!(
+            devices::native_recovery(&app, &signed(&key, action))
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        !app.career
+            .key_is_active(&public(&key), owner)
+            .await
+            .unwrap()
+    );
+    assert!(
+        app.career
+            .authenticate(&public(&key), "Return")
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM portal.audit_events WHERE profile_id=$1")
+        .bind(owner)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(
+        devices::native_recovery(&app, &signed(&key, RecoveryAction::Status))
+            .await
+            .is_err()
+    );
+}

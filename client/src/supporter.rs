@@ -98,10 +98,16 @@ pub(crate) fn payment_surface() -> PaymentSurface {
     )
 }
 
+/// No approved StoreKit catalog ships in this release. Keep the UI and
+/// native bridge off until a reviewed catalog is included in the build.
+pub(crate) const fn apple_catalog_enabled() -> bool {
+    false
+}
+
 /// The purchase surface for a provider list on iOS or another platform.
 pub(crate) fn payment_surface_for(providers: &[PaymentProvider], ios: bool) -> PaymentSurface {
     if ios {
-        if sells(providers, PaymentProvider::Apple) {
+        if apple_catalog_enabled() && sells(providers, PaymentProvider::Apple) {
             PaymentSurface::StoreKit
         } else {
             PaymentSurface::None
@@ -577,10 +583,8 @@ impl Plugin for SupporterPlugin {
             .init_resource::<SupporterPlatformState>()
             .init_resource::<PurchaseOffer>()
             .init_resource::<SupporterWebsite>()
-            .init_resource::<AuraRegistry>()
             .add_message::<SupporterPlatformAction>()
             .add_ui_action::<Action>()
-            .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (actions, keyboard_close)
@@ -594,7 +598,18 @@ impl Plugin for SupporterPlugin {
                 (render_panel, sync_preview)
                     .chain()
                     .after(InputContextSet::Modal),
-            )
+            );
+    }
+}
+
+/// Match cosmetics come only from the authoritative snapshot. A client can
+/// display them without installing previews, equipment or checkout controls.
+pub(crate) struct MatchAuraPlugin;
+
+impl Plugin for MatchAuraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<AuraRegistry>()
+            .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (
@@ -620,13 +635,19 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut flat: ResMut<Assets<ColorMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    panel: Option<Res<SupporterUiState>>,
 ) {
-    let image = images.add(Image::new_target_texture(
-        320,
-        224,
-        TextureFormat::Rgba8Unorm,
-        Some(TextureFormat::Rgba8UnormSrgb),
-    ));
+    let previews = panel.is_some() && (!cfg!(target_os = "ios") || apple_catalog_enabled());
+    let image = if previews {
+        images.add(Image::new_target_texture(
+            320,
+            224,
+            TextureFormat::Rgba8Unorm,
+            Some(TextureFormat::Rgba8UnormSrgb),
+        ))
+    } else {
+        Handle::default()
+    };
     let glow = images.add(glow_texture(false));
     let body_glow = images.add(glow_texture_with_falloff(false, 1.5));
     let star = images.add(glow_texture(true));
@@ -702,6 +723,10 @@ fn setup(
         }),
         preview: image.clone(),
     };
+    commands.insert_resource(aura);
+    if !previews {
+        return;
+    }
     commands.spawn((
         Camera3d::default(),
         Camera {
@@ -741,7 +766,6 @@ fn setup(
             PreviewObject,
         ));
     }
-    commands.insert_resource(aura);
 }
 
 fn spawn_aura(
@@ -917,14 +941,16 @@ fn shimmer_prisms(
     time: Res<Time>,
     assets: Res<AuraAssets>,
     registry: Res<AuraRegistry>,
-    state: Res<SupporterUiState>,
+    state: Option<Res<SupporterUiState>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut flat: ResMut<Assets<ColorMaterial>>,
 ) {
     let seconds = time.elapsed_secs_f64();
     for style in [AuraStyle::PrismI, AuraStyle::PrismII, AuraStyle::PrismIII] {
         let worn = registry.0.values().any(|(_, worn, _)| *worn == style)
-            || (state.open && state.selected == style);
+            || state
+                .as_ref()
+                .is_some_and(|s| s.open && s.selected == style);
         if worn {
             paint(
                 &assets,
@@ -1180,7 +1206,8 @@ fn actions(
                 }));
             }
             Action::Purchase
-                if platform.available
+                if offer.surface == PaymentSurface::StoreKit
+                    && platform.available
                     && platform.price_label.is_some()
                     && !platform.busy
                     && purchase_allowed(&career) =>
@@ -1500,11 +1527,13 @@ fn render_panel(
                                 );
                             });
                     });
-                panel.spawn((
-                    Text::new(tr("supporter.notice")),
-                    ui::text(if compact { 10. } else { 12. }),
-                    TextColor(ui::MUTED),
-                ));
+                if offer.surface != PaymentSurface::None {
+                    panel.spawn((
+                        Text::new(tr("supporter.notice")),
+                        ui::text(if compact { 10. } else { 12. }),
+                        TextColor(ui::MUTED),
+                    ));
+                }
                 if let Some(error) = platform
                     .message
                     .as_ref()
@@ -1550,7 +1579,7 @@ fn render_panel(
                                 Action::Restore,
                                 !platform.busy,
                             );
-                        } else {
+                        } else if offer.surface != PaymentSurface::None {
                             row.spawn((
                                 Text::new(tr("supporter.purchase.unconfigured")),
                                 ui::text(if compact { 10. } else { 12. }),
@@ -2290,7 +2319,7 @@ mod tests {
         let global = Market::Global.payment_providers();
         assert_eq!(payment_surface_for(ru, false), PaymentSurface::Website);
         assert_eq!(payment_surface_for(ru, true), PaymentSurface::None);
-        assert_eq!(payment_surface_for(global, true), PaymentSurface::StoreKit);
+        assert_eq!(payment_surface_for(global, true), PaymentSurface::None);
         // Global desktop and Android are unchanged: no in-game purchase link.
         assert_eq!(payment_surface_for(global, false), PaymentSurface::None);
         assert_eq!(payment_surface_for(&[], false), PaymentSurface::None);
@@ -2464,6 +2493,36 @@ mod tests {
         assert!(harness::find(world, "SupporterWebsite").is_none());
         assert!(harness::find(world, "SupporterAura-prism_iii").is_some());
         harness::press(world, "SupporterRefresh");
+    }
+
+    #[test]
+    fn match_aura_plugin_runs_without_any_store_or_preview_resources() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Time>()
+            .init_resource::<crate::maps::MapLayout>()
+            .insert_resource(PlayerVisualMode::Models3d)
+            .add_plugins(MatchAuraPlugin);
+        let local = app
+            .world_mut()
+            .spawn((Player, NetworkSupporterAura(Some(AuraStyle::PrismI))))
+            .id();
+        let remote = app
+            .world_mut()
+            .spawn((RemotePlayer, NetworkSupporterAura(Some(AuraStyle::Solar))))
+            .id();
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        assert!(!world.contains_resource::<SupporterUiState>());
+        assert!(!world.contains_resource::<PurchaseOffer>());
+        assert_eq!(world.query::<&PreviewCamera>().iter(world).count(), 0);
+        let registry = &world.resource::<AuraRegistry>().0;
+        assert_eq!(registry[&local].1, AuraStyle::PrismI);
+        assert_eq!(registry[&remote].1, AuraStyle::Solar);
     }
 
     /// Other players' tier auras render within the element budget (the Prism

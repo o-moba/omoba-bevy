@@ -64,6 +64,7 @@ pub(crate) struct ProtectionState {
     pub message: Option<String>,
     /// The next press replaces a set that still has unused codes.
     pub confirm_replace: bool,
+    pub confirm_delete: bool,
 }
 
 /// How often the Home card was declined (the region folder's [`PROMPT_FILE`]).
@@ -156,11 +157,9 @@ pub(crate) fn home_card(career: &CareerClient, prompt: Option<&ProtectPrompt>) -
         return false;
     };
     prompt.record.due(profile)
-        && career
-            .protection
-            .status
-            .as_ref()
-            .is_some_and(|status| !status.protected())
+        && career.protection.status.as_ref().is_some_and(|status| {
+            !status.protected() && !status.deletion_completed && !status.deletion_pending
+        })
 }
 
 type Reply = Result<AccountProtection, String>;
@@ -189,12 +188,12 @@ fn launch(
     let (tx, rx) = mpsc::sync_channel(1);
     #[cfg(test)]
     if let Some(fake) = worker.fake {
-        let _ = tx.send(fake(action));
+        let _ = tx.send(fake(action.clone()));
         worker.pending = Some((action, Mutex::new(rx)));
         return Ok(());
     }
     let api = DeviceAccountApi::from_env()?;
-    let proof = identity.sign_recovery_request(action, api.origin(), now_secs())?;
+    let proof = identity.sign_recovery_request(action.clone(), api.origin(), now_secs())?;
     worker.pending = Some((action, Mutex::new(rx)));
     std::thread::spawn(move || {
         let _ = tx.send(api.recovery(&proof));
@@ -209,7 +208,7 @@ fn start(
 ) {
     let state = &mut career.protection;
     state.wanted = false;
-    match launch(worker, identity, action) {
+    match launch(worker, identity, action.clone()) {
         Ok(()) => {
             state.busy = true;
             if action == RecoveryAction::Rotate {
@@ -222,7 +221,11 @@ fn start(
 fn finish(career: &mut CareerClient, worker: &mut Worker, action: RecoveryAction, reply: Reply) {
     let state = &mut career.protection;
     state.busy = false;
-    match (action, reply) {
+    if action == RecoveryAction::RequestDeletion {
+        state.confirm_delete = false;
+        state.message = None;
+    }
+    match (&action, reply) {
         (_, Ok(mut status)) => {
             let codes = std::mem::take(&mut status.recovery_codes);
             if action == RecoveryAction::Rotate {
@@ -239,7 +242,7 @@ fn finish(career: &mut CareerClient, worker: &mut Worker, action: RecoveryAction
             state.error = Some(error);
             worker.retry_at = Some(Instant::now() + RETRY);
         }
-        (RecoveryAction::Rotate, Err(error)) => {
+        (_, Err(error)) => {
             state.confirm_replace = false;
             state.message = Some(error);
         }
@@ -255,11 +258,42 @@ pub(super) fn act(
 ) {
     match action {
         Action::ProtectOpen => career.open_protect_modal(),
-        Action::ProtectRotate if !career.protection.busy => {
+        Action::DeleteStart
+            if career.modal == CareerModal::Protect
+                && !career.protection.busy
+                && career.protection.codes.is_empty()
+                && career
+                    .protection
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| !s.deletion_pending && !s.deletion_completed) =>
+        {
+            career.protection.confirm_replace = false;
+            career.protection.confirm_delete = true;
+            career.protection.message = None;
+        }
+        Action::DeleteCancel => career.protection.confirm_delete = false,
+        Action::DeleteConfirm
+            if career.modal == CareerModal::Protect
+                && !career.protection.busy
+                && career.protection.confirm_delete
+                && career
+                    .protection
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| !s.deletion_pending && !s.deletion_completed) =>
+        {
+            career.protection.confirm_delete = false;
+            start(career, worker, identity, RecoveryAction::RequestDeletion);
+        }
+        Action::ProtectRotate if !career.protection.busy && !career.protection.confirm_delete => {
             let Some(status) = career.protection.status.as_ref() else {
                 career.protection.wanted = true;
                 return;
             };
+            if status.deletion_completed || status.deletion_pending {
+                return;
+            }
             if status.recovery_codes_remaining > 0 && !career.protection.confirm_replace {
                 career.protection.confirm_replace = true;
                 return;
@@ -278,7 +312,7 @@ pub(super) fn poll(
     prompt: Option<Res<ProtectPrompt>>,
 ) {
     if let Some((action, receiver)) = worker.pending.as_ref() {
-        let action = *action;
+        let action = action.clone();
         let reply = match receiver.lock().ok().map(|rx| rx.try_recv()) {
             Some(Ok(reply)) => reply,
             Some(Err(mpsc::TryRecvError::Disconnected)) => Err(tr("protect.error.stopped").into()),
@@ -307,7 +341,11 @@ pub(super) fn poll(
     // a minute); the key must be registered: a profile exists only after the
     // server's sign-in.
     let fresh = state.status.is_some() && worker.answered_at.is_some_and(|at| at.elapsed() < FRESH);
-    if fresh || career.view.profile.is_none() || identity.public_key().is_err() {
+    // Erasure prevents game sign-in. Let the player explicitly open Protect
+    // to check the signed receipt even without a live game profile.
+    let check_receipt = state.wanted && career.modal == CareerModal::Protect;
+    if fresh || (career.view.profile.is_none() && !check_receipt) || identity.public_key().is_err()
+    {
         if state.wanted {
             career.protection.wanted = false;
         }
@@ -321,11 +359,24 @@ pub(super) fn profile_line(state: &ProtectionState) -> String {
     match &state.status {
         None if state.busy => tr("protect.status.checking").to_owned(),
         None => tr("protect.profile.unknown").to_owned(),
+        Some(status) if status.deletion_completed => tr("protect.delete.completed").to_owned(),
+        Some(status) if status.deletion_pending => tr("protect.delete.pending").to_owned(),
         Some(status) if !status.protected() => tr("protect.profile.unprotected").to_owned(),
         Some(status) => {
             let mut parts = Vec::new();
-            if !status.linked_sign_ins.is_empty() {
+            if status
+                .linked_sign_ins
+                .iter()
+                .any(|provider| provider == "vk")
+            {
                 parts.push(tr("protect.profile.vk").to_owned());
+            }
+            if status
+                .linked_sign_ins
+                .iter()
+                .any(|provider| provider != "vk")
+            {
+                parts.push(tr("protect.profile.linked").to_owned());
             }
             if status.recovery_codes_remaining > 0 {
                 parts.push(trf(
@@ -349,6 +400,73 @@ fn grouped(code: &str) -> String {
 
 pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     let state = &career.protection;
+    if let Some(status) = &state.status {
+        if status.deletion_completed {
+            label(
+                parent,
+                tr("protect.delete.completed"),
+                20.,
+                ui::JADE,
+                "DeleteCompleted",
+            );
+            return;
+        }
+        if status.deletion_pending {
+            label(
+                parent,
+                tr("protect.delete.pending"),
+                18.,
+                ui::GOLD,
+                "DeletePending",
+            );
+            label(
+                parent,
+                tr("protect.delete.check"),
+                16.,
+                ui::IVORY,
+                "DeleteCheck",
+            );
+            if let Some(error) = &state.error {
+                label(
+                    parent,
+                    trf("protect.status.unavailable", &[("error", error)]),
+                    15.,
+                    ui::GOLD,
+                    "DeleteRefreshError",
+                );
+            }
+            return;
+        }
+    }
+    if state.confirm_delete {
+        label(
+            parent,
+            tr("protect.delete.title"),
+            24.,
+            ui::GOLD,
+            "DeleteTitle",
+        );
+        label(
+            parent,
+            tr("protect.delete.warning"),
+            16.,
+            ui::IVORY,
+            "DeleteWarning",
+        );
+        button(
+            parent,
+            tr("protect.delete.cancel"),
+            Action::DeleteCancel,
+            "DeleteCancel",
+        );
+        button(
+            parent,
+            tr("protect.delete.confirm"),
+            Action::DeleteConfirm,
+            "DeleteConfirm",
+        );
+        return;
+    }
     let vk = vk_offered();
     label(parent, tr("protect.title"), 26., ui::GOLD, "ProtectTitle");
     label(
@@ -466,6 +584,14 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
         ui::MUTED,
         "ProtectRecoverHint",
     );
+    if state.status.is_some() && !state.busy && state.codes.is_empty() {
+        button(
+            parent,
+            tr("protect.delete.title"),
+            Action::DeleteStart,
+            "DeleteStart",
+        );
+    }
 }
 
 #[cfg(test)]
@@ -554,6 +680,8 @@ mod tests {
     fn unprotected(action: RecoveryAction) -> Reply {
         let rotate = action == RecoveryAction::Rotate;
         Ok(AccountProtection {
+            deletion_pending: action == RecoveryAction::RequestDeletion,
+            deletion_completed: false,
             recovery_codes_remaining: if rotate { 8 } else { 0 },
             linked_sign_ins: Vec::new(),
             active_devices: 1,
@@ -664,6 +792,62 @@ mod tests {
         assert!(harness::find(app.world_mut(), "ProtectRotate").is_none());
         app.world_mut().resource_mut::<CareerClient>().close();
         assert!(state(&app).codes.is_empty());
+    }
+
+    #[test]
+    fn deletion_needs_confirmation_and_never_claims_erasure() {
+        use crate::ui::test_id::harness;
+        let mut app = flow_app(unprotected);
+        app.insert_resource(crate::ui::UiPlatform(UiProfile::Mobile));
+        set_profile(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .open_protect_modal();
+        for _ in 0..4 {
+            app.update();
+        }
+        for name in ["DeleteStart", "DeleteCancel", "DeleteStart"] {
+            harness::press(app.world_mut(), name);
+            app.update();
+            app.update();
+            assert!(!pending(&app));
+            assert!(!state(&app).status.unwrap().deletion_pending);
+        }
+        harness::press(app.world_mut(), "DeleteConfirm");
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(state(&app).status.unwrap().deletion_pending);
+        assert!(harness::find(app.world_mut(), "DeleteStart").is_none());
+        assert_eq!(
+            text(&mut app, "DeletePending").as_deref(),
+            Some(tr("protect.delete.pending"))
+        );
+    }
+
+    #[test]
+    fn a_device_without_a_live_profile_can_read_its_completion_receipt() {
+        use crate::ui::test_id::harness;
+        let mut app = flow_app(|action| {
+            assert_eq!(action, RecoveryAction::Status);
+            Ok(AccountProtection {
+                deletion_completed: true,
+                ..Default::default()
+            })
+        });
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .open_protect_modal();
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(
+            text(&mut app, "DeleteCompleted").as_deref(),
+            Some(tr("protect.delete.completed"))
+        );
+        for name in ["DeleteStart", "ProtectRotate", "ProtectVk", "DeletePending"] {
+            assert!(harness::find(app.world_mut(), name).is_none());
+        }
     }
 
     #[test]

@@ -1401,7 +1401,7 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
-## [0.49.0] - 2026-12-20
+## [0.49.0] - 2026-12-21
 
 - Save a favorite hero from Home. Practice, direct play and draft share
   17 portraits and role filters. Changing your match pick leaves your
@@ -1417,7 +1417,18 @@ All notable changes are recorded here. The canonical version is
 - Keep imported Studio animation clips alongside the standard game slots.
   The approved Cherry rendition is restricted to Wildspark and still
   requires catalog availability and access. No unlock is included.
+- Block chat for the current match. Reporting, persistent blocks and
+  account deletion requests depend on regional services and account state.
+- Load reviewed Verdant scenery against the authored map while keeping
+  collisions in place. Studio skin bindings survive changes to display names.
+- Try touch controls and standalone 3D practice in the separate browser
+  client. The map editor can preview forests and select objects in 3D.
+- Keep iOS profile navigation native and display authorized match auras
+  without opening checkout. The separate RuStore build uses Russian
+  services. The GitHub APK is the standard Android playtest build.
 - Find player guides and art contribution instructions in the README.
+  Maintainers can check regional availability and the release contract
+  with the new product health tools.
 
 ## [0.48.0] - 2026-12-19
 
