@@ -106,6 +106,7 @@ pub fn setup(
             let handle = assets.load(format!("verdant/{id}.glb#Scene0"));
             let scale = shared::map::WORLD_SCALE;
             commands.spawn((
+                explorer::Scenery(id),
                 WorldAssetRoot(handle.clone()),
                 Transform::from_scale(Vec3::new(scale, 1., scale)),
             ));
@@ -204,11 +205,17 @@ pub fn render(
     };
     let mut poses = HashMap::new();
     let me = players.iter().find(|p| p.id == *your_id);
-    if let Some(hero) = me {
+    let exploring = explorer::active();
+    if exploring {
+        let (focus, distance, mark) = explorer::view();
+        **camera =
+            Transform::from_translation(focus + OFFSET * distance).looking_at(focus, Vec3::Y);
+        circle(&mut gizmos, pos(mark.x, mark.z, 0.25), 1.35, GOLD);
+    } else if let Some(hero) = me {
         let target = pos(hero.x, hero.z, 0.) + OFFSET;
         camera.translation = camera.translation.lerp(target, 0.22);
     }
-    for p in players.iter().filter(|p| p.hp > 0.) {
+    for p in players.iter().filter(|_| !exploring).filter(|p| p.hp > 0.) {
         let mine = p.id == *your_id;
         let origin = pos(p.x, p.z, 0.04);
         let c = if mine {
@@ -254,9 +261,11 @@ pub fn render(
                 sequence: 0,
             },
         );
-        bar(&mut gizmos, origin + Vec3::Y * 6.4, s.hp / s.max_hp, 3.5, c);
+        if !exploring {
+            bar(&mut gizmos, origin + Vec3::Y * 6.4, s.hp / s.max_hp, 3.5, c);
+        }
     }
-    for m in minions.iter().filter(|m| m.hp > 0.) {
+    for m in minions.iter().filter(|_| !exploring).filter(|m| m.hp > 0.) {
         let origin = pos(m.x, m.z, 0.7);
         poses.insert(
             (2, m.id),
@@ -277,7 +286,7 @@ pub fn render(
             if m.team == Team::Green { GREEN } else { BLUE },
         );
     }
-    for n in neutrals.iter().filter(|n| n.hp > 0.) {
+    for n in neutrals.iter().filter(|_| !exploring).filter(|n| n.hp > 0.) {
         let scale = if n.camp_type.is_boss() { 2.9 } else { 1.42 };
         let origin = pos(n.x, n.z, 0.7 * scale);
         poses.insert(
@@ -366,6 +375,12 @@ pub fn render(
             entity.insert(WorldAssetRoot(handle.clone()));
         } else if key.0 == 1 {
             entity.insert(WorldAssetRoot(art.tower[p.tint].clone()));
+            if let Some(target) = shared::map_creator::targets().iter().skip(1).find(|t| {
+                (t.position[0] - p.position.x).abs() < 0.01
+                    && (t.position[1] - p.position.z).abs() < 0.01
+            }) {
+                entity.insert(explorer::Site::new(&target.requirement_id));
+            }
         } else {
             entity.insert((
                 Mesh3d(if key.0 == 4 {
@@ -404,7 +419,7 @@ pub fn render(
             }
         }
     }
-    if !art.models.is_empty()
+    if (exploring || !art.models.is_empty())
         && art
             .scenery
             .iter()

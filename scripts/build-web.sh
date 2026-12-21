@@ -64,7 +64,7 @@ import hashlib,json,re,subprocess
 root=Path('builds/browser-practice')
 files=sorted(p for p in root.rglob('*') if p.is_file() and p.name!='BUILD_INFO.json')
 version=re.search(r'(?m)^version = "([^"]+)"',Path('Cargo.toml').read_text()).group(1)
-info={'entry':'index.html','renderer':'webgl2-3d','mode':'local-practice','version':version,
+info={'entry':'index.html','renderer':'webgl2-3d','mapExplorer':1,'mode':'local-practice','version':version,
  'commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
  'dirty':bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip()),
  'sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},

@@ -14,6 +14,7 @@
   <link rel="icon" href="./handheld/icon-192.png" />
   <link data-trunk rel="copy-dir" href="handheld" />
   <link rel="stylesheet" href="./handheld/touch.css" />
+  <link rel="stylesheet" href="./handheld/verdant.css" />
   <title>OMOBA · Browser practice</title>
   <link data-trunk rel="rust" href="Cargo.toml" data-bin="omoba-browser" data-wasm-opt="z" />
   <link data-trunk rel="copy-dir" href="static/assets" />
@@ -58,8 +59,12 @@
     </div></div>
   </section>
   <script src="./assets/hud/skills.js"></script>
+  <script src="./handheld/verdant.js"></script>
   <script src="./handheld/touch.js"></script>
   <script>
+    if(new URLSearchParams(location.search).get("mode")==="explore"){
+      document.querySelector("#loading small").textContent="Explore the map and discover the artists behind it.";
+    }
     const canvas=document.getElementById('game');
     canvas.addEventListener('contextmenu',event=>event.preventDefault());
     canvas.addEventListener('pointerdown',()=>canvas.focus());

@@ -1,0 +1,146 @@
+#tour {
+  --edge: max(18px, env(safe-area-inset-left), env(safe-area-inset-right));
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  color: #f4f5e8;
+  font: 500 14px/1.5 system-ui, sans-serif;
+}
+#tour :is(button, select, a) {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#tour :is(button, select, a):focus-visible {
+  outline: 3px solid #a6f4d8;
+}
+#tour header,
+#tour aside,
+#tour nav {
+  background: linear-gradient(115deg, #0b2025fa, #10282af5);
+  border: 1px solid #f1dcab52;
+  box-shadow: 0 8px 32px #00131740;
+  border-radius: 16px;
+  pointer-events: auto;
+}
+#tour header {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  left: var(--edge);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+}
+#tour header a {
+  font-size: 22px;
+  text-decoration: none;
+}
+#tour header b {
+  letter-spacing: 0.04em;
+}
+#tour small {
+  display: block;
+  font-size: 11px;
+  color: #9fddc6;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+#tour aside {
+  position: absolute;
+  right: var(--edge);
+  bottom: max(18px, env(safe-area-inset-bottom));
+  max-height: calc(100% - 36px);
+  overflow: auto;
+  width: min(312px, 40vw);
+  padding: 19px;
+  overflow-wrap: anywhere;
+}
+#tour h2 {
+  margin: 4px 0 0;
+  font-size: 21px;
+  line-height: 1.14;
+  color: #ffe3a7;
+}
+#tour p {
+  margin: 10px 0;
+  color: #d5e1df;
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+#tour aside a {
+  color: #9ce7cf;
+  display: block;
+  margin-top: 10px;
+}
+#tour select {
+  width: 100%;
+  margin: 14px 0 0;
+  padding: 8px;
+  background: #203e3f;
+  border: 1px solid #789085;
+  border-radius: 8px;
+}
+#tour nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: var(--edge);
+}
+#tour button {
+  border: 0;
+  background: #ffffff0d;
+  padding: 8px 13px;
+  min-height: 40px;
+  min-width: 40px;
+  border-radius: 10px;
+}
+#tour button:hover {
+  background: #47998260;
+}
+#tour [hidden] {
+  display: none;
+}
+#tour .guide {
+  position: absolute;
+  bottom: 82px;
+  left: var(--edge);
+  padding: 5px 11px;
+  background: #061617cc;
+  border-radius: 10px;
+  font-size: 12px;
+}
+@media (max-width: 650px) {
+  #tour aside {
+    left: var(--edge);
+    width: auto;
+    max-height: 38%;
+    padding: 14px;
+  }
+  #tour nav {
+    bottom: calc(38% + 32px);
+  }
+  #tour .guide {
+    display: none;
+  }
+}
+@media (max-height: 490px) {
+  #tour aside {
+    width: min(280px, 39%);
+    left: auto;
+    max-height: calc(100% - 24px);
+    bottom: 12px;
+    padding: 14px;
+  }
+  #tour nav {
+    bottom: 12px;
+  }
+  #tour .guide {
+    display: none;
+  }
+}

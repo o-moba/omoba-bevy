@@ -207,3 +207,33 @@ clearance and a full rematch. Inspect desktop and mobile framing, minimap
 markers, model footprints and 2D fallback. Run Rust tests and native capture
 verification with real server snapshots; inspect the resulting frames. A native
 touch preview does not establish performance or usability on Android/iOS.
+
+## Browser explorer and reviewed models
+
+Use the portal editor to launch the compiled WebGL client at
+`/game/index.html?mode=explore&target=verdant.map.lantern-green`.
+Drag or use WASD to move the camera, zoom with the wheel or buttons, and
+tap a prop to inspect it. The selector reaches occluded objects. For a
+group, the instance button cycles through its placements. The editor link
+keeps both the requirement and the selected instance. The tour suspends
+the simulation and hides combat input and the HUD.
+
+Global portal practice opts in with `?map=live`. A standalone launch with
+no parameters uses the packaged map. Neither mode passes player credentials
+to the model service. The portal supplies the authored placement snapshot
+and a read-only scene feed. The browser checks geometry ID and compiled
+target order, limits concurrent transfers to two, checks exact length and
+SHA-256, and validates the GLB before loading it from memory. Original
+children stay visible until Bevy can inspect the replacement meshes.
+Visuals never replace navigation, combat or collision data.
+
+The feed refreshes every 30 seconds and on returning to the page. Removing
+a binding restores the built-in version even at the same revision. After
+90 seconds without a valid response the client discards shared models.
+A download or scene load adds to the refresh interval. Only a rendered
+instance receives artist credits. Project approval adds a library entry.
+A separate owner selection activates a specific submission for the map.
+
+Build with `bash scripts/build-web.sh` and import the resulting package
+into the portal. The portal's linked browser test exercises the explorer
+and a concurrent practice session against a disposable Registry database.
