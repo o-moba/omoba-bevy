@@ -635,8 +635,9 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut flat: ResMut<Assets<ColorMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    panel: Option<Res<SupporterUiState>>,
 ) {
-    let previews = !cfg!(target_os = "ios") || apple_catalog_enabled();
+    let previews = panel.is_some() && (!cfg!(target_os = "ios") || apple_catalog_enabled());
     let image = if previews {
         images.add(Image::new_target_texture(
             320,
@@ -940,14 +941,16 @@ fn shimmer_prisms(
     time: Res<Time>,
     assets: Res<AuraAssets>,
     registry: Res<AuraRegistry>,
-    state: Res<SupporterUiState>,
+    state: Option<Res<SupporterUiState>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut flat: ResMut<Assets<ColorMaterial>>,
 ) {
     let seconds = time.elapsed_secs_f64();
     for style in [AuraStyle::PrismI, AuraStyle::PrismII, AuraStyle::PrismIII] {
         let worn = registry.0.values().any(|(_, worn, _)| *worn == style)
-            || (state.open && state.selected == style);
+            || state
+                .as_ref()
+                .is_some_and(|s| s.open && s.selected == style);
         if worn {
             paint(
                 &assets,
@@ -2490,6 +2493,36 @@ mod tests {
         assert!(harness::find(world, "SupporterWebsite").is_none());
         assert!(harness::find(world, "SupporterAura-prism_iii").is_some());
         harness::press(world, "SupporterRefresh");
+    }
+
+    #[test]
+    fn match_aura_plugin_runs_without_any_store_or_preview_resources() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Time>()
+            .init_resource::<crate::maps::MapLayout>()
+            .insert_resource(PlayerVisualMode::Models3d)
+            .add_plugins(MatchAuraPlugin);
+        let local = app
+            .world_mut()
+            .spawn((Player, NetworkSupporterAura(Some(AuraStyle::PrismI))))
+            .id();
+        let remote = app
+            .world_mut()
+            .spawn((RemotePlayer, NetworkSupporterAura(Some(AuraStyle::Solar))))
+            .id();
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        assert!(!world.contains_resource::<SupporterUiState>());
+        assert!(!world.contains_resource::<PurchaseOffer>());
+        assert_eq!(world.query::<&PreviewCamera>().iter(world).count(), 0);
+        let registry = &world.resource::<AuraRegistry>().0;
+        assert_eq!(registry[&local].1, AuraStyle::PrismI);
+        assert_eq!(registry[&remote].1, AuraStyle::Solar);
     }
 
     /// Other players' tier auras render within the element budget (the Prism
