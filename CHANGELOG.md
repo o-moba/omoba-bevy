@@ -1401,6 +1401,35 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
+## [0.49.0] - 2026-12-21
+
+- Save a favorite hero from Home. Practice, direct play and draft share
+  17 portraits and role filters. Changing your match pick leaves your
+  favorite and custom profile artwork intact.
+- Preview seven expressions and remember a look for each hero on this
+  device. Reduced motion pauses animated faces. The results screen offers
+  a shortcut to make the hero you just played your favorite.
+- On compatible updated servers, casual groups with at least two human
+  players get 15 seconds after picks to adjust their loadout. Solo practice
+  starts without this extra wait. Ranked keeps its own pick rules.
+- Read mobile nameplates more easily in a crowd. Gold marks your health,
+  green marks allies and red marks enemies. Mana stays blue.
+- Keep imported Studio animation clips alongside the standard game slots.
+  The approved Cherry rendition is restricted to Wildspark and still
+  requires catalog availability and access. No unlock is included.
+- Block chat for the current match. Reporting, persistent blocks and
+  account deletion requests depend on regional services and account state.
+- Load reviewed Verdant scenery against the authored map while keeping
+  collisions in place. Studio skin bindings survive changes to display names.
+- Try touch controls and standalone 3D practice in the separate browser
+  client. The map editor can preview forests and select objects in 3D.
+- Keep iOS profile navigation native and display authorized match auras
+  without opening checkout. The separate RuStore build uses Russian
+  services. The GitHub APK is the standard Android playtest build.
+- Find player guides and art contribution instructions in the README.
+  Maintainers can check regional availability and the release contract
+  with the new product health tools.
+
 ## [0.48.0] - 2026-12-19
 
 - Choose one of seven animated masks in Avatars → Face. The selection

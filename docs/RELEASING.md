@@ -177,10 +177,13 @@ for the owner.
 
 ## Turnkey release
 
-1. Merge the release PR to `main` with CI green (`make check` locally first, and
-   `make sdk-pin-check SDK_BRANCH=main` so the pinned SDK commit is on SDK `main`).
-2. Bump `Cargo.toml` version, move `CHANGELOG.md` `[Unreleased]` entries into
-   `## [x.y.z] - date`, update `docs/features.md`, commit to `main`.
+Follow the [playtest checklist](../.agents/skills/omoba-release/SKILL.md) through public download verification.
+
+1. Prepare the version bump, lockfile, README, dated changelog and feature
+   inventory together in a release PR. Review the exact changes since the
+   previous release before moving any entries from `[Unreleased]`.
+2. Run `make check` and `make sdk-pin-check SDK_BRANCH=main`. Merge with
+   required CI green and verify the merged source before tagging.
 3. Optional: choose the lobby clients use. Either pass
    `RELEASE_SERVER=host:port` to the make targets, set the repository
    variable `OMOBA_RELEASE_SERVER` for CI, or leave it empty (the public lobby).
