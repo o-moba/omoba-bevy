@@ -139,7 +139,7 @@ impl GameService {
         if contour.is_some() || region != Some(shared::region::RegionId::Ru) {
             return false;
         }
-        let production = host.eq_ignore_ascii_case("lobby.omoba.ru")
+        let production = host.eq_ignore_ascii_case(r"lobby.omoba.ru")
             || host
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.to_canonical() == std::net::IpAddr::V4(RU_HOST));
@@ -249,7 +249,7 @@ mod tests {
         let lobby = GameService::Lobby;
         let worker = GameService::Worker;
         let ip = RU_HOST.to_string();
-        for host in ["lobby.omoba.ru", &ip, "::ffff:212.113.117.105"] {
+        for host in [r"lobby.omoba.ru", &ip, "::ffff:212.113.117.105"] {
             assert!(lobby.allows_rustore(None, Some(Ru), host, 4000));
             assert!(!lobby.allows_rustore(None, Some(Ru), host, 41000));
             for port in [41000, 41015] {
@@ -261,9 +261,9 @@ mod tests {
         }
         for (service, port) in [(lobby, 4000), (worker, 41000)] {
             for host in [
-                "lobby.dev.omoba.ru",
+                r"lobby.dev.omoba.ru",
                 "other.omoba.ru",
-                "lobby.omoba.ru.example",
+                r"lobby.omoba.ru.example",
                 "::ffff:77.246.105.57",
                 "203.0.113.1",
                 "127.0.0.1",
