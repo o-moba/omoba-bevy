@@ -110,13 +110,19 @@ pub(crate) fn choose(saved: Option<&Selection>, legacy: &[RegionId]) -> Option<R
     })
 }
 pub(crate) fn install() {
+    install_with(selectable(), shared::region::bind);
+}
+
+fn install_with(selectable: bool, bind: impl FnOnce(RegionId) -> Result<(), &'static str>) {
+    // A locked install ignores pending switches without rewriting the saved account.
+    if !selectable {
+        if let Err(error) = bind(RegionId::Ru) {
+            eprintln!("Account region: {error}");
+        }
+        return;
+    }
     let file = path();
     let saved = file.as_deref().and_then(read);
-    let locked = if !selectable() {
-        Some(RegionId::Ru)
-    } else {
-        None
-    };
     let legacy: Vec<_> = if cfg!(test) || file.as_deref().is_some_and(Path::exists) {
         vec![]
     } else {
@@ -135,11 +141,10 @@ pub(crate) fn install() {
             addr.parse::<std::net::SocketAddr>()
                 .is_ok_and(|a| a.ip().is_loopback())
         });
-    if let Some(region) = locked
-        .or_else(|| choose(saved.as_ref(), &legacy))
-        .or_else(|| local.then_some(RegionId::Global))
+    if let Some(region) =
+        choose(saved.as_ref(), &legacy).or_else(|| local.then_some(RegionId::Global))
     {
-        if let Err(error) = shared::region::bind(region) {
+        if let Err(error) = bind(region) {
             eprintln!("Account region: {error}");
         }
         if saved.as_ref().is_some_and(|s| s.pending.is_some()) {
@@ -181,6 +186,9 @@ pub(crate) fn payment_providers() -> &'static [shared::market::PaymentProvider] 
 }
 
 pub(crate) fn request_switch(region: RegionId) -> Result<(), String> {
+    if !selectable() && region != RegionId::Ru {
+        return Err("This build requires the Russian account region.".into());
+    }
     let Some(active) = shared::region::active() else {
         return bind_initial(region);
     };
@@ -222,6 +230,9 @@ pub(crate) fn override_directory(
     }
 }
 pub(crate) fn bind_initial(region: RegionId) -> Result<(), String> {
+    if !selectable() && region != RegionId::Ru {
+        return Err("This build requires the Russian account region.".into());
+    }
     if let Some(active) = shared::region::active() {
         return if active.id == region {
             Ok(())
@@ -351,6 +362,15 @@ mod tests {
         std::fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(read(&path), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn locked_build_binds_ru_without_processing_saved_switches() {
+        let mut bound = None;
+        install_with(false, |region| {
+            bound = Some(region);
+            Ok(())
+        });
+        assert_eq!(bound, Some(RegionId::Ru));
     }
     #[test]
     fn account_region_wins_over_legacy_addresses_and_ambiguous_accounts_require_choice() {

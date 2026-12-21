@@ -6,7 +6,7 @@
 //!   Account API this build talks to (`OMOBA_ACCOUNT_API_URL`,
 //!   `omoba_passport::release_catalog`). It is read at boot and again after a
 //!   mismatch, and only the entries of this build's channel count
-//!   ([`release_channel`], `direct` now). A build without an Account API never
+//!   ([`release_channel`]). A build without an Account API never
 //!   asks and never offers an update banner; a mismatch still says what to do.
 //! - Required or not is the compatibility check's verdict
 //!   (`ClientSession::compatibility_verdict`): the server's release and its
@@ -43,11 +43,13 @@ const CATALOG_PLATFORMS: &[(&str, &str)] = &[
 /// A mismatch reads the catalog again at most this often.
 const MISMATCH_REFRESH: Duration = Duration::from_secs(60);
 
-/// This build's release channel: the only place that names it (LR-68 rules,
-/// `docs/plans/launch-readiness.md` section 7). Every build is `direct` until
-/// LR-68 makes the channel a runtime value.
+/// Store builds must not offer updates from the direct Android channel.
 fn release_channel() -> &'static str {
-    release_catalog::DIRECT
+    if shared::region::rustore_build() {
+        "rustore"
+    } else {
+        release_catalog::DIRECT
+    }
 }
 
 /// A build whose updates come from a store: the iPhone build (App Store,
@@ -125,6 +127,11 @@ fn update_link(
     notice_url: Option<&str>,
     package_url: Option<&str>,
 ) -> Option<String> {
+    if shared::region::rustore_build() {
+        return catalog_page
+            .filter(|url| *url == "https://www.rustore.ru/catalog/app/space.ekza.omoba.ru")
+            .map(str::to_owned);
+    }
     if store {
         return catalog_page.map(str::to_owned);
     }

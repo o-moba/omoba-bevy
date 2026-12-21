@@ -127,6 +127,29 @@ pub(crate) enum GameService {
 }
 
 impl GameService {
+    // Keep in sync with ops/vps/ru/omoba-lobby-ru.service and nftables-omoba.conf.
+    // Both user-facing names and the resolved socket destination pass this check.
+    fn allows_rustore(
+        self,
+        contour: Option<&str>,
+        region: Option<shared::region::RegionId>,
+        host: &str,
+        port: u16,
+    ) -> bool {
+        if contour.is_some() || region != Some(shared::region::RegionId::Ru) {
+            return false;
+        }
+        let production = host.eq_ignore_ascii_case("lobby.omoba.ru")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.to_canonical() == std::net::IpAddr::V4(RU_HOST));
+        production
+            && match self {
+                Self::Lobby => port == 4000,
+                Self::Worker => (41000..=41015).contains(&port),
+            }
+    }
+
     pub(crate) fn allows(
         self,
         contour: Option<&str>,
@@ -135,6 +158,9 @@ impl GameService {
         port: u16,
     ) -> bool {
         let host = host.trim_end_matches('.');
+        if shared::region::rustore_build() {
+            return self.allows_rustore(contour, region, host, port);
+        }
         let shared_ip = host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.to_canonical() == std::net::IpAddr::V4(RU_HOST));
@@ -216,6 +242,39 @@ pub fn is_stale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rustore_pins_lobby_and_worker_destinations() {
+        use shared::region::RegionId::{Global, Ru};
+        let lobby = GameService::Lobby;
+        let worker = GameService::Worker;
+        let ip = RU_HOST.to_string();
+        for host in ["lobby.omoba.ru", &ip, "::ffff:212.113.117.105"] {
+            assert!(lobby.allows_rustore(None, Some(Ru), host, 4000));
+            assert!(!lobby.allows_rustore(None, Some(Ru), host, 41000));
+            for port in [41000, 41015] {
+                assert!(worker.allows_rustore(None, Some(Ru), host, port));
+            }
+            for port in [4000, 4100, 40999, 41016, 41100] {
+                assert!(!worker.allows_rustore(None, Some(Ru), host, port));
+            }
+        }
+        for (service, port) in [(lobby, 4000), (worker, 41000)] {
+            for host in [
+                "lobby.dev.omoba.ru",
+                "other.omoba.ru",
+                "lobby.omoba.ru.example",
+                "::ffff:77.246.105.57",
+                "203.0.113.1",
+                "127.0.0.1",
+            ] {
+                assert!(!service.allows_rustore(None, Some(Ru), host, port));
+            }
+            assert!(!service.allows_rustore(Some("dev"), Some(Ru), &ip, port));
+            assert!(!service.allows_rustore(None, Some(Global), &ip, port));
+            assert!(!service.allows_rustore(None, None, &ip, port));
+        }
+    }
     #[test]
     fn account_region_refuses_known_foreign_lobbies_and_worker_redirects() {
         use shared::region::RegionId;

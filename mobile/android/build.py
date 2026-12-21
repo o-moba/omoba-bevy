@@ -60,9 +60,14 @@ def identity_for(contour: str = "prod", market: str = "global") -> tuple[str, st
 
 
 def manifest_for(template: str, version: str, version_code: int, contour: str = "prod",
-                 market: str = "global") -> str:
+                 market: str = "global", channel: str = "direct") -> str:
     """The manifest of one app: the version, and the contour's (or market's) package and label."""
-    package, label = identity_for(contour, market)
+    package, label = identity_for(contour, distribution_market(contour, None, market, channel))
+    if channel == "rustore":
+        if template.count("</application>") != 1:
+            raise RuntimeError("Cannot mark the RuStore application in AndroidManifest.xml")
+        template = template.replace("</application>",
+                                    '<meta-data android:name="space.ekza.omoba.channel" android:value="rustore" />\n    </application>')
     for needle in ("__VERSION__", 'android:versionCode="1"', PRODUCTION_PACKAGE, PRODUCTION_LABEL):
         if needle not in template:
             raise RuntimeError(f"AndroidManifest.xml no longer contains {needle}")
@@ -160,19 +165,30 @@ def main():
     parser.add_argument("--market", choices=tuple(MARKETS),
                         help="global (default) or a market's own app, e.g. ru (space.ekza.omoba.ru)")
     parser.add_argument("--channel", choices=("direct", "rustore"), default="direct",
-                        help="RuStore builds use the locked Russian production market")
-    parser.add_argument("--version-code", type=int, default=1)
+                        help="RuStore builds an unsigned release locked to Russian production")
+    parser.add_argument("--version-code", type=int)
     parser.add_argument("--universal", action="store_true",
                          help="build all supported ABIs (arm64-v8a, armeabi-v7a, x86_64) into one APK "
                               "instead of arm64-v8a only; only worth it when a device's real ABI is unknown "
                               "or confirmed non-arm64, since it multiplies build time and APK size")
     args = parser.parse_args()
+    version = re.search(r'(?ms)^\[workspace\.package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*"([^"\n]+)"', (ROOT / "Cargo.toml").read_text()).group(1)
+    rustore = args.channel == "rustore"
+    profile = "release" if rustore else "debug"
+    if rustore:
+        from release import android_version_code
+        args.unsigned = True
+        if args.version_code is None:
+            args.version_code = android_version_code(version)
+    elif args.version_code is None:
+        args.version_code = 1
     if args.version_code < 1:
         parser.error("--version-code must be positive")
     try:
         args.market = distribution_market(args.contour, args.server, args.market, args.channel)
     except ValueError as error:
         parser.error(str(error))
+    build_env = contour_env(os.environ.copy(), args.contour, args.server, args.market, args.channel)
     abis = list(ABIS) if args.universal else [DEFAULT_ABI]
     legal_notices = None if args.check else collect_legal_notices(ROOT)
     sdk = args.sdk.expanduser().resolve() if args.sdk else None
@@ -180,6 +196,9 @@ def main():
     if ndk is None and sdk and (sdk / "ndk").is_dir():
         candidates = sorted((sdk / "ndk").iterdir(), key=lambda p: tuple(int(n) for n in p.name.split(".") if n.isdigit()))
         ndk = candidates[-1] if candidates else None
+    if ndk is None and platform.system() == "Darwin":
+        ndk = next((path.resolve() for path in (Path("/opt/homebrew/share/android-ndk"),
+                                                Path("/usr/local/share/android-ndk")) if path.is_dir()), None)
     host = {"Darwin": "darwin-x86_64", "Linux": "linux-x86_64"}.get(platform.system())
     problems = []
     if not host:
@@ -232,7 +251,8 @@ def main():
         "sdk": str(sdk) if sdk else None, "ndk": str(ndk) if ndk else None,
         "free_bytes": free, "ready_to_build": not problems,
         "problems": problems,
-        "distribution": "local debug APK; no public endpoint, publication or release signing",
+        "distribution": "unsigned APK" if args.unsigned else "local debug APK",
+        "channel": args.channel, "cargo_profile": profile, "version_code": args.version_code,
         "contour": args.contour, "market": args.market,
         "package": identity_for(args.contour, args.market)[0],
     }
@@ -246,7 +266,7 @@ def main():
     packaged_libs = {}
     for abi in abis:
         rust_target, _ = ABIS[abi]
-        env = os.environ.copy()
+        env = build_env.copy()
         target_env = rust_target.replace("-", "_")
         target_env_upper = target_env.upper()
         env.update({
@@ -274,19 +294,18 @@ def main():
             "-C", "link-arg=-Wl,--no-undefined",
             "-C", "link-arg=-lc++abi",
         ])
-        contour_env(env, args.contour, args.server, args.market, args.channel)
+        flags = ["--release", "--no-default-features"] if rustore else []
         run([tools["cargo"], "rustc", "--locked", "-p", "client", "--lib", "--target", rust_target,
-             "--crate-type", "cdylib"], env=env)
-        library = out / f"cargo/{rust_target}/debug/libclient.so"
+             "--crate-type", "cdylib", *flags], env=env)
+        library = out / f"cargo/{rust_target}/{profile}/libclient.so"
         if not library.is_file():
             raise RuntimeError(f"Cargo produced no expected native library: {library}")
         packaged_lib = out / f"libclient-{abi}.so"
         shutil.copy2(library, packaged_lib)
         run([paths["llvm-strip"], "--strip-debug", packaged_lib])
         packaged_libs[abi] = packaged_lib
-    version = re.search(r'(?ms)^\[workspace\.package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*"([^"\n]+)"', (ROOT / "Cargo.toml").read_text()).group(1)
     manifest_text = manifest_for(Path(__file__).with_name("AndroidManifest.xml").read_text(), version,
-                                 args.version_code, args.contour, args.market)
+                                 args.version_code, args.contour, args.market, args.channel)
     manifest = out / "AndroidManifest.xml"
     manifest.write_text(manifest_text)
     unaligned = out / "omoba-unaligned.apk"
@@ -318,6 +337,9 @@ def main():
     # Check the final archive as well as the pre-sign input; never modify it after signing.
     run([paths["zipalign"], "-c", "-P", "16", "4", artifact])
     print(f"Artifact: {artifact}")
+    if rustore:
+        print("Sign with the existing RuStore distribution key before installation or upload.")
+        return 0
     print("Debug test artifact only. Validate startup/assets, two-thumb controls, reconnect and a full PC/phone match on a physical device.")
     return 0
 

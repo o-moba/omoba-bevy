@@ -188,12 +188,19 @@ pub fn provider_sign_in_url(
 ) -> Result<String, String> {
     // A fresh system browser has no acceptance cookie. Start on the
     // regional portal, which asks for agreement before starting OAuth.
+    let ru = shared::region::RegionId::Ru;
+    if origin == ru.profile().portal && !method.allowed_in(ru) {
+        return Err("Unsupported sign-in method for the Russian portal.".into());
+    }
     let url = sign_in_url(origin, code)?;
     Ok(format!("{url}&method={}", method.key()))
 }
 
 /// `{portal}/connect?code=CODE` for an eight-character enrollment code.
 pub fn sign_in_url(origin: &str, code: &str) -> Result<String, String> {
+    if shared::region::rustore_build() && origin != shared::region::RegionId::Ru.profile().portal {
+        return Err("RuStore requires the Russian portal.".into());
+    }
     Ok(format!("{origin}{}", connection_path(code)?))
 }
 
@@ -276,6 +283,16 @@ mod tests {
             );
         } else {
             assert!(supported(Some("1")).is_empty());
+        }
+    }
+
+    #[test]
+    fn russian_portal_rejects_google_even_for_an_explicit_provider_request() {
+        use super::{SignInMethod, provider_sign_in_url};
+        let origin = shared::region::RegionId::Ru.profile().portal;
+        assert!(provider_sign_in_url(origin, "ABCD2345", SignInMethod::Google).is_err());
+        for method in [SignInMethod::Email, SignInMethod::Vk] {
+            assert!(provider_sign_in_url(origin, "ABCD2345", method).is_ok());
         }
     }
 
