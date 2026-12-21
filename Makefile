@@ -55,6 +55,15 @@ check-no-qa: ## Clippy on the client library without the default `qa` feature
 test: ## Rust unit and integration tests (harness excluded; see verify-gameplay)
 	cargo test --workspace --locked --exclude harness
 
+.PHONY: product-health product-release-check
+product-health: ## Check deployed services without player credentials or writes
+	python3 scripts/product_health.py
+
+product-release-check: ## Compare both lobbies with this checkout and require complete rollout
+	@set -eu; manifest=$$(mktemp); trap 'rm -f "$$manifest"' EXIT; \
+	  $(MAKE) --no-print-directory -s compatibility-manifest > "$$manifest"; \
+	  python3 scripts/product_health.py --strict --contract "$$manifest"
+
 test-scripts: ## Python launcher, packaging, asset-gate and iOS tooling tests
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 	python3 -m unittest discover -s mobile/ios -p 'test_*.py'

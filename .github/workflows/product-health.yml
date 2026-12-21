@@ -1,0 +1,36 @@
+name: Product health
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: Require all release capabilities
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-health
+  cancel-in-progress: false
+
+jobs:
+  public-checks:
+    if: github.repository == 'o-moba/omoba-bevy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check public game services
+        env:
+          STRICT: ${{ inputs.strict }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$STRICT" == true ]]; then flags+=(--strict); fi
+          python3 scripts/product_health.py --summary "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
