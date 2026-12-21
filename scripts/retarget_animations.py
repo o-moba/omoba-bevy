@@ -118,8 +118,14 @@ def qconj(q):
     return (-q[0], -q[1], -q[2], q[3])
 
 
+def qdot(a, b):
+    # Preserve the accumulation order used by published avatar renditions.
+    # Python 3.12 changed float sum(), which can change the final GLB bytes.
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+
+
 def qnorm(q):
-    n = math.sqrt(sum(c * c for c in q))
+    n = math.sqrt(qdot(q, q))
     if n == 0.0:
         return (0.0, 0.0, 0.0, 1.0)
     return tuple(c / n for c in q)
@@ -139,7 +145,7 @@ def qrot(q, v):
 
 
 def qslerp(a, b, t):
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = qdot(a, b)
     if dot < 0.0:
         b = tuple(-c for c in b)
         dot = -dot
@@ -449,7 +455,7 @@ def retarget_clip(src, clip, tgt_doc, mapping, align, ratio, tgt_rest_world):
     # Keep quaternion streams continuous (avoid sign flips during playback).
     for stream in rotations.values():
         for k in range(1, len(stream)):
-            if sum(a * b for a, b in zip(stream[k - 1], stream[k])) < 0.0:
+            if qdot(stream[k - 1], stream[k]) < 0.0:
                 stream[k] = tuple(-c for c in stream[k])
     return times, rotations, translations
 

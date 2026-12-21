@@ -1,4 +1,12 @@
 {
+  "protect.delete.title": "Delete account",
+  "protect.delete.warning": "We will delete your account, progress, device links and personal data within 30 days. Deletion is permanent.",
+  "protect.delete.cancel": "Keep account",
+  "protect.delete.confirm": "Request permanent deletion",
+  "protect.delete.completed": "Account deleted. This device no longer has access.",
+  "protect.delete.check": "Keep this device. Reopen Protect progress to check completion for 30 days after deletion.",
+  "protect.profile.linked": "Sign-in linked",
+  "protect.delete.pending": "Deletion requested. We will process it within 30 days.",
   "protect.title": "Protect your progress",
   "protect.intro.vk": "Your rating, level and history are kept on the server, and this installation's key opens them. A reinstall or a new phone starts a new profile unless you link VK ID or save recovery codes. Progress follows the VK-linked account: sign in with the same VK ID on any device to keep playing it.",
   "protect.intro.codes": "Your rating, level and history are kept on the server, and this installation's key opens them. A reinstall or a new phone starts a new profile unless you save recovery codes.",

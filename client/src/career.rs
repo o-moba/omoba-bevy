@@ -257,6 +257,7 @@ impl CareerClient {
         let mut protection = std::mem::take(&mut self.protection);
         protection.codes.clear();
         protection.confirm_replace = false;
+        protection.confirm_delete = false;
         *self = Self::default();
         self.request_sequence = request_sequence;
         self.devices = devices;
@@ -411,6 +412,7 @@ impl CareerClient {
         self.friend_code_focused = false;
         self.preedit.clear();
         self.protection.confirm_replace = false;
+        self.protection.confirm_delete = false;
         self.protection.message = None;
         self.protection.wanted = true;
     }
@@ -434,6 +436,7 @@ impl CareerClient {
         // Recovery codes are shown once: closing the modal forgets them.
         self.protection.codes.clear();
         self.protection.confirm_replace = false;
+        self.protection.confirm_delete = false;
         self.modal = CareerModal::Closed;
         self.nickname_focused = false;
         self.friend_code_focused = false;
@@ -549,6 +552,9 @@ enum Action {
     ProtectOpen,
     /// Create or replace the recovery codes in the game.
     ProtectRotate,
+    DeleteStart,
+    DeleteConfirm,
+    DeleteCancel,
     WebOpen,
     WebEdit,
     WebLookup,
@@ -782,7 +788,10 @@ fn actions(
             | Action::SignInWith(_)
             | Action::SocialLink
             | Action::ProtectOpen
-            | Action::ProtectRotate => {}
+            | Action::ProtectRotate
+            | Action::DeleteStart
+            | Action::DeleteConfirm
+            | Action::DeleteCancel => {}
             Action::WebOpen
             | Action::WebEdit
             | Action::WebLookup

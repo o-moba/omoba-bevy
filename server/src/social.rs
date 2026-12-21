@@ -243,6 +243,11 @@ impl SocialRuntime {
         self.append_event(
             sender.id,
             sender.nickname.clone(),
+            sender
+                .rate_key
+                .strip_prefix("profile:")
+                .filter(|id| shared::career::valid_profile_id(id))
+                .map(str::to_owned),
             sender.team,
             kind,
             None,
@@ -251,10 +256,12 @@ impl SocialRuntime {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn append_event(
         &mut self,
         player_id: u64,
         nickname: String,
+        sender_profile: Option<String>,
         team: SocialTeam,
         kind: SocialEventKind,
         bot_chat: Option<BotChatTranslation>,
@@ -267,6 +274,7 @@ impl SocialRuntime {
                 id: self.next_event,
                 player_id,
                 nickname,
+                sender_profile,
                 team,
                 age_ms: 0,
                 kind,

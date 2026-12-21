@@ -1161,6 +1161,7 @@ mod tests {
                             channel: SocialChannel::Match,
                             text: "Привет".into(),
                         },
+                        sender_profile: None,
                         bot_chat: None,
                     },
                     SocialEvent {
@@ -1173,6 +1174,7 @@ mod tests {
                             channel: SocialChannel::Match,
                             text: "Красава, Игрок!".into(),
                         },
+                        sender_profile: None,
                         bot_chat: Some(BotChatTranslation {
                             en: "Nice one, Игрок!".into(),
                             zh_hans: "Игрок，太帅了！".into(),

@@ -361,8 +361,14 @@ async fn protection(tx: &mut Transaction<'_, Postgres>, profile: &str) -> Result
     .bind(profile)
     .fetch_one(&mut **tx)
     .await?;
+    let deletion_pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM portal.deletion_requests WHERE profile_id=$1)",
+    )
+    .bind(profile)
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(
-        json!({"recovery_codes_remaining":remaining,"linked_sign_ins":linked,"active_devices":devices}),
+        json!({"deletion_pending":deletion_pending,"recovery_codes_remaining":remaining,"linked_sign_ins":linked,"active_devices":devices}),
     )
 }
 /// `POST /v1/auth/devices/recovery-codes` (native, LR-18): the game's **active**
@@ -370,6 +376,7 @@ async fn protection(tx: &mut Transaction<'_, Postgres>, profile: &str) -> Result
 /// portal. The key alone authorizes it: it already reaches a fresh portal session
 /// through web pairing, so this grants nothing new. Signed
 /// `omoba.recovery.native.v1`, at most 60 s old, single-use nonce.
+/// A deleted profile has a separate receipt-only branch after validation.
 pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
     let signed: SignedNativeRecoveryRequest = parse(body)?;
     let r = &signed.request;
@@ -383,20 +390,40 @@ pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
         .map_err(|_| forbidden())?;
     app.rate(&r.public_key, "recovery-native-key", 10).await?;
     let mut tx = app.pool.begin().await?;
-    // A key never changes profile; only its revocation can race this request.
-    let profile: String = sqlx::query_scalar(
-        "SELECT profile_id FROM career_keys WHERE public_key=$1 AND revoked_at IS NULL",
+    // A revoked key can read a completion receipt only when the operator
+    // revoked it in the erasure transaction. Never expose account data here.
+    let (profile, revoked): (String, bool) = sqlx::query_as(
+        "SELECT profile_id,revoked_at IS NOT NULL FROM career_keys WHERE public_key=$1",
     )
     .bind(&r.public_key)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(forbidden)?;
+    if revoked {
+        if r.action != RecoveryAction::Status {
+            return Err(forbidden());
+        }
+        let completed: bool = sqlx::query_scalar(include_str!("deletion_receipt.sql"))
+            .bind(&r.public_key)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !completed {
+            return Err(forbidden());
+        }
+    }
     // The same single-use nonce store as native Supporter requests: nonces are random
     // per request, and the signature domain keeps the two kinds of proof apart. A
     // replay is refused before it can spend the profile's rotation budget.
     let consumed=sqlx::query("INSERT INTO portal.supporter_nonces(public_key,nonce,expires_at) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(&r.public_key).bind(&r.nonce).bind(r.expires_at as i64).execute(&mut *tx).await?.rows_affected();
     if consumed == 0 {
         return Err(Error(StatusCode::CONFLICT, "request_replayed"));
+    }
+    if revoked {
+        tx.commit().await?;
+        return Ok(
+            json!({"deletion_completed":true,"recovery_codes_remaining":0,
+            "active_devices":0,"linked_sign_ins":[]}),
+        );
     }
     if r.action == RecoveryAction::Rotate {
         app.rate(&profile, "recovery-rotate", 2).await?;
@@ -408,7 +435,22 @@ pub async fn native_recovery(app: &App, body: &[u8]) -> Result<Value> {
     if !active {
         return Err(forbidden());
     }
-    let codes = match r.action {
+    let codes = match &r.action {
+        RecoveryAction::RequestDeletion => {
+            sqlx::query("INSERT INTO portal.deletion_requests(profile_id) VALUES($1) ON CONFLICT DO NOTHING")
+                .bind(&profile).execute(&mut *tx).await?;
+            Vec::new()
+        }
+        RecoveryAction::ReportChat(report) => {
+            if report.sender.as_deref() == Some(&profile) {
+                return Err(invalid());
+            }
+            app.rate(&profile, "chat-report", 6).await?;
+            sqlx::query("INSERT INTO portal.chat_reports(reporter,server_epoch,match_id,event_id,evidence) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+                .bind(&profile).bind(report.server_epoch.to_string()).bind(report.match_id.to_string())
+                .bind(report.event_id.to_string()).bind(json!(report)).execute(&mut *tx).await?;
+            Vec::new()
+        }
         RecoveryAction::Status => Vec::new(),
         RecoveryAction::Rotate => {
             let codes = issue_recovery_codes(&mut tx, app, &profile).await?;
