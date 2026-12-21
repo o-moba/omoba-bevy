@@ -1,7 +1,10 @@
 //! Local map cosmetics bound to authored instance roots, never simulation state.
 pub(crate) mod river;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
@@ -10,6 +13,7 @@ use bevy::{
     prelude::*,
     world_serialization::WorldInstance,
 };
+use omoba_passport::sponsorship::map_visuals as reviewed;
 use serde::Deserialize;
 
 use crate::{
@@ -102,6 +106,7 @@ struct Config {
 pub struct MapVisualRegistry {
     config: Config,
     revision: u64,
+    reviewed: Option<Arc<reviewed::Models>>,
 }
 
 impl Default for MapVisualRegistry {
@@ -134,6 +139,7 @@ impl Default for MapVisualRegistry {
                 instances: HashMap::new(),
             },
             revision: 0,
+            reviewed: None,
         }
     }
 }
@@ -148,6 +154,7 @@ impl MapVisualRegistry {
     pub fn replace_json(&mut self, json: &str) -> Result<(), String> {
         let mut replacement = Self::from_json(json)?;
         replacement.revision = self.revision.wrapping_add(1);
+        replacement.reviewed = self.reviewed.take();
         *self = replacement;
         Ok(())
     }
@@ -258,6 +265,35 @@ impl MapVisualRegistry {
         }
         result
     }
+
+    fn resolve_prop(
+        &self,
+        prop: &MapPropInstance,
+        bounds: MeshBounds,
+    ) -> (MapVisualProfile, Transform) {
+        let mut profile = self.resolve(&prop.archetype, &prop.key);
+        let mut fit = Transform::IDENTITY;
+        if let Some(models) = &self.reviewed
+            && let Some(model) = models.get(&prop.key).or_else(|| {
+                let group = shared::map_creator::GROUPS
+                    .iter()
+                    .find(|group| group.matches(&prop.key, &prop.archetype))?;
+                let model = models.get(group.requirement_id)?;
+                fit = bounds.fit_group(
+                    Vec3::from_array(model.geometry.min),
+                    Vec3::from_array(model.geometry.max),
+                )?;
+                Some(model)
+            })
+        {
+            profile.model = Some(MapModel {
+                path: model.path.clone(),
+                scene: 0,
+                preserve_collision: true,
+            });
+        }
+        (profile, fit)
+    }
 }
 
 /// Stable binding on the real prop/structure presentation root. Readiness means
@@ -313,6 +349,10 @@ enum ReplacementStatus {
 #[derive(Component)]
 struct ReplacementRoot;
 
+/// Keeps artist materials out of the baked Verdant environment palette.
+#[derive(Component)]
+pub(crate) struct ReviewedMapVisual;
+
 #[derive(Component)]
 struct OriginalMaterial(Handle<StandardMaterial>);
 
@@ -328,6 +368,9 @@ impl MapVisualCache {
         (self.models.len(), self.materials.len())
     }
     fn scene(&mut self, path: &str, server: &AssetServer) -> Option<Handle<WorldAsset>> {
+        if path.starts_with("ekza://map-visuals/") {
+            return Some(server.load(path.to_owned()));
+        }
         if let Some(handle) = self.models.get(path) {
             return Some(handle.clone());
         }
@@ -348,6 +391,16 @@ struct MeshBounds {
 }
 
 impl MeshBounds {
+    fn fit_group(self, min: Vec3, max: Vec3) -> Option<Transform> {
+        let scale = (self.max - self.min) / (max - min);
+        if !scale.is_finite() || scale.min_element() < 0.25 || scale.max_element() > 4.0 {
+            return None;
+        }
+        // Fit to each instance before applying its authored rotation and scale.
+        // This preserves the footprint and ground plane of variants in a group.
+        Some(Transform::from_translation(self.min - min * scale).with_scale(scale))
+    }
+
     fn collision_compatible(self, other: Self) -> bool {
         let own = self.max - self.min;
         let new = other.max - other.min;
@@ -452,7 +505,7 @@ impl Plugin for MapVisualsPlugin {
             .init_asset::<LoadedMapVisuals>()
             .init_asset_loader::<MapVisualLoader>()
             .add_systems(Startup, request_config)
-            .add_systems(Update, apply_config)
+            .add_systems(Update, (apply_config, apply_reviewed))
             .add_systems(
                 PostUpdate,
                 (
@@ -481,7 +534,7 @@ fn apply_config(
     };
     if let Some(loaded) = assets.get(handle) {
         let revision = registry.revision.wrapping_add(1);
-        *registry = loaded.0.clone();
+        registry.config = loaded.0.config.clone();
         registry.revision = revision;
         pending.0 = None;
     } else if matches!(
@@ -491,6 +544,34 @@ fn apply_config(
         warn!("Map visual manifest unavailable/invalid; using authored defaults");
         registry.revision = registry.revision.wrapping_add(1);
         pending.0 = None;
+    }
+}
+fn apply_reviewed(
+    mut registry: ResMut<MapVisualRegistry>,
+    map: Option<Res<crate::maps::MapLayout>>,
+    snapshot: Option<Res<crate::net::GameStateSnapshot>>,
+    consent: Option<Res<crate::legal::LegalConsent>>,
+    mode: Option<Res<PlayerVisualMode>>,
+) {
+    let active = mode.is_some_and(|mode| *mode == PlayerVisualMode::Models3d)
+        && map.is_some_and(|map| !map.is_aram())
+        && snapshot.is_none_or(|snapshot| {
+            (snapshot.geometry_id.is_empty() || snapshot.geometry_id == shared::map::GEOMETRY_ID)
+                && (snapshot.map_profile.is_empty()
+                    || snapshot.map_profile == shared::map_creator::BASE_PROFILE)
+        })
+        && crate::account_region::features().ekza
+        && crate::legal::bound_and_accepted(consent);
+    let next = active.then(reviewed::poll).flatten();
+    let next = next.filter(|models| !models.is_empty());
+    let unchanged = match (&registry.reviewed, &next) {
+        (None, None) => true,
+        (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+        _ => false,
+    };
+    if !unchanged {
+        registry.reviewed = next;
+        registry.revision = registry.revision.wrapping_add(1);
     }
 }
 
@@ -628,7 +709,7 @@ fn reconcile_props(
             continue;
         }
         if dirty {
-            let profile = registry.resolve(&prop.archetype, &prop.key);
+            let (profile, fit) = registry.resolve_prop(&prop, state.original_bounds);
             let model = profile
                 .model
                 .as_ref()
@@ -651,18 +732,23 @@ fn reconcile_props(
                     && let Some(server) = server.as_ref()
                     && let Some(scene) = cache.scene(path, server)
                 {
-                    let replacement = commands
-                        .spawn((
-                            WorldAssetRoot(scene.clone()),
-                            Transform::IDENTITY,
-                            Visibility::Hidden,
-                            ReplacementRoot,
-                            ChildOf(entity),
-                            Name::new("Map prop / replacement"),
-                        ))
-                        .id();
-                    state.replacement =
-                        Some((path.clone(), replacement, scene, ReplacementStatus::Pending));
+                    let mut replacement = commands.spawn((
+                        WorldAssetRoot(scene.clone()),
+                        fit,
+                        Visibility::Hidden,
+                        ReplacementRoot,
+                        ChildOf(entity),
+                        Name::new("Map prop / replacement"),
+                    ));
+                    if path.starts_with("ekza://map-visuals/") {
+                        replacement.insert(ReviewedMapVisual);
+                    }
+                    state.replacement = Some((
+                        path.clone(),
+                        replacement.id(),
+                        scene,
+                        ReplacementStatus::Pending,
+                    ));
                 }
             }
             state.applied_revision = Some(registry.revision());
@@ -696,7 +782,10 @@ fn reconcile_props(
                     .and_then(|meshes| {
                         drawable_bounds(*replacement, &children, &nodes, &drawables, meshes)
                     })
-                    .is_some_and(|bounds| {
+                    .zip(nodes.get(*replacement).ok())
+                    .is_some_and(|(mut bounds, (fit, _))| {
+                        bounds.min = bounds.min * fit.scale + fit.translation;
+                        bounds.max = bounds.max * fit.scale + fit.translation;
                         if prop.solid {
                             original_bounds.collision_compatible(bounds)
                         } else {

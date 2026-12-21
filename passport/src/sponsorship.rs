@@ -1,5 +1,6 @@
 //! Server-authorized, short-lived map cosmetics. No gameplay or payment authority.
 //! The Registry origin comes only from the selected connection profile.
+pub mod map_visuals;
 pub mod model;
 use reqwest::{Url, blocking::Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -308,13 +309,19 @@ fn read_manifest(client: &Client, base: &Url, started: Instant) -> ReadResult {
     };
     evaluate_manifest(base, m, started)
 }
+#[cfg(test)]
 fn verified(bytes: &[u8], p: &Placement) -> Result<model::ModelFit, String> {
-    if bytes.len() as u64 != p.rendition_bytes
-        || format!("{:x}", Sha256::digest(bytes)) != p.rendition_sha256
-    {
+    verify_asset(bytes, &p.rendition_sha256, p.rendition_bytes).map(|(fit, _)| fit)
+}
+fn verify_asset(
+    bytes: &[u8],
+    sha: &str,
+    size: u64,
+) -> Result<(model::ModelFit, model::ModelGeometry), String> {
+    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(bytes)) != sha {
         return Err("Map prop hash or size mismatch".into());
     }
-    model::validate(bytes)
+    model::inspect(bytes)
 }
 fn install(
     client: &Client,
@@ -322,24 +329,42 @@ fn install(
     root: &Path,
     p: &Placement,
 ) -> Result<(String, model::ModelFit), String> {
-    let url = rendition_url(base, p)?;
-    let folder = root.join("map-props");
+    install_asset(
+        client,
+        rendition_url(base, p)?,
+        root,
+        "map-props",
+        &p.rendition_sha256,
+        p.rendition_bytes,
+    )
+    .map(|(path, fit, _)| (path, fit))
+}
+fn install_asset(
+    client: &Client,
+    url: Url,
+    root: &Path,
+    namespace: &str,
+    sha: &str,
+    size: u64,
+) -> Result<(String, model::ModelFit, model::ModelGeometry), String> {
+    let folder = root.join(namespace);
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let path = folder.join(format!("{}.glb", p.rendition_sha256));
+    let path = folder.join(format!("{sha}.glb"));
+    let asset_path = format!("ekza://{namespace}/{sha}.glb");
     if let Ok(meta) = fs::metadata(&path)
-        && meta.len() == p.rendition_bytes
+        && meta.len() == size
         && let Ok(bytes) = fs::read(&path)
-        && let Ok(fit) = verified(&bytes, p)
+        && let Ok((fit, geometry)) = verify_asset(&bytes, sha, size)
     {
-        return Ok((format!("ekza://map-props/{}.glb", p.rendition_sha256), fit));
+        return Ok((asset_path, fit, geometry));
     }
-    let bytes = fetch(client, url, p.rendition_bytes)?;
-    let fit = verified(&bytes, p)?;
-    let temporary = folder.join(format!("{}.part", p.rendition_sha256));
+    let bytes = fetch(client, url, size)?;
+    let (fit, geometry) = verify_asset(&bytes, sha, size)?;
+    let temporary = folder.join(format!("{sha}.{}.part", std::process::id()));
     fs::write(&temporary, &bytes)
         .and_then(|_| fs::rename(&temporary, &path))
         .map_err(|e| e.to_string())?;
-    Ok((format!("ekza://map-props/{}.glb", p.rendition_sha256), fit))
+    Ok((asset_path, fit, geometry))
 }
 impl State {
     fn apply_read(&mut self, read: ReadResult, now: Instant) {
@@ -410,6 +435,7 @@ impl State {
 }
 /// Initializes only profile-isolated runtime state; no cached authorization is restored.
 pub fn initialize(root: PathBuf) {
+    map_visuals::initialize(root.clone());
     RUNTIME.get_or_init(|| {
         let base = origin(&crate::community::registry_url()).ok()?;
         let client = client().ok()?;
