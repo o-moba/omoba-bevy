@@ -237,3 +237,17 @@ A separate owner selection activates a specific submission for the map.
 Build with `bash scripts/build-web.sh` and import the resulting package
 into the portal. The portal's linked browser test exercises the explorer
 and a concurrent practice session against a disposable Registry database.
+
+### Forest preview
+
+The category selector limits both the object list and picking. With the
+portal's `draft=1` tour link, a saved instance choice takes precedence over
+a group assignment. Built-in variants use packaged Verdant assets from the
+same group category. Community variants require an approved library digest
+for that target. The tour fits each replacement to the existing mesh bounds.
+It retains the original if validation or fitting fails. Shared play ignores
+local assignments.
+
+Healing butterflies are a separate preview layer. Their anchors, wing
+geometry, pattern and hover path come from the game. The preview only changes
+wing colors and cannot issue pickup events or change spawn timing or healing.

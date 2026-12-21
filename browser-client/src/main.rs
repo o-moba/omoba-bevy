@@ -163,6 +163,7 @@ fn main() {
         )
         .add_observer(activate_button)
         .add_systems(Startup, (setup, arena::setup))
+        .add_systems(Update, (arena::tour_wings, arena::color_wings).chain())
         .add_systems(
             Update,
             (

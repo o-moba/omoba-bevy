@@ -479,3 +479,103 @@ pub fn animate(
         transform.rotation = parent_rotation.inverse() * sample(name.as_str());
     }
 }
+
+#[path = "../../client/src/game_vfx/forest_wings.rs"]
+mod forest_wings;
+
+#[derive(Component)]
+pub struct Wing {
+    anchor: Vec3,
+    pickup: usize,
+    side: f32,
+    phase: f32,
+}
+
+// The tour only shows the authored pickup positions. It cannot collect them.
+pub fn tour_wings(
+    mut commands: Commands,
+    mut initialized: Local<bool>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    time: Res<Time>,
+    mut wings: Query<(&Wing, &mut Transform)>,
+) {
+    if !explorer::active() {
+        return;
+    }
+    if !*initialized {
+        *initialized = true;
+        let mesh = meshes.add(forest_wings::wing_mesh());
+        let texture = images.add(forest_wings::texture(true));
+        let palette = [
+            Color::srgb(0.35, 1., 0.7),
+            Color::srgb(1., 0.72, 0.22),
+            Color::srgb(0.33, 0.84, 1.),
+            Color::srgb(1., 0.48, 0.82),
+        ]
+        .map(|base_color| {
+            materials.add(StandardMaterial {
+                base_color,
+                base_color_texture: Some(texture.clone()),
+                unlit: true,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            })
+        });
+        for (pickup, [x, z]) in shared::forest_pickups::pickup_layout()
+            .into_iter()
+            .enumerate()
+        {
+            for member in 0..3 {
+                let phase = (pickup * 3 + member) as f32 * 2.399;
+                for side in [-1., 1.] {
+                    commands.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(palette[0].clone()),
+                        Wing {
+                            anchor: pos(x, z, 0.),
+                            pickup,
+                            side,
+                            phase,
+                        },
+                        Transform::default(),
+                    ));
+                }
+            }
+        }
+        commands.insert_resource(WingPalette(palette));
+    }
+    let rotation = Transform::from_translation(OFFSET)
+        .looking_at(Vec3::ZERO, Vec3::Y)
+        .rotation;
+    for (wing, mut t) in &mut wings {
+        let flap = (time.elapsed_secs() * 12. + wing.phase).sin() * 0.9;
+        t.translation =
+            forest_wings::butterfly_position(wing.anchor, wing.phase, time.elapsed_secs_f64());
+        t.scale = Vec3::new(wing.side * 1.85, 1.85, 1.);
+        t.rotation = rotation
+            * Quat::from_rotation_z(wing.phase.sin() * 0.42)
+            * Quat::from_rotation_y(wing.side * flap);
+    }
+}
+
+#[derive(Resource)]
+pub struct WingPalette([Handle<StandardMaterial>; 4]);
+
+pub fn color_wings(
+    palette: Option<Res<WingPalette>>,
+    mut wings: Query<(&Wing, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    let Some(palette) = palette else {
+        return;
+    };
+    let styles = explorer::wing_styles();
+    for (wing, mut material) in &mut wings {
+        let selected = &palette.0[styles[wing.pickup] as usize];
+        if material.0 != *selected {
+            material.0 = selected.clone();
+        }
+    }
+}

@@ -32,6 +32,13 @@ for category,pattern in [('verdant','*.glb'),('avatars','set01-*.glb')]:
 shutil.copy2('client/assets/verdant/surroundings.png',assets/'verdant/surroundings.png')
 shutil.copy2('client/assets/verdant/LICENSE.md',assets/'verdant/LICENSE.md')
 import json
+library=assets/'library'
+library.mkdir(exist_ok=True)
+sources=subprocess.check_output(['git','ls-files','art/verdant-confluence/library/*.glb'],text=True)
+presets={Path(name) for name in sources.splitlines()}
+stale={item.name for item in library.glob('*.glb')}-{item.name for item in presets}
+if stale: raise SystemExit(f'Unexpected draft models in {library}: {sorted(stale)}')
+for model in sorted(presets): shutil.copy2(model,library/model.name)
 hud=assets/'hud'
 hud.mkdir(exist_ok=True)
 for name in ['standard-skills.png','roster-skills.png','LICENSE.md']:
@@ -64,7 +71,7 @@ import hashlib,json,re,subprocess
 root=Path('builds/browser-practice')
 files=sorted(p for p in root.rglob('*') if p.is_file() and p.name!='BUILD_INFO.json')
 version=re.search(r'(?m)^version = "([^"]+)"',Path('Cargo.toml').read_text()).group(1)
-info={'entry':'index.html','renderer':'webgl2-3d','mapExplorer':1,'mode':'local-practice','version':version,
+info={'entry':'index.html','renderer':'webgl2-3d','mapExplorer':1,'mapDraft':1,'mode':'local-practice','version':version,
  'commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
  'dirty':bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip()),
  'sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},

@@ -25,6 +25,10 @@ struct Bridge {
     buffer: Vec<u8>,
     changes: HashMap<usize, Option<(Vec<u8>, model::ModelGeometry)>>,
     displayed: Vec<Vec<u32>>,
+    choices: HashMap<(usize, u32), usize>,
+    draft_targets: HashMap<usize, usize>,
+    presets: HashMap<usize, usize>,
+    wings: [u32; shared::forest_pickups::FOREST_PICKUP_COUNT],
 }
 thread_local! { static BRIDGE: RefCell<Bridge> = RefCell::default(); }
 
@@ -83,13 +87,64 @@ fn key(index: usize) -> Option<&'static str> {
 // Match the portal snapshot to the compiled target order before accepting any overrides.
 #[unsafe(no_mangle)]
 pub extern "C" fn omoba_map_key(index: usize) -> u32 {
-    key(index).map_or(0, fingerprint)
+    if index == map_creator::targets().len() + GROUPS.len() {
+        fingerprint("verdant.forest.butterfly")
+    } else {
+        key(index).map_or(0, fingerprint)
+    }
 }
 
 fn fingerprint(id: &str) -> u32 {
     id.bytes().fold(2166136261u32, |hash, b| {
         (hash ^ u32::from(b)).wrapping_mul(16777619)
     })
+}
+
+// Preview assignments only exist for the lifetime of this private tour.
+// Slot 0..64 is reserved for the shared map. Instance 0 represents a whole group.
+#[unsafe(no_mangle)]
+pub extern "C" fn omoba_map_choice(
+    index: usize,
+    instance: u32,
+    slot: usize,
+    preset: usize,
+) -> bool {
+    if !active() || key(index).is_none() || !(64..1100).contains(&slot) {
+        return false;
+    }
+    if preset != 0 {
+        let base = map_creator::targets().len();
+        let (Some(from), Some(to)) = (
+            index.checked_sub(base).and_then(|i| GROUPS.get(i)),
+            preset.checked_sub(base).and_then(|i| GROUPS.get(i)),
+        ) else {
+            return false;
+        };
+        if std::mem::discriminant(&from.kind) != std::mem::discriminant(&to.kind) {
+            return false;
+        }
+    }
+    BRIDGE.with_borrow_mut(|b| {
+        b.choices.insert((index, instance), slot);
+        b.draft_targets.insert(slot, index);
+        if preset != 0 {
+            b.presets.insert(slot, preset);
+        }
+    });
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn omoba_map_wings(point: usize, style: u32) {
+    BRIDGE.with_borrow_mut(|b| {
+        if let Some(value) = b.wings.get_mut(point) {
+            *value = style.min(3);
+        }
+    });
+}
+
+pub fn wing_styles() -> [u32; shared::forest_pickups::FOREST_PICKUP_COUNT] {
+    BRIDGE.with_borrow(|b| b.wings)
 }
 
 #[unsafe(no_mangle)]
@@ -105,7 +160,8 @@ pub extern "C" fn omoba_map_buffer(bytes: usize) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn omoba_map_apply(index: usize, enable: bool) -> bool {
-    let Some(id) = key(index) else {
+    let target = BRIDGE.with_borrow(|b| b.draft_targets.get(&index).copied().unwrap_or(index));
+    let Some(id) = key(target) else {
         return false;
     };
     BRIDGE.with_borrow_mut(|b| {
@@ -184,7 +240,7 @@ impl Site {
 
 struct Loaded {
     handle: Handle<WorldAsset>,
-    geometry: model::ModelGeometry,
+    geometry: Option<model::ModelGeometry>,
     serial: u64,
     path: String,
 }
@@ -193,6 +249,7 @@ struct Library {
     dir: Dir,
     serial: u64,
     models: HashMap<usize, Loaded>,
+    choices: HashMap<(usize, u32), usize>,
 }
 
 pub fn install(app: &mut App) {
@@ -214,7 +271,31 @@ pub fn install(app: &mut App) {
 }
 
 fn receive(mut library: ResMut<Library>, assets: Res<AssetServer>) {
-    let pending = BRIDGE.with_borrow_mut(|b| std::mem::take(&mut b.changes));
+    let (pending, choices, presets) = BRIDGE.with_borrow_mut(|b| {
+        (
+            std::mem::take(&mut b.changes),
+            std::mem::take(&mut b.choices),
+            std::mem::take(&mut b.presets),
+        )
+    });
+    if !choices.is_empty() {
+        library.choices.extend(choices);
+    }
+    for (slot, preset) in presets {
+        let group = GROUPS[preset - map_creator::targets().len()];
+        library.serial += 1;
+        let serial = library.serial;
+        let handle = assets.load(format!("library/{}.glb#Scene0", group.archetype));
+        library.models.insert(
+            slot,
+            Loaded {
+                handle,
+                geometry: None,
+                serial,
+                path: String::new(),
+            },
+        );
+    }
     for (index, change) in pending {
         if let Some(previous) = library.models.remove(&index) {
             library.dir.remove_asset(Path::new(&previous.path));
@@ -229,7 +310,7 @@ fn receive(mut library: ResMut<Library>, assets: Res<AssetServer>) {
                 index,
                 Loaded {
                     handle,
-                    geometry,
+                    geometry: Some(geometry),
                     serial,
                     path,
                 },
@@ -297,10 +378,16 @@ fn reconcile(
         return;
     }
     let mut shown = BRIDGE.with_borrow_mut(|b| std::mem::take(&mut b.displayed));
-    shown.resize_with(64, Vec::new);
+    shown.resize_with(1100, Vec::new);
     shown.iter_mut().for_each(Vec::clear);
     for (root, mut site) in &mut sites {
-        let next = library.models.get(&site.index);
+        let slot = library
+            .choices
+            .get(&(site.index, site.instance))
+            .or_else(|| library.choices.get(&(site.index, 0)))
+            .copied()
+            .unwrap_or(site.index);
+        let next = library.models.get(&slot);
         if let Some(candidate) = site.replacement {
             let entity = candidate.entity;
             if next.is_none_or(|m| m.serial != candidate.serial) {
@@ -313,7 +400,7 @@ fn reconcile(
             }
             if let Some(visible) = candidate.ready {
                 if visible {
-                    shown[site.index].push(site.instance);
+                    shown[slot].push(site.instance);
                 }
                 continue;
             }
@@ -327,6 +414,16 @@ fn reconcile(
             let ready = bounds::drawable_bounds(entity, &children, &nodes, &drawables, &meshes)
                 .zip(nodes.get(entity).ok())
                 .is_some_and(|(mut actual, (fit, _))| {
+                    let fit = if next.is_some_and(|model| model.geometry.is_none()) {
+                        let Some(fitted) = candidate.bounds.fit_group(actual.min, actual.max)
+                        else {
+                            return false;
+                        };
+                        commands.entity(entity).insert(fitted);
+                        fitted
+                    } else {
+                        *fit
+                    };
                     actual.min = actual.min * fit.scale + fit.translation;
                     actual.max = actual.max * fit.scale + fit.translation;
                     if site.solid {
@@ -344,7 +441,7 @@ fn reconcile(
                     commands.entity(e).try_insert(Visibility::Hidden);
                 }
                 commands.entity(entity).insert(Visibility::Inherited);
-                shown[site.index].push(site.instance);
+                shown[slot].push(site.instance);
             }
             continue;
         }
@@ -358,23 +455,27 @@ fn reconcile(
         else {
             continue;
         };
-        let min = Vec3::from_array(next.geometry.min);
-        let max = Vec3::from_array(next.geometry.max);
-        let transform = if site.index >= map_creator::targets().len() {
-            let Some(fit) = original.fit_group(min, max) else {
-                continue;
-            };
-            fit
-        } else {
-            if site.index != 0
-                && !original.collision_compatible(bounds::MeshBounds {
-                    min,
-                    max,
-                    meshes: 1,
-                })
-            {
-                continue;
+        let transform = if let Some(geometry) = &next.geometry {
+            let min = Vec3::from_array(geometry.min);
+            let max = Vec3::from_array(geometry.max);
+            if site.index >= map_creator::targets().len() {
+                let Some(fit) = original.fit_group(min, max) else {
+                    continue;
+                };
+                fit
+            } else {
+                if site.index != 0
+                    && !original.collision_compatible(bounds::MeshBounds {
+                        min,
+                        max,
+                        meshes: 1,
+                    })
+                {
+                    continue;
+                }
+                Transform::IDENTITY
             }
+        } else {
             Transform::IDENTITY
         };
         let Ok(current) = children.get(root) else {

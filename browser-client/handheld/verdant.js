@@ -3,6 +3,11 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   const params = new URLSearchParams(location.search);
   const tour = params.get("mode") === "explore";
   if (!tour && params.get("map") !== "live") return;
+  const preview = tour && params.get("draft") === "1";
+  const slots = new Map(),
+    presets = new Map(),
+    requested = new Map();
+  let missing = false;
   const ru = params.get("lang") === "ru";
   const text = (en, localized) => (ru ? localized : en);
   const canvas = document.getElementById("game");
@@ -34,28 +39,161 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
     const node = el(id);
     if (node.textContent !== value) node.textContent = value;
   };
+  // Only names from the compiled catalog and approved library digests can become models.
+  // Never read a URL, mesh or author identity from a saved draft.
+  function readDraft() {
+    let doc;
+    try {
+      const raw = localStorage.getItem("omoba:creator-map:draft:v1");
+      if (!raw || raw.length > 512 * 1024) throw Error();
+      doc = JSON.parse(raw);
+      if (
+        ![1, 2].includes(doc.schemaVersion) ||
+        doc.geometryId !== "verdant-confluence-compact-v2" ||
+        !Array.isArray(doc.selections) ||
+        doc.selections.length > 1024
+      )
+        throw Error();
+    } catch {
+      missing = true;
+      return;
+    }
+    const unique = new Map();
+    for (const choice of doc.selections) {
+      const index = sites.findIndex((s) => s.id === choice?.requirementId),
+        site = sites[index];
+      if (!site) continue;
+      const instance = choice.instanceKey;
+      if (
+        instance !== undefined &&
+        (!instance || !site.points.some((p) => p[2] === instance))
+      )
+        continue;
+      const key = instance || site.id;
+      if (
+        doc.schemaVersion === 1 &&
+        (instance !== undefined || choice.preset !== undefined)
+      )
+        continue;
+      if (site.kind === "butterfly") {
+        const style = ["jade", "amber", "sky", "rose"].indexOf(choice.preset);
+        if (style >= 0) slots.set(key, style);
+        continue;
+      }
+      const preset = sites.findIndex(
+        (s) => s.id === choice.preset && s.kind === site.kind
+      );
+      const digest = choice.sha256;
+      if (
+        preset < 0 &&
+        (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest))
+      )
+        continue;
+      const identity = site.id + ":" + (preset < 0 ? digest : preset);
+      if (preset < 0 && !unique.has(identity) && requested.size >= 16) {
+        missing = true;
+        continue;
+      }
+      const slot = unique.get(identity) ?? 64 + unique.size;
+      if (
+        !wasm.omoba_map_choice(
+          index,
+          instance ? fingerprint(instance) : 0,
+          slot,
+          Math.max(preset, 0)
+        )
+      )
+        continue;
+      unique.set(identity, slot);
+      slots.set(key, slot);
+      if (preset >= 0)
+        presets.set(slot, { name: label(sites[preset]), credit: "" });
+      else requested.set(slot, { id: site.id, digest });
+    }
+    for (const site of sites.filter((s) => s.kind === "butterfly"))
+      site.points.forEach((p, i) =>
+        wasm.omoba_map_wings(i, slots.get(p[2]) ?? slots.get(site.id) ?? 0)
+      );
+  }
+  async function resolveChoices(next) {
+    const groups = new Set([...requested.values()].map((v) => v.id));
+    const absent = new Set(requested.keys());
+    async function resolve(id) {
+      let offset = 0;
+      for (let page = 0; page < 8; page++) {
+        const url = new URLSearchParams({
+          requirement: id,
+          offset: String(offset),
+        });
+        const response = await fetch("/api/creator-map/library?" + url, {
+          credentials: "omit",
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        for (const [slot, choice] of requested) {
+          if (choice.id !== id) continue;
+          const item = data.items.find((m) => m.sha256 === choice.digest);
+          if (
+            item &&
+            Number.isSafeInteger(item.sizeBytes) &&
+            item.sizeBytes >= 28 &&
+            item.sizeBytes <= 8388608
+          ) {
+            next.set(slot, item);
+            absent.delete(slot);
+          }
+        }
+        if (
+          !Number.isInteger(data.nextOffset) ||
+          ![...absent].some((slot) => requested.get(slot).id === id)
+        )
+          return;
+        offset = data.nextOffset;
+      }
+    }
+    await Promise.allSettled([...groups].map(resolve));
+    missing = absent.size > 0;
+  }
   function display() {
     if (!tour || !sites.length) return;
     const site = sites[selected],
-      item = active.get(selected);
+      instance = site.points[point][2],
+      slot = slots.get(instance) ?? slots.get(site.id) ?? selected,
+      butterfly = site.kind === "butterfly",
+      item = butterfly ? null : presets.get(slot) ?? active.get(slot);
     const applied =
       item &&
-      wasm.omoba_map_visible(selected, fingerprint(site.points[point][2])) &&
-      installed.get(selected) === item.sha256;
+      wasm.omoba_map_visible(slot, fingerprint(instance)) &&
+      (presets.has(slot) || installed.get(slot) === item.sha256);
     const current = applied ? item : null;
     set(
       "status",
-      stale
+      preview
+        ? missing
+          ? text(
+              "Draft · some models unavailable",
+              "Черновик · часть моделей недоступна"
+            )
+          : text("Private draft", "Личный черновик")
+        : stale
         ? text("Offline · built-in map", "Нет связи · базовая карта")
         : text("Shared map · v", "Общая карта · v") + revision
     );
     set(
       "type",
-      current
+      butterfly
+        ? text("Healing pickup", "Источник лечения")
+        : presets.has(slot) && current
+        ? text("Draft model", "Модель черновика")
+        : current
         ? text("Community model", "Модель сообщества")
         : text("Original model", "Базовая модель")
     );
     set("name", current?.name || label(site));
+    if (butterfly) set("name", label(site) + " · " + (point + 1));
     set(
       "author",
       current?.author ? "@" + current.author : current?.credit || "OMOBA"
@@ -102,29 +240,43 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
     camera();
     display();
   }
+  function filterSites() {
+    const kind = el("category").value;
+    const options = el("sites");
+    options.replaceChildren();
+    sites.forEach((site, i) => {
+      if (!kind || kind === site.kind)
+        options.add(new Option(label(site), String(i)));
+    });
+    if (kind && sites[selected]?.kind !== kind) choose(Number(options.value));
+    else display();
+  }
   function pick(e) {
     const rect = canvas.getBoundingClientRect();
     let best = 30,
       hit;
-    sites.forEach((site, i) =>
-      site.points.forEach(([px, pz], p) => {
-        const height =
-          { tower: 5, nexus: 5, tree: 4, rock: 1.8 }[site.kind] || 1.4;
-        const screen = (y, axis) => wasm.omoba_map_project(px, y, pz, axis);
-        const u = (e.clientX - rect.left) / rect.width,
-          v = (e.clientY - rect.top) / rect.height;
-        const a = screen(0, 1),
-          b = screen(height, 1);
-        const distance = Math.hypot(
-          (u - screen(height / 2, 0)) * rect.width,
-          (v - Math.min(Math.max(a, b), Math.max(Math.min(a, b), v))) *
-            rect.height
-        );
-        if (distance < best) {
-          best = distance;
-          hit = [i, p];
-        }
-      })
+    const kind = el("category").value;
+    sites.forEach(
+      (site, i) =>
+        (!kind || site.kind === kind) &&
+        site.points.forEach(([px, pz], p) => {
+          const height =
+            { tower: 5, nexus: 5, tree: 4, rock: 1.8 }[site.kind] || 1.4;
+          const screen = (y, axis) => wasm.omoba_map_project(px, y, pz, axis);
+          const u = (e.clientX - rect.left) / rect.width,
+            v = (e.clientY - rect.top) / rect.height;
+          const a = screen(0, 1),
+            b = screen(height, 1);
+          const distance = Math.hypot(
+            (u - screen(height / 2, 0)) * rect.width,
+            (v - Math.min(Math.max(a, b), Math.max(Math.min(a, b), v))) *
+              rect.height
+          );
+          if (distance < best) {
+            best = distance;
+            hit = [i, p];
+          }
+        })
     );
     if (hit) choose(...hit);
   }
@@ -150,6 +302,10 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         "Artist on Ekza Hub",
         "Автор в Ekza Hub"
       )} ↗</a>
+      <select id="tour-category" aria-label="${text(
+        "Category",
+        "Категория"
+      )}"></select>
       <select id="tour-sites" aria-label="${text("Object", "Объект")}"></select>
       <button id="tour-count"></button><a id="tour-editor">${text(
         "Open in editor",
@@ -202,7 +358,8 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
     el("count").onclick = () =>
       choose(selected, (point + 1) % sites[selected].points.length);
     window.addEventListener("keydown", (e) => {
-      if (e.target !== el("sites")) keys.add(e.code);
+      if (e.target !== el("sites") && e.target !== el("category"))
+        keys.add(e.code);
     });
     window.addEventListener("keyup", (e) => keys.delete(e.code));
     window.addEventListener("blur", () => keys.clear());
@@ -291,7 +448,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
     refreshing = true;
     try {
       const response = await fetch(
-        "/api/creator-map/scene" + (sites.length ? "" : "?layout=1"),
+        "/api/creator-map/scene" + (sites.length ? "" : "?layout=1&forest=1"),
         {
           credentials: "omit",
           redirect: "error",
@@ -315,10 +472,25 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         )
           throw Error();
         sites = data.sites;
+        if (preview) readDraft();
         if (tour) {
-          sites.forEach((s, i) =>
-            el("sites").add(new Option(label(s), String(i)))
-          );
+          const category = el("category");
+          const labels = {
+            tree: text("Trees", "Деревья"),
+            vegetation: text("Plants", "Растения"),
+            butterfly: text("Butterflies", "Бабочки"),
+            rock: text("Rocks", "Камни"),
+            decoration: text("Decoration", "Декор"),
+            tower: text("Towers", "Башни"),
+            nexus: text("Nexuses", "Нексусы"),
+          };
+          category.add(new Option(text("All categories", "Все категории"), ""));
+          for (const [key, name] of Object.entries(labels)) {
+            if (sites.some((s) => s.kind === key))
+              category.add(new Option(name, key));
+          }
+          category.onchange = filterSites;
+          filterSites();
           root.querySelector("aside").hidden = false;
           const index = Math.max(
             0,
@@ -356,6 +528,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
           throw Error();
         next.set(index, item);
       }
+      if (preview && requested.size) await resolveChoices(next);
       revision = data.revision;
       lastSuccess = performance.now();
       stale = false;
