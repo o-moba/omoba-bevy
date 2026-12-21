@@ -16,6 +16,15 @@ public final class OmobaActivity extends NativeActivity {
     private static final int PICK_FACE = 0x0b0a;
     private final AtomicReference<CompletableFuture<Uri>> pending = new AtomicReference<>();
 
+    // Called from a Bevy system. Never wait for the activity from a worker.
+    public void setMatchKeepAwake(boolean enabled) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                getWindow().getDecorView().setKeepScreenOn(enabled);
+            }
+        });
+    }
+
     // Called from the game's import worker. Only the picker launch runs on the UI thread.
     public Uri chooseFaceDocument() throws InterruptedException, ExecutionException {
         if (Looper.myLooper() == Looper.getMainLooper()) {

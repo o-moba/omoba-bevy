@@ -88,15 +88,7 @@ fn update(
 
 fn keep_awake(enabled: bool) {
     #[cfg(target_os = "android")]
-    if let Some(app) = bevy::android::ANDROID_APP.get() {
-        use bevy::android::android_activity::WindowManagerFlags as Flags;
-        let (add, remove) = if enabled {
-            (Flags::KEEP_SCREEN_ON, Flags::empty())
-        } else {
-            (Flags::empty(), Flags::KEEP_SCREEN_ON)
-        };
-        app.set_window_flags(add, remove);
-    }
+    android::keep_awake(enabled);
     #[cfg(target_os = "ios")]
     {
         unsafe extern "C" {

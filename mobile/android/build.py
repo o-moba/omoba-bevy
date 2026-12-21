@@ -152,12 +152,21 @@ def build_activity(out: Path, javac: str, d8: Path, android_jar: Path) -> Path:
     return dex / "classes.dex"
 
 
+def cargo_profile(channel: str, direct_release: bool) -> tuple[str, list[str]]:
+    """Build an optimized client without QA for distribution."""
+    if channel == "rustore" or direct_release:
+        return "release", ["--release", "--no-default-features"]
+    return "debug", []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="read-only prerequisite report")
     parser.add_argument("--sdk", type=Path, default=os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT"))
     parser.add_argument("--ndk", type=Path, default=os.getenv("ANDROID_NDK_HOME"))
     parser.add_argument("--output", type=Path, default=ROOT / "target/mobile/android")
+    parser.add_argument("--release", action="store_true",
+                        help="build an optimized unsigned APK without QA for separate signing")
     parser.add_argument("--unsigned", action="store_true", help="skip local debug signing; output is not installable")
     parser.add_argument("--server", help="optional host:port compiled as the lobby (dev: replaces lobby.dev.omoba.io:4100)")
     parser.add_argument("--contour", choices=CONTOURS, default="prod",
@@ -173,9 +182,10 @@ def main():
                               "or confirmed non-arm64, since it multiplies build time and APK size")
     args = parser.parse_args()
     version = re.search(r'(?ms)^\[workspace\.package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*"([^"\n]+)"', (ROOT / "Cargo.toml").read_text()).group(1)
-    rustore = args.channel == "rustore"
-    profile = "release" if rustore else "debug"
-    if rustore:
+    if args.release and args.contour != "prod":
+        parser.error("--release requires --contour prod")
+    profile, flags = cargo_profile(args.channel, args.release)
+    if profile == "release":
         from release import android_version_code
         args.unsigned = True
         if args.version_code is None:
@@ -294,7 +304,6 @@ def main():
             "-C", "link-arg=-Wl,--no-undefined",
             "-C", "link-arg=-lc++abi",
         ])
-        flags = ["--release", "--no-default-features"] if rustore else []
         run([tools["cargo"], "rustc", "--locked", "-p", "client", "--lib", "--target", rust_target,
              "--crate-type", "cdylib", *flags], env=env)
         library = out / f"cargo/{rust_target}/{profile}/libclient.so"
@@ -337,8 +346,8 @@ def main():
     # Check the final archive as well as the pre-sign input; never modify it after signing.
     run([paths["zipalign"], "-c", "-P", "16", "4", artifact])
     print(f"Artifact: {artifact}")
-    if rustore:
-        print("Sign with the existing RuStore distribution key before installation or upload.")
+    if profile == "release":
+        print("Sign with the existing distribution key for this channel before installation or upload.")
         return 0
     print("Debug test artifact only. Validate startup/assets, two-thumb controls, reconnect and a full PC/phone match on a physical device.")
     return 0
