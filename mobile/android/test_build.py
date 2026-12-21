@@ -12,6 +12,12 @@ TEMPLATE = Path(build.__file__).with_name("AndroidManifest.xml").read_text()
 
 
 class ManifestTests(unittest.TestCase):
+    def test_distribution_profiles_disable_qa_without_changing_default_debug_builds(self):
+        expected = ("release", ["--release", "--no-default-features"])
+        self.assertEqual(build.cargo_profile("direct", True), expected)
+        self.assertEqual(build.cargo_profile("rustore", False), expected)
+        self.assertEqual(build.cargo_profile("direct", False), ("debug", []))
+
     def manifest(self, contour):
         return ET.fromstring(build.manifest_for(TEMPLATE, "0.45.0", 450009, contour))
 
