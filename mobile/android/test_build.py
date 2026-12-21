@@ -48,6 +48,16 @@ class ManifestTests(unittest.TestCase):
             build.manifest_for(TEMPLATE.replace('android:label="Omoba Beta"', 'android:label="X"'),
                                "0.45.0", 1, "dev")
 
+    def test_rustore_marks_only_the_locked_production_package(self):
+        root = ET.fromstring(build.manifest_for(TEMPLATE, "0.48.0", 480009, "prod", "ru", "rustore"))
+        self.assertEqual(root.get("package"), "space.ekza.omoba.ru")
+        marker = root.find("application/meta-data")
+        self.assertEqual(marker.get(ANDROID + "name"), "space.ekza.omoba.channel")
+        self.assertEqual(marker.get(ANDROID + "value"), "rustore")
+        self.assertIsNone(self.manifest("prod").find("application/meta-data"))
+        with self.assertRaises(ValueError):
+            build.manifest_for(TEMPLATE, "0.48.0", 480009, "prod", "global", "rustore")
+
     def test_apk_names_never_collide(self):
         self.assertEqual(build.apk_name("0.45.0", "arm64"), "omoba-0.45.0-android-arm64-debug.apk")
         self.assertEqual(build.apk_name("0.45.0", "arm64", "dev"), "omoba-0.45.0-dev-android-arm64-debug.apk")
@@ -59,6 +69,19 @@ class EnvironmentTests(unittest.TestCase):
              "EKZA_DEV_HTTP_HOST": "192.168.1.71",
              "OMOBA_ACCOUNT_API_URL": "https://account.omoba.io",
              "OMOBA_PORTAL_ORIGIN": "https://app.omoba.io"}
+
+    def test_rustore_replaces_stale_services_and_features(self):
+        shell = dict(self.SHELL, OMOBA_FEATURE_EKZA="on", OMOBA_FEATURE_SUPPORTER="on",
+                     OMOBA_FEATURE_VK_SIGN_IN="off", OMOBA_REGION_DISCOVERY_ORIGIN="https://account.omoba.io")
+        self.assertEqual(build.contour_env(shell, "prod", None, "ru", "rustore"), {
+            "PATH": "/bin", "OMOBA_CHANNEL": "rustore", "OMOBA_MARKET": "ru",
+            "OMOBA_DEFAULT_GAME_SERVER_ADDR": "lobby.omoba.ru:4000",
+            "OMOBA_ACCOUNT_API_URL": "https://account.omoba.ru",
+            "OMOBA_PORTAL_ORIGIN": "https://omoba.ru",
+            "OMOBA_FEATURE_EKZA": "off", "OMOBA_FEATURE_SUPPORTER": "off",
+            "OMOBA_FEATURE_VK_SIGN_IN": "on"})
+        with self.assertRaises(RuntimeError):
+            build.contour_env({"OMOBA_MARKET": "global"}, "prod", None, "ru", "rustore")
 
     def test_the_dev_app_compiles_only_its_own_defaults(self):
         env = build.contour_env(dict(self.SHELL), "dev", None)

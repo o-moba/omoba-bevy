@@ -133,6 +133,9 @@ impl RegionProfile {
 static ACTIVE: OnceLock<RegionId> = OnceLock::new();
 /// Binding is explicit and immutable. A different account region needs a cold start.
 pub fn bind(region: RegionId) -> Result<(), &'static str> {
+    if rustore_build() && region != RegionId::Ru {
+        return Err("RuStore requires the Russian account region.");
+    }
     match ACTIVE.set(region) {
         Ok(()) => Ok(()),
         Err(_) if ACTIVE.get() == Some(&region) => Ok(()),
