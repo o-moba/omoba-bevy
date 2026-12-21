@@ -1,0 +1,26 @@
+name: PracticeCapture
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  PracticeCaptureTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PRACTICE_TEST_BUNDLE)
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  PracticeCapture:
+    build:
+      targets:
+        PracticeCaptureTests: [test]
+    test:
+      gatherCoverageData: false
+      targets:
+        - name: PracticeCaptureTests
+          parallelizable: false
