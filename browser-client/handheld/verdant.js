@@ -3,7 +3,9 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   const params = new URLSearchParams(location.search);
   const tour = params.get("mode") === "explore";
   if (!tour && params.get("map") !== "live") return;
-  const preview = tour && params.get("draft") === "1";
+  const embedded = tour && window.parent !== window && params.get("editor") === "1";
+  let snapshot = null, generation = 0;
+  let preview = tour && params.get("draft") === "1";
   const slots = new Map(),
     presets = new Map(),
     requested = new Map();
@@ -28,7 +30,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
     refreshing = false;
   let x = 0,
     z = 0,
-    zoom = 0.82,
+    zoom = embedded ? 0.55 : 0.82,
     mx = 0,
     mz = 0;
   const clamp = (value, limit) => Math.min(limit, Math.max(-limit, value));
@@ -41,14 +43,14 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   };
   // Only names from the compiled catalog and approved library digests can become models.
   // Never read a URL, mesh or author identity from a saved draft.
-  function readDraft() {
+  function readDraft(input) {
     let doc;
     try {
-      const raw = localStorage.getItem("omoba:creator-map:draft:v1");
+      const raw = embedded ? input : localStorage.getItem("omoba:creator-map:draft:v1");
       if (!raw || raw.length > 512 * 1024) throw Error();
       doc = JSON.parse(raw);
       if (
-        ![1, 2].includes(doc.schemaVersion) ||
+        ![1, 2].includes(doc?.schemaVersion) ||
         doc.geometryId !== "verdant-confluence-compact-v2" ||
         !Array.isArray(doc.selections) ||
         doc.selections.length > 1024
@@ -116,8 +118,9 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
       );
   }
   async function resolveChoices(next) {
-    const groups = new Set([...requested.values()].map((v) => v.id));
-    const absent = new Set(requested.keys());
+    const choices = new Map(requested);
+    const groups = new Set([...choices.values()].map((v) => v.id));
+    const absent = new Set(choices.keys());
     async function resolve(id) {
       let offset = 0;
       for (let page = 0; page < 8; page++) {
@@ -133,7 +136,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         });
         if (!response.ok) return;
         const data = await response.json();
-        for (const [slot, choice] of requested) {
+        for (const [slot, choice] of choices) {
           if (choice.id !== id) continue;
           const item = data.items.find((m) => m.sha256 === choice.digest);
           if (
@@ -148,14 +151,14 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         }
         if (
           !Number.isInteger(data.nextOffset) ||
-          ![...absent].some((slot) => requested.get(slot).id === id)
+          ![...absent].some((slot) => choices.get(slot).id === id)
         )
           return;
         offset = data.nextOffset;
       }
     }
     await Promise.allSettled([...groups].map(resolve));
-    missing = absent.size > 0;
+    return absent.size > 0;
   }
   function display() {
     if (!tour || !sites.length) return;
@@ -193,6 +196,14 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         : text("Original model", "Базовая модель")
     );
     set("name", current?.name || label(site));
+    if (embedded) {
+      const info = current
+        ? [current.name, current.credit].filter(Boolean).join(" · ")
+        : item
+        ? text("Checking model…", "Проверяем модель…")
+        : label(site);
+      set("summary", info);
+    }
     if (butterfly) set("name", label(site) + " · " + (point + 1));
     set(
       "author",
@@ -232,10 +243,14 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   }
   function choose(index, placement = 0) {
     if (!sites[index]?.points[placement]) return;
+    const tall = ["tree", "tower", "nexus"].includes(sites[index].kind);
+    if (embedded && sites[selected]?.kind !== sites[index].kind)
+      zoom = tall ? 0.87 : sites[index].kind === "butterfly" ? 0.38 : 0.55;
     selected = index;
     point = placement;
     [mx, mz] = sites[index].points[placement];
-    x = mx;
+    // Raise tall silhouettes in the frame without moving the ground marker.
+    x = embedded && tall ? clamp(mx + 3.5, 87) : mx;
     z = mz;
     camera();
     display();
@@ -278,7 +293,17 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
           }
         })
     );
-    if (hit) choose(...hit);
+    if (hit) {
+      choose(...hit);
+      if (embedded) {
+        const site = sites[selected];
+        parent.postMessage({
+          type: "omoba-map-pick",
+          target: site.id,
+          instance: site.points[point][2],
+        }, location.origin);
+      }
+    }
   }
   function controls() {
     root.id = "tour";
@@ -295,7 +320,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
       <div><b>Verdant Confluence</b><small id="tour-status">${text(
         "Connecting…",
         "Подключение…"
-      )}</small></div></header>
+      )}</small><span id="tour-summary"></span></div></header>
       <aside hidden><small id="tour-type"></small><h2 id="tour-name"></h2>
       <div id="tour-author"></div><p id="tour-description"></p><p id="tour-license"></p>
       <a id="tour-profile" rel="noopener noreferrer" target="_blank" hidden>${text(
@@ -323,6 +348,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
       "Приблизить"
     )}">+</button>
       <button id="tour-focus">${text("Recenter", "К объекту")}</button></nav>`;
+    if (embedded) root.classList.add("embedded");
     document.body.append(root);
     let drag = null;
     canvas.addEventListener("pointerdown", (e) => {
@@ -384,6 +410,39 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   }
   if (tour) controls();
 
+  // The editor sends only a catalog selection and a serialized private draft.
+  // Model URLs and credits still come from the approved same-origin API.
+  function connectEditor() {
+    window.addEventListener("message", (event) => {
+      if (event.source !== parent || event.origin !== location.origin) return;
+      const msg = event.data;
+      if (msg?.type !== "omoba-map-preview") return;
+      const i = sites.findIndex((site) => site.id === msg.target);
+      if (i < 0) return;
+      const p = msg.instance === null ? 0 :
+        sites[i].points.findIndex((entry) => entry[2] === msg.instance);
+      if (p < 0 || (msg.draft !== null &&
+        (typeof msg.draft !== "string" || msg.draft.length > 512 * 1024))) return;
+      el("category").value = msg.category === sites[i].kind ? msg.category : "";
+      if (i !== selected || p !== point) choose(i, p);
+      if (msg.draft === snapshot) return;
+      snapshot = msg.draft;
+      generation++;
+      preview = snapshot !== null;
+      missing = false;
+      wasm.omoba_map_reset_draft();
+      slots.clear();
+      presets.clear();
+      requested.clear();
+      for (const slot of active.keys()) if (slot >= 64) active.delete(slot);
+      for (const slot of installed.keys()) if (slot >= 64) installed.delete(slot);
+      if (preview) readDraft(snapshot);
+      display();
+      if (requested.size) refresh();
+    });
+    parent.postMessage({ type: "omoba-map-ready" }, location.origin);
+  }
+
   function unload(index) {
     installed.delete(index);
     wasm.omoba_map_apply(index, false);
@@ -415,6 +474,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
       (v) => v.toString(16).padStart(2, "0")
     ).join("");
     if (digest !== item.sha256 || active.get(index)?.sha256 !== digest) return;
+    if (index >= 64 && active.get(index) !== item) return;
     const ptr = wasm.omoba_map_buffer(bytes.length);
     if (!ptr) return;
     new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
@@ -446,6 +506,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
+    const version = generation;
     try {
       const response = await fetch(
         "/api/creator-map/scene" + (sites.length ? "" : "?layout=1&forest=1"),
@@ -472,7 +533,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
         )
           throw Error();
         sites = data.sites;
-        if (preview) readDraft();
+        if (preview && !embedded) readDraft();
         if (tour) {
           const category = el("category");
           const labels = {
@@ -490,6 +551,7 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
               category.add(new Option(name, key));
           }
           category.onchange = filterSites;
+          if (embedded) connectEditor();
           filterSites();
           root.querySelector("aside").hidden = false;
           const index = Math.max(
@@ -528,7 +590,11 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
           throw Error();
         next.set(index, item);
       }
-      if (preview && requested.size) await resolveChoices(next);
+      if (preview && requested.size) {
+        const unavailable = await resolveChoices(next);
+        if (version !== generation) return;
+        missing = unavailable;
+      }
       revision = data.revision;
       lastSuccess = performance.now();
       stale = false;
@@ -542,11 +608,13 @@ window.addEventListener("TrunkApplicationStarted", ({ detail: { wasm } }) => {
       queue = [...next].filter(([i]) => !installed.has(i));
       pump();
     } catch {
+      if (preview && requested.size) missing = true;
       if (!lastSuccess) stale = true;
       if (tour && !sites.length)
         set("status", text("Map tour unavailable", "Карта недоступна"));
     } finally {
       refreshing = false;
+      if (version !== generation && requested.size) refresh();
       clearExpired();
       display();
     }

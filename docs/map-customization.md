@@ -251,3 +251,19 @@ local assignments.
 Healing butterflies are a separate preview layer. Their anchors, wing
 geometry, pattern and hover path come from the game. The preview only changes
 wing colors and cannot issue pickup events or change spawn timing or healing.
+
+### Embedded editor
+
+The browser package advertises `mapEditor: 1`. In the portal, open
+`/creators/map`, select **In-game 3D**, choose **Trees** and tap a tree.
+Switch its model and compare **Draft** with **Shared map**. The same camera
+stays active. An individual placement overrides its group.
+
+Only the embedded explorer (`mode=explore&editor=1`) accepts snapshots
+from its same-origin parent. Object picks return catalog and placement
+identifiers. The game resolves approved assets itself and discards stale
+results when the draft changes. No match command or public write is involved.
+
+After importing this build, run the portal's `test:creator-map` with
+`OMOBA_MAP_EDITOR=1` and `OMOBA_MAP_TEST_MODEL` pointing to
+`client/assets/map-props/calyx-lantern.glb` in the game checkout.

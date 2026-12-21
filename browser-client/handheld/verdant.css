@@ -144,3 +144,31 @@
     display: none;
   }
 }
+
+/* The surrounding editor owns the target picker and object details. */
+#tour.embedded :is(aside, header a, header b, .guide) {
+  display: none;
+}
+#tour.embedded header {
+  top: 12px;
+  left: 12px;
+  padding: 6px 12px;
+  pointer-events: none;
+}
+#tour.embedded nav {
+  bottom: 12px;
+  left: 12px;
+  padding: 3px;
+}
+#tour.embedded header {
+  max-width: calc(100% - 48px);
+  font-size: 12px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#tour.embedded #tour-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

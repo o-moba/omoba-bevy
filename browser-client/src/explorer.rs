@@ -26,6 +26,7 @@ struct Bridge {
     changes: HashMap<usize, Option<(Vec<u8>, model::ModelGeometry)>>,
     displayed: Vec<Vec<u32>>,
     choices: HashMap<(usize, u32), usize>,
+    reset_draft: bool,
     draft_targets: HashMap<usize, usize>,
     presets: HashMap<usize, usize>,
     wings: [u32; shared::forest_pickups::FOREST_PICKUP_COUNT],
@@ -98,6 +99,24 @@ fn fingerprint(id: &str) -> u32 {
     id.bytes().fold(2166136261u32, |hash, b| {
         (hash ^ u32::from(b)).wrapping_mul(16777619)
     })
+}
+
+// Swap complete editor snapshots between frames, including an empty snapshot.
+// Keep shared slots and the camera alive while retiring private models.
+#[unsafe(no_mangle)]
+pub extern "C" fn omoba_map_reset_draft() {
+    if !active() {
+        return;
+    }
+    BRIDGE.with_borrow_mut(|b| {
+        b.reset_draft = true;
+        b.changes.retain(|&slot, _| slot < 64);
+        b.displayed.truncate(64);
+        b.choices.clear();
+        b.presets.clear();
+        b.draft_targets.clear();
+        b.wings.fill(0);
+    });
 }
 
 // Preview assignments only exist for the lifetime of this private tour.
@@ -271,13 +290,27 @@ pub fn install(app: &mut App) {
 }
 
 fn receive(mut library: ResMut<Library>, assets: Res<AssetServer>) {
-    let (pending, choices, presets) = BRIDGE.with_borrow_mut(|b| {
+    let (pending, choices, presets, reset) = BRIDGE.with_borrow_mut(|b| {
         (
             std::mem::take(&mut b.changes),
             std::mem::take(&mut b.choices),
             std::mem::take(&mut b.presets),
+            std::mem::take(&mut b.reset_draft),
         )
     });
+    if reset {
+        let library = &mut *library;
+        library.choices.clear();
+        library.models.retain(|&slot, model| {
+            if slot < 64 {
+                return true;
+            }
+            if !model.path.is_empty() {
+                library.dir.remove_asset(Path::new(&model.path));
+            }
+            false
+        });
+    }
     if !choices.is_empty() {
         library.choices.extend(choices);
     }
