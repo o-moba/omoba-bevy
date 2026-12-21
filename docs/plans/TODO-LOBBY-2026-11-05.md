@@ -1866,7 +1866,7 @@ rejected;#45 remains partial. No empty backdrop or false green was accepted.
 
 
 Owner-requested reusable method saved in the repository skill
-`.claude/skills/omoba-ui-verification/SKILL.md`, with
+`.agents/skills/omoba-ui-verification/SKILL.md`, with
 `references/offscreen-native.md` and `scripts/capture_offscreen.py`. The runner
 needs no temporary-session code, creates only fresh ignored fixture output,
 clears inherited service overrides, uses closed loopback endpoints and records

@@ -361,7 +361,7 @@ root13GiB ниже20GiB, поэтому новую тяжёлую сборку �
 3. [Текущие PG16/18 отчёты восстановления](../evidence/worker-physical-recovery-2026-11-07/README.md).
 4. [C4: актуальный кандидат](reviews/C4-PITR-PARAMETERS-2026-11-07.md) и
    [C2: кандидат drain/update/rollback](reviews/C2-DRAIN-2026-11-07.md).
-5. `.claude/skills/omoba-ui-verification/SKILL.md` и её рецепт offscreen.
+5. `.agents/skills/omoba-ui-verification/SKILL.md` and its offscreen capture instructions.
 
 Исходные68: **62 done,5 partial (#1,#2,#12,#20,#50),1 open (#13)**.
 Критик, UI, физические устройства и RU-выпуск — дополнительные условия.

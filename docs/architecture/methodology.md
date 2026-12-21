@@ -14,11 +14,11 @@ Snapshot: game dev 6d34f98, portal dev 604bc34, 2026-10-24. See [README](README.
 | [dev-quickstart.md](../dev-quickstart.md) | yes | Dev vs prod app identity, the prod-contour iOS Archive guard, release-state tracking, owner-approval gates |
 | [i18n.md](../i18n.md), [ui-kit.md](../ui-kit.md) | yes | Dictionaries, guard markers, fonts, UI assets |
 | [REFACTORING.md](../REFACTORING.md) "Process rules" | yes | PR and CI rules of the 2026-09 refactoring programme. The branching model below supersedes their merge strategy and target branch. |
-| [.claude/rules/ui-verification-budget.md](../../.claude/rules/ui-verification-budget.md), [.claude/skills/omoba-ui-verification/SKILL.md](../../.claude/skills/omoba-ui-verification/SKILL.md) | yes (the only tracked rule) | UI verification budget |
+| [.agents/rules/ui-verification-budget.md](../../.agents/rules/ui-verification-budget.md), [.agents/skills/omoba-ui-verification/SKILL.md](../../.agents/skills/omoba-ui-verification/SKILL.md) | yes (the only tracked rule) | UI verification budget |
 | Local contributor rules: task proof loop, build hygiene, release docs and versioning, project language, worktrees, and general working principles (no placeholder stubs, commit only when asked, roll back a regression) | **no** | The policies summarised on this page |
 | The local proof-loop skill and its role prompts | **no** | The task proof loop tooling |
 
-`.gitignore` ignores local agent configuration except the UI budget rule and two skills (`omoba-ui-verification`, `omoba-sprite-character`). It also ignores the `.agent` task folders and the root agent instruction files ([.gitignore](../../.gitignore) lines 26–45).
+Use [AGENTS.md](../../AGENTS.md) as the entry point for shared [skills](../../.agents/skills) and [rules](../../.agents/rules). The [commit guide](../../.agents/skills/omoba-commit/SKILL.md) covers Git identities, branch names and pull requests. Keep personal tool settings and task artifacts local.
 
 This page is the tracked summary of those local rules. It is also the tracked source for the English-text rule and the shared build-cache policy that [ADR-023](decisions.md#adr-023-delivery-process-green-gate-dated-progress-notes-english-focused-ui-checks) records. When a local rule and a tracked document disagree, the tracked document wins and the disagreement is a bug to fix. Known disagreements between documents and code:
 
@@ -160,7 +160,7 @@ Rules from the local proof-loop skill and its role prompts:
 - Roles stay separate. The verifier is a fresh session or subagent. It judges the current tree and fresh reruns, not the builder's account, and it does not edit production code or backfill evidence.
 - The fixer reads only `spec.md`, `verdict.json` and `problems.md`. It reconfirms each problem, makes the smallest safe change, regenerates the evidence, and does not sign off.
 
-From the tracked UI budget rule: freeze acceptance criteria within the [UI verification budget](#ui-verification-budget) ([ui-verification-budget.md](../../.claude/rules/ui-verification-budget.md) line 7).
+From the tracked UI budget rule: freeze acceptance criteria within the [UI verification budget](#ui-verification-budget) ([ui-verification-budget.md](../../.agents/rules/ui-verification-budget.md) line 7).
 
 Current practice:
 
@@ -211,7 +211,7 @@ The details are in [i18n.md](../i18n.md). The working rules:
 
 ## UI verification budget
 
-Source: [.claude/rules/ui-verification-budget.md](../../.claude/rules/ui-verification-budget.md) and the [omoba-ui-verification skill](../../.claude/skills/omoba-ui-verification/SKILL.md), the maintainer's standing instruction since 2026-09-29.
+Source: [.agents/rules/ui-verification-budget.md](../../.agents/rules/ui-verification-budget.md) and the [omoba-ui-verification skill](../../.agents/skills/omoba-ui-verification/SKILL.md), the maintainer's standing instruction since 2026-09-29.
 
 - **Default scope.** Routine work uses one language, one device or viewport, and only the affected screens and states. This holds for implementation, evidence and fresh verification alike.
 - **Device.** Use the device the bug implicates or the task names. Otherwise reuse the cheapest available representative profile. If none is selected, use the iPhone 16 landscape viewport (852 × 393 logical points). A viewport check does not prove behaviour on physical iOS hardware.
@@ -243,7 +243,7 @@ Coding agents are welcome contributors under the same rules as people. CONTRIBUT
 - **Commit and push only when asked** (local working principles). Use Conventional Commits.
 - **Role separation in the proof loop.** A spec freezer, a builder that also packs evidence, a fresh verifier and a fixer each act only on their own artifacts (the local proof-loop skill; see [Task proof loop](#task-proof-loop)).
 - **Maintainer approval** is required for distribution and uploads, Apple records and credentials, deployment, DNS, VPS and firewall changes, and hosted-environment settings such as Vercel branch tracking ([dev-quickstart.md](../dev-quickstart.md), [ops/vps/dev/README.md](../../ops/vps/dev/README.md)). The UI skill also states that it authorizes no CI, deployment or production changes.
-- **Portal agents.** Unlike the game repository, which ignores them, the portal tracks `AGENTS.md` and `CLAUDE.md` (`CLAUDE.md` only includes `AGENTS.md`). `AGENTS.md` tells agents to read the guide bundled under `node_modules/next/dist/docs/` before writing framework code, because Next.js 16 differs from older versions. `next dev` rewrites that block. Next.js is pinned at 16.3.8 (portal `package.json`).
+- **Portal agents.** The portal also tracks `AGENTS.md`. `AGENTS.md` tells agents to read the guide bundled under `node_modules/next/dist/docs/` before writing framework code, because Next.js 16 differs from older versions. `next dev` rewrites that block. Next.js is pinned at 16.3.8 (portal `package.json`).
 
 ## Recording an architecture decision
 

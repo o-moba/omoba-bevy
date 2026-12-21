@@ -24,16 +24,8 @@ client/assets/weapons/ekza-manifest.json
 !client/assets/ui/
 !client/assets/reactions/
 !client/assets/audio/
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/omoba-sprite-character/
-!.claude/skills/omoba-sprite-character/**
-!.claude/skills/omoba-ui-verification/
-!.claude/skills/omoba-ui-verification/**
-!.claude/rules/
-.claude/rules/*
-!.claude/rules/ui-verification-budget.md
+# Keep editor settings local. Shared project guidance lives under .agents/.
+.claude/
 .cursor/*
 .cursor/rules/
 .cursor/rules/**

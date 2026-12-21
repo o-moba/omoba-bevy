@@ -28,6 +28,9 @@ FROZEN_IDS = [
 ORIGINAL_IDS = FROZEN_IDS[:5]
 NEW_IDS = FROZEN_IDS[5:]
 TASK_ID = "TASK-2D-CHARACTER-PACK-02"
+SPRITE_SKILL = ".agents/skills/omoba-sprite-character/SKILL.md"
+# Existing provenance records retain the path used when the art was made.
+LEGACY_SPRITE_SKILL = ".claude/skills/omoba-sprite-character/SKILL.md"
 RUNTIME_BUDGET_BYTES = 80 * 1024 * 1024
 FROZEN_NEW_METADATA = {
     "cathedral-moth-bellringer": (
@@ -557,7 +560,7 @@ def validate_provenance_record(record: dict, record_path: Path, identifier: str)
     if pipeline != "seedance-video-to-spritesheet":
         raise ValidationError(f"{identifier}: provenance pipeline is invalid")
     skill = _first_text(record, "skill", "skill_path")
-    if skill != ".claude/skills/omoba-sprite-character/SKILL.md":
+    if skill not in (SPRITE_SKILL, LEGACY_SPRITE_SKILL):
         raise ValidationError(f"{identifier}: provenance skill cross-link is invalid")
 
     master = record.get("master") or record.get("approved_master")
@@ -871,7 +874,7 @@ class NegativeContractTests(unittest.TestCase):
             "designer_agent": "/root/test-designer",
             "original_work_declaration": "Original Higgsfield work.",
             "pipeline": "seedance-video-to-spritesheet",
-            "skill": ".claude/skills/omoba-sprite-character/SKILL.md",
+            "skill": SPRITE_SKILL,
             "master": {
                 "media_id": "media-master",
                 "model": "recraft_v4_1",
@@ -882,6 +885,18 @@ class NegativeContractTests(unittest.TestCase):
             "states": states,
             "cost": {"unit": "credits", "total": 100.0},
         }
+
+    def test_provenance_skill_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            record = self._provenance_fixture(root)
+            path = root / "provenance.json"
+            for skill in (SPRITE_SKILL, LEGACY_SPRITE_SKILL):
+                record["skill"] = skill
+                validate_provenance_record(record, path, NEW_IDS[0])
+            record["skill"] = ".agents/skills/unrelated/SKILL.md"
+            with self.assertRaisesRegex(ValidationError, "skill cross-link"):
+                validate_provenance_record(record, path, NEW_IDS[0])
 
     def test_missing_provenance_job_media_cost_or_source_clip(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
