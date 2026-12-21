@@ -165,7 +165,7 @@ pub(crate) fn bound() -> bool {
 }
 
 /// Apply the distribution policy both when plugins are registered and when
-/// a region is bound later. Paid cosmetics require a reviewed Apple catalog.
+/// a region is bound later. Supporter controls require a reviewed Apple catalog.
 pub(crate) fn client_features(
     mut features: shared::market::Features,
     ios: bool,

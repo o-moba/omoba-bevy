@@ -583,10 +583,8 @@ impl Plugin for SupporterPlugin {
             .init_resource::<SupporterPlatformState>()
             .init_resource::<PurchaseOffer>()
             .init_resource::<SupporterWebsite>()
-            .init_resource::<AuraRegistry>()
             .add_message::<SupporterPlatformAction>()
             .add_ui_action::<Action>()
-            .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (actions, keyboard_close)
@@ -600,7 +598,18 @@ impl Plugin for SupporterPlugin {
                 (render_panel, sync_preview)
                     .chain()
                     .after(InputContextSet::Modal),
-            )
+            );
+    }
+}
+
+/// Match cosmetics come only from the authoritative snapshot. A client can
+/// display them without installing previews, equipment or checkout controls.
+pub(crate) struct MatchAuraPlugin;
+
+impl Plugin for MatchAuraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<AuraRegistry>()
+            .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (
@@ -627,12 +636,17 @@ fn setup(
     mut flat: ResMut<Assets<ColorMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let image = images.add(Image::new_target_texture(
-        320,
-        224,
-        TextureFormat::Rgba8Unorm,
-        Some(TextureFormat::Rgba8UnormSrgb),
-    ));
+    let previews = !cfg!(target_os = "ios") || apple_catalog_enabled();
+    let image = if previews {
+        images.add(Image::new_target_texture(
+            320,
+            224,
+            TextureFormat::Rgba8Unorm,
+            Some(TextureFormat::Rgba8UnormSrgb),
+        ))
+    } else {
+        Handle::default()
+    };
     let glow = images.add(glow_texture(false));
     let body_glow = images.add(glow_texture_with_falloff(false, 1.5));
     let star = images.add(glow_texture(true));
@@ -708,6 +722,10 @@ fn setup(
         }),
         preview: image.clone(),
     };
+    commands.insert_resource(aura);
+    if !previews {
+        return;
+    }
     commands.spawn((
         Camera3d::default(),
         Camera {
@@ -747,7 +765,6 @@ fn setup(
             PreviewObject,
         ));
     }
-    commands.insert_resource(aura);
 }
 
 fn spawn_aura(
