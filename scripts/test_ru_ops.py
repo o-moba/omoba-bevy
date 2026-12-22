@@ -1,7 +1,7 @@
 """The RU host kit (ops/vps/ru) describes one topology (README.md#topology, LR-02):
 the portal calls the loopback Account API with OMOBA_TRUST_LOOPBACK_PROXY=1 on both
 sides, Caddy overwrites X-Real-IP on the portal site (omoba.ru), and the Account API site
-(account.omoba.ru) serves only native routes and YooKassa's webhook (LR-67)."""
+(account.omoba.ru) serves only the allowlisted routes and the regional news file."""
 from __future__ import annotations
 
 import re
@@ -83,8 +83,8 @@ class RuTopologyTest(unittest.TestCase):
         self.assertNotIn("X-Omoba-Portal-Key", self.account)
         self.assertNotIn("PORTAL_KEY", self.account)
         handles = re.findall(r"handle(?: (@\w+))? \{", self.account)
-        self.assertEqual(handles, ["@auth_region", "@native", "@yookassa", "@health", ""],
-                         "discovery, native, YooKassa webhook, health, then 403 for the rest")
+        self.assertEqual(handles, ["@news", "@auth_region", "@native", "@yookassa", "@health", ""],
+                         "news, discovery, native, YooKassa webhook, health, then 403 for the rest")
         self.assertRegex(self.account, r'handle \{\s*respond "Forbidden" 403\s*\}')
         # GeoIP and native limits use the player address supplied by Caddy.
         for handle in ("@auth_region", "@native"):
@@ -92,6 +92,20 @@ class RuTopologyTest(unittest.TestCase):
                               self.account, re.S)
             self.assertIsNotNone(proxy, self.account)
             self.assertRegex(proxy.group(1), r"header_up\s+X-Real-IP\s+\{remote_host\}")
+
+    def test_account_hosts_serve_only_the_regional_news_file(self):
+        global_config = (RU.parent / "Caddyfile.account-global").read_text()
+        for account, root in [(self.account, "/var/lib/omoba-ru/news"),
+                              (site(global_config, "account.omoba.io"), "/var/lib/omoba/news")]:
+            with self.subTest(root=root):
+                # Keep the public matcher and the file handler exact, including
+                # the fixed rewrite. No wildcard, upstream, browsing or writes.
+                self.assertEqual(account.count("@news"), 2)
+                self.assertEqual(account.count("file_server"), 1)
+                self.assertIn("@news { method GET HEAD path /v1/announcements.json }",
+                              " ".join(account.split()))
+                self.assertIn(f'handle @news {{ root * {root} rewrite * /announcements.json '
+                              'header Cache-Control "no-store" file_server }', " ".join(account.split()))
 
     def test_account_ru_passes_only_the_yookassa_webhook_as_its_own_public_handle(self):
         # A POST of exactly the notification path, not a prefix: checkout and the payment

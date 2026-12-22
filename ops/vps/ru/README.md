@@ -37,6 +37,7 @@ Everything below runs on this one host; only Caddy listens publicly for HTTP.
 | Game (native signed routes and public discovery) | `https://account.omoba.ru` → Caddy → `127.0.0.1:40550` | Native allowlist, health, region suggestion, sign-in methods and release catalog | `X-Real-IP`, overwritten by Caddy with the game's address |
 | YooKassa (HTTP notifications) | `https://account.omoba.ru/v1/supporter/yookassa/notifications` → Caddy → `127.0.0.1:40550` | its own `@yookassa` handle: that one POST path ([YooKassa](#yookassa)) | `X-Real-IP`, overwritten by Caddy with YooKassa's address |
 | Browser | `https://omoba.ru` → Caddy → portal `127.0.0.1:3010` | the whole portal | — (Caddy overwrites `X-Real-IP` with the browser's address) |
+| Native lobby news | `GET` or `HEAD /v1/announcements.json` on `account.omoba.ru` | [One regional file](../../../docs/lobby-announcements.md) under `/var/lib/omoba-ru/news` | Static response without a session |
 | Browser, game update button | `https://omoba.ru/downloads/<tag>/<package>` → Caddy `file_server` on `/opt/omoba-ru/downloads` | the packages only, no listing ([Downloads](#downloads)) | — (static files; Caddy logs the request, shortened) |
 | Portal (BFF, VK callback, server reads) | `http://127.0.0.1:40550` directly | loopback HTTP, no portal ingress key | `X-Real-IP`, the browser's address forwarded by the portal |
 

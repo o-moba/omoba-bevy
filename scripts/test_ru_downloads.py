@@ -56,7 +56,12 @@ class KitTest(unittest.TestCase):
         self.assertIn(f"output file {ru_host.DOWNLOAD_LOG}", site)
         # The Account API site neither serves nor logs downloads.
         account = ru_host.caddy_site(CADDYFILE, urlsplit(RU.account_api).hostname)
-        self.assertNotIn("file_server", account)
+        self.assertNotIn(ru_host.DOWNLOADS, account)
+        self.assertNotIn(RU.downloads_path, account)
+        self.assertNotIn("browse", account)
+        # The separate public news handler is the only static file exception.
+        without_news = re.sub(r"handle @news \{[^{}]*\}", "", account)
+        self.assertNotIn("file_server", without_news)
         self.assertNotIn("log {", account)
         # No listing, no in-progress rsync files, no request headers or full addresses logged.
         self.assertNotIn("browse", site)
