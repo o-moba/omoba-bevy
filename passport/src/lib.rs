@@ -2,6 +2,7 @@
 //! Secrets stay in memory. Game packets contain only one-use scoped tickets.
 
 pub mod account;
+pub mod announcements;
 pub mod assets;
 pub mod attribution;
 pub mod avatars;

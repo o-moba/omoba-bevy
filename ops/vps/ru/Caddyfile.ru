@@ -9,6 +9,10 @@ account.omoba.ru {
     request_body {
         max_size 64KB
     }
+    @news {
+        method GET HEAD
+        path /v1/announcements.json
+    }
     @native {
         method POST
         path /v1/auth/pairings/lookup /v1/auth/pairings/approve /v1/auth/pairings/deny /v1/auth/devices/email/send /v1/auth/devices/email/verify /v1/auth/devices/create /v1/auth/devices/status /v1/auth/devices/recover /v1/auth/devices/complete /v1/auth/devices/recovery-codes /v1/auth/social/link
@@ -27,6 +31,12 @@ account.omoba.ru {
     @auth_region {
         method GET
         path /v1/auth/region /v1/auth/methods /v1/releases
+    }
+    handle @news {
+        root * /var/lib/omoba-ru/news
+        rewrite * /announcements.json
+        header Cache-Control "no-store"
+        file_server
     }
     handle @auth_region {
         reverse_proxy 127.0.0.1:40550 {

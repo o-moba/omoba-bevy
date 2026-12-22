@@ -1933,7 +1933,8 @@ fn render(
                         tr(if world.session.is_offline() {
                             "social.mode.offline"
                         } else if world.snapshot.match_mode == "practice" {
-                            "social.mode.practice"
+                            // The practice rules also power public matches with career XP.
+                            "queue.unrated"
                         } else {
                             "social.mode.match"
                         }),

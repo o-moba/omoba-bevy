@@ -1123,7 +1123,7 @@ fn sync_hero_select_status(
         if session.is_aram() {
             (tr("team.aram_hint").to_owned(), crate::ui::theme::GOLD)
         } else if session.is_offline() {
-            (tr("home.offline_hint").to_owned(), crate::ui::theme::GOLD)
+            (tr("team.practice.title").to_owned(), crate::ui::theme::GOLD)
         } else {
             let (line, _) = crate::frontend::home::connection_line(&session);
             (line, crate::ui::theme::MUTED)
