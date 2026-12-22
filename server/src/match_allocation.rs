@@ -157,9 +157,8 @@ pub(crate) struct Status {
     pub heartbeat_ms: u64,
     pub phase: Phase,
     pub result_id: Option<String>,
-    /// While `running`: the Unix time (ms) by which the match ends at the
-    /// latest, its duration cap or, while no human is connected, the
-    /// abandoned-match reaping. The lobby shows it to a player who left (LR-13).
+    /// Optional end deadline (Unix ms) for an abandoned match or an explicit
+    /// operator limit. An attended game normally has no deadline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends_by_ms: Option<u64>,
     /// Sessions of the allocated humans who have joined this worker. Before
@@ -380,6 +379,8 @@ pub(crate) mod runtime_tests {
     use crate::snapshot::{SNAPSHOT_INTERVAL, build_players_snapshot};
     /// An allocated BotPractice worker for one authenticated player.
     pub(crate) fn fixture() -> (ServerRuntime, SocketAddr, ClientPacket) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();
         let mut rt = ServerRuntime::new(
@@ -416,7 +417,7 @@ pub(crate) mod runtime_tests {
             directory: std::env::temp_dir().join(format!(
                 "omoba-allocation-test-{}-{}",
                 std::process::id(),
-                rt.server_epoch
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
             )),
             recovery: false,
             origin_epoch: 0,

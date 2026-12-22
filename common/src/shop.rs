@@ -372,6 +372,10 @@ mod economy_tests {
         );
         crate::tick::advance_match_clock(&mut world, 600.0);
         assert_eq!(
+            world.players[&address].timers.respawn_delay,
+            Duration::from_secs(57)
+        );
+        assert_eq!(
             world.players[&address].timers.respawn_at,
             Some(now + Duration::from_secs(17))
         );

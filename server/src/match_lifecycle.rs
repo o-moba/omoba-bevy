@@ -1,12 +1,7 @@
-//! Every match ends (LR-11). A match worker whose humans all left keeps their
-//! heroes under bot control; once no human has been connected for the reclaim
-//! window plus a grace, the round is reaped. Any running match also ends at a
-//! hard duration cap (`OMOBA_MATCH_MAX_DURATION_SECS`, default 45 minutes).
-//!
-//! Both settle as `Interrupted` through the existing career path: unrated, no
-//! winner, and stored exactly once. A worker then retires (no further
-//! simulation, `failed` status, process exit, port freed); a standalone server
-//! starts a fresh round.
+//! Attended matches normally run until victory. An explicit operator time limit
+//! remains available for finite rehearsals. A worker without any active human
+//! ends after the reclaim window and a grace period. Forced endings settle as
+//! Interrupted, without a winner, XP or a rating change.
 use std::time::{Duration, Instant};
 
 use shared::career::MatchOutcome;
@@ -18,8 +13,6 @@ use crate::runtime::{ServerRuntime, network_endpoint};
 
 /// How long past the reclaim window an unattended worker match keeps running.
 pub(crate) const ABANDONED_MATCH_GRACE: Duration = Duration::from_secs(30);
-/// The hard cap on a running match (launch default O-8: 45 minutes).
-pub(crate) const DEFAULT_MATCH_MAX_DURATION: Duration = Duration::from_secs(45 * 60);
 pub(crate) const MATCH_MAX_DURATION_ENV: &str = "OMOBA_MATCH_MAX_DURATION_SECS";
 const MATCH_MAX_DURATION_LIMIT_SECS: u64 = 24 * 60 * 60;
 
@@ -29,14 +22,14 @@ pub(crate) enum ForcedEnd {
     /// No human was connected for the reclaim window plus the grace.
     AbandonedReaped,
     /// The match reached the hard duration cap.
-    DurationCapped,
+    DurationCapped(Duration),
 }
 
 impl ForcedEnd {
     pub(crate) fn metric(self) -> &'static str {
         match self {
             Self::AbandonedReaped => "abandoned_reaped",
-            Self::DurationCapped => "duration_capped",
+            Self::DurationCapped(_) => "duration_capped",
         }
     }
 }
@@ -55,15 +48,15 @@ pub(crate) fn forced_end_metric(
     )
 }
 
-/// `OMOBA_MATCH_MAX_DURATION_SECS`: unset or empty is the default; anything
+/// `OMOBA_MATCH_MAX_DURATION_SECS`: unset or empty means no deadline; anything
 /// else must be whole seconds from 1 to 86400, or the server refuses to start.
-pub(crate) fn max_match_duration(value: Option<&str>) -> Result<Duration, String> {
+pub(crate) fn max_match_duration(value: Option<&str>) -> Result<Option<Duration>, String> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(DEFAULT_MATCH_MAX_DURATION);
+        return Ok(None);
     };
     match value.parse::<u64>() {
         Ok(secs) if (1..=MATCH_MAX_DURATION_LIMIT_SECS).contains(&secs) => {
-            Ok(Duration::from_secs(secs))
+            Ok(Some(Duration::from_secs(secs)))
         }
         _ => Err(format!(
             "Invalid {MATCH_MAX_DURATION_ENV}: expected whole seconds from 1 to {MATCH_MAX_DURATION_LIMIT_SECS}"
@@ -105,32 +98,35 @@ impl ServerRuntime {
             .then_some(ForcedEnd::AbandonedReaped)
     }
 
-    /// The latest moment the running match ends unless a base falls first:
-    /// the duration cap or, while no human is connected to a worker, the
-    /// abandoned-match reaping (`None` when no match is running). A reclaim
-    /// resets the reaping, so the value can move later again.
+    /// Report a deadline only during abandonment or with an explicit time limit.
+    /// Reclaiming a seat clears the abandonment deadline.
     pub(crate) fn latest_match_end(&self, now: Instant) -> Option<Instant> {
         let started = self.match_started_at?;
         if !matches!(self.world.game_state, GameState::Running) {
             return None;
         }
-        let capped = started + self.max_match_duration;
+        let capped = self.max_match_duration.map(|limit| started + limit);
         let reaped = self
             .unattended_since
             .filter(|_| self.match_service.worker().is_some())
             .map(|since| since + SESSION_RECLAIM_WINDOW + ABANDONED_MATCH_GRACE);
-        Some(reaped.map_or(capped, |reaped| reaped.min(capped)).max(now))
+        capped
+            .into_iter()
+            .chain(reaped)
+            .min()
+            .map(|end| end.max(now))
     }
 
     fn capped(&self, now: Instant) -> Option<ForcedEnd> {
+        let limit = self.max_match_duration?;
         let started = self.match_started_at?;
         let live = matches!(self.world.game_state, GameState::Running)
             && self
                 .match_service
                 .worker()
                 .is_none_or(|worker| !worker.aborted && !worker.recovery);
-        (live && now.saturating_duration_since(started) >= self.max_match_duration)
-            .then_some(ForcedEnd::DurationCapped)
+        (live && now.saturating_duration_since(started) >= limit)
+            .then_some(ForcedEnd::DurationCapped(limit))
     }
 
     fn end_running_match(&mut self, end: ForcedEnd, now: Instant) {
@@ -150,10 +146,9 @@ impl ServerRuntime {
                 self.unattended_since
                     .map_or(0, |since| now.saturating_duration_since(since).as_millis())
             ),
-            ForcedEnd::DurationCapped => format!(
-                "cap_secs={} connected={connected}",
-                self.max_match_duration.as_secs()
-            ),
+            ForcedEnd::DurationCapped(limit) => {
+                format!("cap_secs={} connected={connected}", limit.as_secs())
+            }
         };
         println!(
             "{}",
@@ -236,13 +231,16 @@ mod tests {
     }
 
     #[test]
-    fn duration_setting_defaults_to_forty_five_minutes_and_rejects_nonsense() {
-        assert_eq!(max_match_duration(None), Ok(Duration::from_secs(2700)));
-        assert_eq!(max_match_duration(Some(" ")), Ok(Duration::from_secs(2700)));
-        assert_eq!(max_match_duration(Some("90")), Ok(Duration::from_secs(90)));
+    fn duration_limit_is_opt_in_and_rejects_invalid_overrides() {
+        assert_eq!(max_match_duration(None), Ok(None));
+        assert_eq!(max_match_duration(Some(" ")), Ok(None));
+        assert_eq!(
+            max_match_duration(Some("90")),
+            Ok(Some(Duration::from_secs(90)))
+        );
         assert_eq!(
             max_match_duration(Some("86400")),
-            Ok(Duration::from_secs(86_400))
+            Ok(Some(Duration::from_secs(86_400)))
         );
         for bad in ["0", "-5", "1.5", "45m", "86401", "18446744073709551616"] {
             let error = max_match_duration(Some(bad)).unwrap_err();
@@ -258,8 +256,14 @@ mod tests {
             "MATCH_METRIC event=abandoned_reaped outcome=Interrupted epoch=7 match=3 elapsed_ms=1234 unattended_ms=9"
         );
         assert!(
-            forced_end_metric(ForcedEnd::DurationCapped, 7, 3, 1, "cap_secs=2700")
-                .starts_with("MATCH_METRIC event=duration_capped ")
+            forced_end_metric(
+                ForcedEnd::DurationCapped(Duration::from_secs(2700)),
+                7,
+                3,
+                1,
+                "cap_secs=2700"
+            )
+            .starts_with("MATCH_METRIC event=duration_capped ")
         );
     }
 
@@ -338,7 +342,8 @@ mod tests {
                 "{actual} ms, expected about {expected} ms"
             );
         };
-        let cap = rt.max_match_duration;
+        let cap = Duration::from_secs(2700);
+        rt.max_match_duration = Some(cap);
         rt.tick(now, 0.0);
         rt.tick_match_service(now);
         near(left_ms(&rt), cap);
@@ -392,9 +397,33 @@ mod tests {
     }
 
     #[test]
+    fn attended_worker_keeps_playing_past_45_minutes_without_a_false_deadline() {
+        let (mut rt, addr, _, now) = running_worker();
+        // Advance the match clock alone. A full tick after a two-hour
+        // network gap would correctly trigger disconnect and AFK handling.
+        for elapsed in [2699, 2700, 3600, 7200] {
+            let later = now + Duration::from_secs(elapsed);
+            rt.enforce_match_lifecycle(later);
+            rt.tick_match_service(later);
+            assert!(!rt.match_service.worker().unwrap().aborted);
+            assert_eq!(status(&rt).phase, Phase::Running);
+            assert_eq!(status(&rt).ends_by_ms, None);
+            assert!(rt.career_view(addr, later).last_result.is_none());
+        }
+        let left = now + Duration::from_secs(7201);
+        rt.handle_packet(addr, ClientPacket::Leave, left);
+        rt.enforce_match_lifecycle(left);
+        assert_eq!(
+            rt.latest_match_end(left),
+            Some(left + SESSION_RECLAIM_WINDOW + ABANDONED_MATCH_GRACE)
+        );
+        cleanup(&rt);
+    }
+
+    #[test]
     fn worker_match_past_the_cap_settles_interrupted_with_humans_connected() {
         let (mut rt, addr, _, now) = running_worker();
-        rt.max_match_duration = Duration::from_secs(600);
+        rt.max_match_duration = Some(Duration::from_secs(600));
         let almost = now + Duration::from_secs(599);
         rt.world.players.get_mut(&addr).unwrap().last_seen = almost;
         rt.tick(almost, 0.0);
@@ -430,7 +459,7 @@ mod tests {
                 team_size: 1,
             },
         );
-        rt.max_match_duration = Duration::from_secs(60);
+        rt.max_match_duration = Some(Duration::from_secs(60));
         let now = Instant::now();
         rt.world.game_state = GameState::Running;
         rt.match_started_at = Some(now);
