@@ -7,6 +7,7 @@ pub mod devices;
 pub mod ekza_library;
 mod email_sign_in;
 pub mod face_submissions;
+mod feedback;
 pub mod game_directory;
 pub mod moderation;
 mod oidc;
@@ -47,13 +48,12 @@ pub const SOCIAL_MIGRATION: &str = include_str!("../migrations/007_social_sign_i
 pub const SOCIAL_REGISTRATION_MIGRATION: &str =
     include_str!("../migrations/010_social_registration.sql");
 /// Portal schema 9 (LR-67): YooKassa supporter donations and Hero tier points.
-/// Number 8 is reserved for LR-20 feedback (launch-readiness section 7).
 pub const YOOKASSA_MIGRATION: &str = include_str!("../migrations/009_yookassa_supporter.sql");
 /// Portal schema 11 (LR-47): the leaderboard listing opt-out.
 pub const LEADERBOARD_MIGRATION: &str = include_str!("../migrations/011_leaderboard.sql");
 pub const REGIONAL_SIGN_IN_MIGRATION: &str = include_str!("../migrations/012_regional_sign_in.sql");
 /// Every portal schema version this build serves, in order.
-pub const PORTAL_SCHEMA: [i32; 15] = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16];
+pub const PORTAL_SCHEMA: [i32; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 #[derive(Clone)]
 pub struct Config {
     pub origin: String,
@@ -237,6 +237,7 @@ impl App {
         sqlx::query("DELETE FROM portal.operation_receipts WHERE (session_id,operation_key) IN (SELECT session_id,operation_key FROM portal.operation_receipts WHERE expires_at<$1 LIMIT 1000)").bind(now()).execute(&self.pool).await?;
         sqlx::query("DELETE FROM portal.web_sessions WHERE session_id IN (SELECT s.session_id FROM portal.web_sessions s WHERE s.expires_at<$1 AND NOT EXISTS(SELECT 1 FROM portal.operation_receipts r WHERE r.session_id=s.session_id) LIMIT 1000)").bind(now()-86400).execute(&self.pool).await?;
         sqlx::query("DELETE FROM portal.audit_events WHERE id IN (SELECT id FROM portal.audit_events WHERE created_at<clock_timestamp()-interval '30 days' LIMIT 1000)").execute(&self.pool).await?;
+        feedback::cleanup(self).await?;
         social::cleanup(self).await?;
         Ok(())
     }
@@ -271,6 +272,7 @@ pub async fn migrate(url: &str) -> std::result::Result<(), String> {
         (5, EKZA_LIBRARY_MIGRATION),
         (6, SUPPORTER_RECOGNITION_MIGRATION),
         (7, SOCIAL_MIGRATION),
+        (8, include_str!("../migrations/008_feedback.sql")),
         (9, YOOKASSA_MIGRATION),
         (10, SOCIAL_REGISTRATION_MIGRATION),
         (11, LEADERBOARD_MIGRATION),
@@ -433,6 +435,9 @@ async fn dispatch(
         return Err(forbidden());
     }
     let ip = ip.to_string();
+    if path == "feedback" && method == Method::POST {
+        return feedback::submit(app, &ip, headers, body).await;
+    }
     // The game's own account protection (LR-18), signed by its active key. Its own
     // per-IP bucket: one status read per session must not eat enrollment attempts.
     if method == Method::POST && path == "auth/devices/recovery-codes" {

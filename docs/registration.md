@@ -173,7 +173,7 @@ Portal migration `010_social_registration.sql` adds only the bounded
 `portal.register_social_profile` function. It locks an existing verified identity,
 allocates its own id and inserts only the fixed nickname; database defaults own
 stats. PUBLIC cannot execute it. The portal runtime receives EXECUTE, not general
-profile INSERT/stat-update grants. Runtime requires versions `[1,2,3,4,5,6,7,9,10]`.
+profile INSERT/stat-update grants. The current API requires portal versions 1 through 16, including feedback (008).
 Apply the release's grants after migration, through the owner-approved rollout.
 The next planned Apple tier/sign-in migrations must use 011/012 in merge order.
 No gameplay wire change: protocol remains 12 in this dev candidate.

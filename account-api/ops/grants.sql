@@ -93,3 +93,5 @@ GRANT SELECT,INSERT ON career_ranked_allocations TO :"game_role";
 REVOKE ALL ON SEQUENCE career_ranked_seasons_season_id_seq FROM :"portal_role", :"game_role";
 GRANT SELECT, INSERT(profile_id) ON portal.deletion_requests TO :"portal_role";
 GRANT INSERT(reporter,server_epoch,match_id,event_id,evidence) ON portal.chat_reports TO :"portal_role";
+GRANT SELECT(request_hash,payload_hash,submitted_at), INSERT, DELETE ON portal.feedback TO :"portal_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON portal.feedback_limits TO :"portal_role";
