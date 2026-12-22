@@ -6,8 +6,33 @@ The adapter reuses the game friendship transaction and nickname validation rules
 [OpenAPI 3.1](docs/openapi.json) describes the wire contract. Game core schema is
 version 6 (3 = revocable device keys, 4 = admission limits and profile retention, LR-16,
 5 = sanctions, moderation audit and chat switch, LR-15, 6 = the rating ladder index, LR-47);
-portal schema has its own versions 1–7 and 9–12 (8 is reserved for LR-20 feedback) and never
+portal schema has its own versions 1–16 (8 adds LR-20 website feedback) and never
 runs Prisma/Drizzle push.
+
+## Website feedback
+
+The regional portal submits guest reports to `POST /v1/feedback` with the
+trusted region and a fresh Idempotency-Key per message. A retry with the same
+key and identical bytes is safe. The endpoint has no read method. Five new
+reports per UTC hour per address are allowed. The hourly address hash is
+kept separately, expires at the next cleanup after rollover and is never
+attached to a report. The cleanup worker expires reports after 90 days.
+No contact, account, log, game result or attachment is requested.
+
+Run on the selected region using an operator connection with read access:
+
+```sh
+psql -Xq -f account-api/ops/feedback.sql
+psql -Xq -v category=bug -v before=2026-12-01T00:00:00Z -f account-api/ops/feedback.sql
+```
+
+Read the latest 50 entries as untrusted JSON lines. Keep raw messages inside
+their region. The service role cannot read message text. Deploy migration 008
+and its two grants before starting this API, then enable the site links. The
+previous API requires the exact prior version set. For rollback, withdraw the
+links, stop the new API, move both feedback tables into a restricted holding
+schema and remove only version 8 in one owner transaction before restoring
+the previous binary. Keep the retention deadline for any held reports.
 
 ## Database and migration
 

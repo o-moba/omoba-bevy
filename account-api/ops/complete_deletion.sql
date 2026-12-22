@@ -41,7 +41,7 @@ BEGIN
        (SELECT array_agg(version ORDER BY version) FROM public.career_schema_version)
            IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14] OR
        (SELECT array_agg(version ORDER BY version) FROM portal.schema_version)
-           IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,9,10,11,12,13,14,15,16] THEN
+           IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16] THEN
         RAISE EXCEPTION 'Unexpected account region or schema';
     END IF;
     PERFORM 1 FROM public.career_profiles WHERE profile_id=target
