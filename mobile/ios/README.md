@@ -17,6 +17,18 @@ production dependency is required.
 The Simulator script is separate: its arm64 executable cannot run on an iPhone.
 The device builder checks Mach-O platform metadata, not just the CPU name.
 
+## Reproduce a launch failure in Simulator
+
+Run `python3 mobile/ios/build_simulator.py --release --output /path/to/fresh-output`
+to package the optimized simulator client with symbols. Without `--release`, the
+script builds the debug client. Use a fresh output folder to avoid stale assets.
+On a dedicated test simulator, install the printed app path and run
+`xcrun simctl launch --console <simulator-udid> space.ekza.omoba.beta`.
+Check the first region prompt, confirm the region and wait for Home. Relaunch
+with the saved profile and check recovery after backgrounding. Keep console
+output and crash reports private. Repeat on physical hardware with the actual
+TestFlight build before resubmission.
+
 ## Build and package
 
 Run from the primary repository root (`omoba-bevy`). No adjacent worktree or
