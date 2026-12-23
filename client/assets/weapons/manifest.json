@@ -5,7 +5,7 @@
       "id": "forge-sword",
       "name": "Forge Sword",
       "model": "weapons/forge-sword.glb",
-      "sha256": "a3ce6addf6d75faebd3de130e87031bf85231f8e1a3124dd3d7dc4d9de1a2162",
+      "sha256": "a29431abf04154937e6edf586639a2228c8dec8da1776e4e71cdd2aba485d371",
       "approved_classes": ["warrior"],
       "grip": {
         "bone": "rightHand",

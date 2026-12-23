@@ -4,6 +4,7 @@
 //! entities. Bone names are never used for binding. Runtime clips preserve each
 //! rig's local translations and never animate the authoritative player root.
 mod binding;
+mod cape;
 mod embedded;
 mod motion;
 mod retarget;
@@ -62,7 +63,14 @@ impl HumanoidRuntimeLibrary {
             .map_err(|error| format!("Cannot read humanoid metadata: {error}"))?;
         let rig = HumanoidRig::from_document(&document)?;
         let motion = SharedHumanoidMotion::embedded()?;
-        let (retargeted, animated_nodes) = retarget::retarget_all(&rig, motion)?;
+        let (mut retargeted, mut animated_nodes) = retarget::retarget_all(&rig, motion)?;
+        cape::attach(
+            &document,
+            &rig,
+            motion,
+            &mut retargeted,
+            &mut animated_nodes,
+        )?;
         let mut handles: HashMap<String, Handle<AnimationClip>> = retargeted
             .into_iter()
             .map(|(name, clip)| (name, clips.add(clip)))

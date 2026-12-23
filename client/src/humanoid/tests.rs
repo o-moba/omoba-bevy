@@ -702,3 +702,44 @@ fn optional_real_vrm1_export_retargets_at_runtime() {
     }
     assert!(animated.contains(&rig.bones["leftThumbMetacarpal"]));
 }
+
+#[test]
+fn warrior_cape_uses_body_timing_and_never_replaces_a_humanoid_track() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/avatars/set01-warrior.glb");
+    let glb = std::fs::read(path).unwrap();
+    let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let mut document: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+    let rig = HumanoidRig::from_document(&document).unwrap();
+    let motion = motion();
+    let (mut clips, mut targets) = retarget::retarget_all(&rig, &motion).unwrap();
+    let body = targets.clone();
+    cape::attach(&document, &rig, &motion, &mut clips, &mut targets).unwrap();
+    assert_eq!(targets.len(), body.len() + 12);
+    for (name, clip) in &clips {
+        assert_eq!(clip.duration(), motion.clips[name].duration);
+        for &node in &targets[body.len()..] {
+            assert!(!body.contains(&node));
+            assert_eq!(clip.curves()[&humanoid_target_id(node)].len(), 1);
+        }
+    }
+
+    let baked: std::collections::BTreeMap<String, Vec<Vec<[f32; 4]>>> =
+        serde_json::from_str(include_str!("../../assets/animations/warrior-cape-v1.json")).unwrap();
+    for name in ["idle", "walk", "run"] {
+        for track in &baked[name] {
+            let first = Quat::from_array(track[0]);
+            assert!(track.iter().all(|&q| Quat::from_array(q).is_normalized()));
+            assert!(
+                track
+                    .iter()
+                    .any(|&q| first.angle_between(Quat::from_array(q)) > 0.05)
+            );
+        }
+    }
+    // A mistaken association with a character joint must fail before binding.
+    document["skins"][0]["extras"]["omobaCapeV1"][0] = rig.bones["head"].into();
+    let before = targets.clone();
+    assert!(cape::attach(&document, &rig, &motion, &mut clips, &mut targets).is_err());
+    assert_eq!(targets, before);
+}

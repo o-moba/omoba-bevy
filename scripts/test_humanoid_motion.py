@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import bake_warrior_cape as cape
 import export_humanoid_motion as motion
 import retarget_animations as legacy
 
@@ -78,6 +79,15 @@ class SharedHumanoidMotionTests(unittest.TestCase):
     def test_checked_in_library_is_exact_deterministic_export(self):
         self.assertEqual(motion.OUTPUT.read_bytes(), motion.encode_library(self.library))
         self.assertEqual(motion.encode_library(self.library), motion.encode_library(motion.export_library()))
+
+    def test_warrior_cape_matches_shared_motion(self):
+        baked = json.loads(cape.OUTPUT.read_text())
+        self.assertEqual(baked.keys(), self.library["clips"].keys())
+        for name, clip in self.library["clips"].items():
+            with self.subTest(clip=name):
+                # Compare numeric samples so signed zero from quaternion math is immaterial.
+                self.assertTrue(baked[name] == cape.bake(name, clip),
+                                "Rebuild the cape with python3 scripts/bake_warrior_cape.py")
 
     def test_sprint_is_actual_source_not_faster_walk(self):
         run, walk = (self.library["clips"][name] for name in ("run", "walk"))
