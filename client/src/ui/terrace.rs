@@ -138,6 +138,20 @@ pub(crate) fn layer(root: &mut ChildSpawnerCommands, file: &'static str) {
     root.spawn((fill(), Art::layer(file), Pickable::IGNORE));
 }
 
+/// Light from the top left like the mirror's --tc-window. Drawn natively
+/// for panels whose contents drive the size (no image intrinsic dimensions).
+pub(crate) fn window_wash() -> BackgroundGradient {
+    use super::tokens::color;
+    BackgroundGradient::from(LinearGradient::new(
+        155f32.to_radians(),
+        vec![
+            ColorStop::percent(color::SURFACE_2, 0.),
+            ColorStop::percent(color::SURFACE_1_OPAQUE, 48.),
+            ColorStop::percent(color::SURFACE_0, 100.),
+        ],
+    ))
+}
+
 #[derive(Component)]
 pub(crate) struct Enamel;
 pub(crate) fn button<T: UiActionT>(node: Node, action: T, id: impl Into<TestId>) -> impl Bundle {

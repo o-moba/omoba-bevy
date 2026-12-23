@@ -1267,8 +1267,10 @@ fn adapt_phone_layout(
             name if name.starts_with("ShopBuy-") => {
                 let (card_width, card_height) = metric::phone_shop_card(width);
                 node.width = Val::Percent(card_width);
-                node.height = Val::Px(card_height);
-                node.min_height = node.height;
+                // The price, upgrade credit and reason can wrap independently.
+                // Let the taller card set the row height before scrolling.
+                node.height = Val::Auto;
+                node.min_height = Val::Px(card_height);
                 node.padding = UiRect::all(Val::Px(if width < 650.0 { 6.0 } else { 7.0 }));
                 node.row_gap = Val::Px(if width < 650.0 { 2.0 } else { 3.0 });
             }

@@ -73,9 +73,44 @@ impl KitSource {
     fn path(self, hi: bool) -> &'static str {
         match self {
             KitSource::Icon(icon) => icon.path(hi),
-            KitSource::Frame(frame) => frame.path(hi),
+            Self::Frame(Frame::Ornament) => Frame::Ornament.path(hi),
+            Self::Frame(Frame::Panel) => "ui/terrace/window-frame.png",
+            Self::Frame(Frame::Tile) => "ui/terrace/tile-frame.png",
+            Self::Frame(Frame::ButtonPrimary) => "ui/terrace/button-primary.png",
+            Self::Frame(Frame::ButtonPrimaryHover) => "ui/terrace/button-primary-hover.png",
+            Self::Frame(Frame::ButtonPrimaryPressed) => "ui/terrace/button-primary-pressed.png",
+            Self::Frame(Frame::ButtonPrimaryDisabled) => "ui/terrace/button-primary-disabled.png",
+            Self::Frame(Frame::ButtonSecondary) => "ui/terrace/button-secondary.png",
+            Self::Frame(Frame::ButtonSecondaryHover) => "ui/terrace/button-secondary-hover.png",
+            Self::Frame(Frame::ButtonSecondaryPressed) => "ui/terrace/button-secondary-pressed.png",
+            Self::Frame(Frame::ButtonSecondaryDisabled) => {
+                "ui/terrace/button-secondary-disabled.png"
+            }
+            Self::Frame(Frame::ButtonDanger) => "ui/terrace/button-danger.png",
+            Self::Frame(Frame::ButtonDangerHover) => "ui/terrace/button-danger-hover.png",
+            Self::Frame(Frame::ButtonDangerPressed) => "ui/terrace/button-danger-pressed.png",
+            Self::Frame(Frame::ButtonDangerDisabled) => "ui/terrace/button-danger-disabled.png",
             KitSource::Sprite(sprite) => sprite.path(hi),
+            Self::Background(
+                Background::LivingArenaPlate
+                | Background::LivingStagePlate
+                | Background::MenuArena
+                | Background::MenuStage,
+            ) => "ui/terrace/terrace.webp",
+            Self::Background(
+                Background::LivingArenaForeground | Background::LivingStageForeground,
+            ) => "ui/terrace/sky-haze.png",
             KitSource::Background(background) => background.path(hi),
+        }
+    }
+
+    // All Terrace frames share the 2x source. Density changes their
+    // destination scale only, including on 3x Android screens.
+    fn texel(self, hi: bool) -> f32 {
+        if hi || matches!(self, Self::Frame(f) if f != Frame::Ornament) {
+            2.
+        } else {
+            1.
         }
     }
 
@@ -194,7 +229,7 @@ pub(crate) fn resolve_kit_images(
             continue;
         }
         let hi = high || (density.hi() && !low);
-        let texel = if hi { 2.0 } else { 1.0 };
+        let texel = kit.source.texel(hi);
         let handle: Handle<Image> = assets.load(kit.source.path(hi));
         let mode = match kit.source.insets() {
             Some(insets) if kit.frame.is_none() => {
@@ -387,6 +422,12 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut paths = Vec::new();
         for hi in [false, true] {
+            paths.extend(Frame::ALL.iter().map(|f| KitSource::Frame(*f).path(hi)));
+            paths.extend(
+                Background::ALL
+                    .iter()
+                    .map(|b| KitSource::Background(*b).path(hi)),
+            );
             paths.extend(Icon::ALL.iter().map(|icon| icon.path(hi)));
             paths.extend(Frame::ALL.iter().map(|frame| frame.path(hi)));
             paths.extend(Sprite::ALL.iter().map(|sprite| sprite.path(hi)));

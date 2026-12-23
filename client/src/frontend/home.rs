@@ -811,7 +811,7 @@ fn spawn_home(
                                 justify_content: JustifyContent::Center,
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.005, 0.025, 0.025, 0.82)),
+                            BackgroundColor(crate::ui::theme::BACKDROP.with_alpha(0.82)),
                             ModalRoot(ModalId::GameMode),
                             GlobalZIndex(ModalId::GameMode.layer()),
                             Name::new("HomeModeSheet"),
@@ -828,7 +828,7 @@ fn spawn_home(
                                     row_gap: Val::Px(6.),
                                     ..default()
                                 },
-                                BackgroundColor(theme::PANEL_OPAQUE),
+                                crate::ui::terrace::window_wash(),
                                 BorderColor::all(theme::EDGE),
                             ))
                             .with_children(|sheet| {
@@ -2018,7 +2018,7 @@ fn spawn_compatibility_detail(
                 ..default()
             },
             tr("net.retry"),
-            TextStyle::new(TextRole::Button),
+            TextStyle::keep_case(TextRole::Label),
             ButtonKind::Secondary,
             None,
             HomeAction::Retry,
@@ -2148,7 +2148,7 @@ fn spawn_choice_banner(
                                 ..default()
                             },
                             label,
-                            TextStyle::new(TextRole::Button).sized(Metric::new(13.0, 13.0)),
+                            TextStyle::keep_case(TextRole::Label).sized(Metric::new(13.0, 13.0)),
                             ButtonKind::Secondary,
                             None,
                             action,

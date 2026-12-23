@@ -117,6 +117,8 @@ pub fn heading(text: impl crate::i18n::UiLabel, size: f32) -> impl Bundle {
             font_size: (size).into(),
             ..default()
         },
+        crate::ui::theme::TextStyle::keep_case(crate::ui::tokens::TextRole::Heading),
+        crate::ui::theme::PhoneSized,
         TextColor(IVORY),
         MenuTypography {
             size,

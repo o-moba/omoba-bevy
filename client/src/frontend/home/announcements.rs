@@ -176,7 +176,7 @@ pub(super) fn banner(
                             ..default()
                         },
                         tr("home.news.dismiss"),
-                        TextStyle::new(TextRole::Button).sized(Metric::new(13.0, 13.0)),
+                        TextStyle::keep_case(TextRole::Label).sized(Metric::new(13.0, 13.0)),
                         ButtonKind::Secondary,
                         None,
                         HomeAction::DismissNews(id),

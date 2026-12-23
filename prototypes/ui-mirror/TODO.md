@@ -4,6 +4,17 @@ Start with the [English HTML mirror](index.html). For each task, change the exam
 
 The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This pass targets 0.50.0 on the 0.49.1 mainline. The initial review used the macOS client with touch input at 791 × 360 in English.
 
+## Terrace follow-up
+
+- [x] Share colors, title styles, panels, stage art and button states across start, account, social, selection, queue, match, settings and results. Keep match colors and danger actions distinct.
+- [x] Link all 123 examples to Rust controls or visual anchors and check 17 interactive paths. Mark states without a separate comparison in the index.
+- [x] Keep the identity panel next to account controls when space permits. Scroll the card editor under its header and keep appearance tabs in native order.
+- [x] Check short phone layouts for game settings, both scoreboards, voting, the ready check, draft, ten-player loading, results, history and replay.
+- [x] Protect the sending area from coaching hints and the FPS readout. Check both keyboard states in a local match.
+- [x] Let the longest shop description and purchase reason size each row. Check the final price bounds for all 16 products.
+
+Visual evidence for this pass uses English at 791 × 360 in the Mac touch renderer and 2374 × 1080 on Android. The local review pairs the available states with native frames and keeps comparison data outside the repository. Uncaptured routes, real account services, other languages, tablet hardware and controller behavior require separate verification.
+
 ## Art direction · HTML and native preview
 
 The focused English Bevy route covers Home, Heroes, the practice picker, score, Info and a live lane. Viewports on macOS are 791 × 360 and 1024 × 768 with touch controls and 1280 × 720 with desktop controls. The tablet is simulated.

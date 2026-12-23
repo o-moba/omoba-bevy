@@ -62,7 +62,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
     parser.add_argument("--captures", type=Path, help="Private screenshots named <screen-id>.png or .webp")
-    parser.add_argument("--before", type=Path, help="Previous HTML views named <screen-id>.png or .webp")
+    parser.add_argument("--before", type=Path, help="Previous HTML or native frames named <screen-id>.png or .webp")
     args = parser.parse_args()
     if args.before and not args.before.is_dir():
         parser.error("Missing prior design directory")

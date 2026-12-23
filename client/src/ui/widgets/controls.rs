@@ -294,7 +294,10 @@ pub(crate) fn tab<T: UiActionT>(
                                 .sized(crate::ui::tokens::Metric::new(14., 12.)),
                         )
                     } else {
-                        theme::role_text(TextRole::Button)
+                        theme::styled_text(
+                            theme::TextStyle::keep_case(TextRole::Label)
+                                .sized(crate::ui::tokens::Metric::new(16., 14.)),
+                        )
                     },
                     TextColor(color::TEXT_SECONDARY),
                 ))

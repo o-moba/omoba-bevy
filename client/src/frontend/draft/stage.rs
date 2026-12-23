@@ -97,7 +97,7 @@ pub(crate) fn spawn_team_stage(
                 border_radius: BorderRadius::all(Val::Px(12.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.018, 0.045, 0.041, 0.65)),
+            BackgroundColor(theme::BACKDROP.with_alpha(0.65)),
             Name::new("PrematchTeamStage"),
         ))
         .with_children(|stand| {
@@ -179,7 +179,7 @@ pub(crate) fn spawn_team_stage(
                                 overflow: Overflow::clip(),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.022, 0.051, 0.044, 0.94)),
+                            BackgroundColor(theme::BACKDROP.with_alpha(0.94)),
                             BorderColor::all(if mine { theme::GOLD } else { theme::PANEL_EDGE }),
                             Name::new(format!("PrematchStagePlayer-{}", player.player_id)),
                         ));

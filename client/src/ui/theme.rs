@@ -393,9 +393,8 @@ pub fn button_label_color(kind: ButtonKind, selected: bool, state: ButtonState) 
         return color::TEXT_DISABLED;
     }
     match kind {
-        ButtonKind::Primary | ButtonKind::Team(_) | ButtonKind::SkillUpgrade => {
-            color::TEXT_ON_PRIMARY
-        }
+        ButtonKind::Primary | ButtonKind::Team(_) => color::TEXT_ON_GOLD,
+        ButtonKind::SkillUpgrade => color::TEXT_ON_PRIMARY,
         ButtonKind::Secondary if selected => color::TEXT_GOLD,
         ButtonKind::Link => match state {
             ButtonState::Hover => color::TEXT_GOLD,
@@ -1186,7 +1185,7 @@ mod tests {
         use ButtonState::*;
         assert_eq!(
             button_label_color(Primary, false, Idle),
-            color::TEXT_ON_PRIMARY
+            color::TEXT_ON_GOLD
         );
         assert_eq!(button_label_color(Secondary, true, Idle), color::TEXT_GOLD);
         assert_eq!(

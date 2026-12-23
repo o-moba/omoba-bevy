@@ -138,6 +138,7 @@ ENUMS = {
 }
 
 TITLES = {
+    "collection": "Appearance",
     "settings-language": "Settings · language",
     "debug-tools": "Debug tools",
     "respawn-defeat": "Respawn countdown",
@@ -196,19 +197,85 @@ CONTROLS = [
         "HomeRanked": '[data-do="mode/ranked"]',
         "HomeCasual": '[data-do="mode/casual"]',
     }),
-    ("offline-hero-picker favorite shard-picker hero-select", "team/practice_picker", {
+    (GROUPS["Heroes & appearance"]["picker"], "team/practice_picker", {
         "PracticePickerRoot": ".hero-view", "PracticeRoster": ".roster",
         "PracticeStage": ".hero-pane", "PracticePreview": ".preview-figure",
         "PracticeHeroName": ".hero-line h2", "PracticeHeroRole": ".role",
     }),
     ("favorite", "team/practice_picker", {"SaveFavorite": ".save-star"}),
-    ("offline-hero-picker shard-picker hero-select", "team/practice_picker", {"FindMatchButton": ".start-play"}),
+    ("offline-hero-picker shard-picker hero-select hud-entry hero-select-rejection", "team/practice_picker", {"FindMatchButton": ".start-play"}),
     ("collection", "frontend/collection", {
         "CollectionBack": ".row-title .hit", "CollectionGrid": ".roster",
         "AvatarDetailPanel": ".hero-pane",
     }),
+    (GROUPS["Heroes & appearance"]["appearance"], "frontend/collection", {
+        "CollectionAll": '.filters [data-do="go/collection"]',
+        "CollectionWeapons": '.filters [data-do="go/weapons"]',
+        "CollectionFace": '.filters [data-do="go/face"]',
+        "CollectionIncluded": '.filters [data-do="go/collection-included"]',
+        "CollectionStudio": '.filters [data-do="go/avatar-studio"]',
+    }),
+    (GROUPS["Results & career"]["career"], "career", {
+        "CareerProfileTab": '.tabs [data-do="go/career-profile"]',
+        "CareerHistoryTab": '.tabs [data-do="go/career-history"]',
+        "CareerFriendsTab": '.tabs [data-do="go/career-friends-list"]',
+    }),
+    ("career-profile", "career", {
+        "CareerIdentity": ".player-card", "CareerPanel": ".pane",
+    }),
+    ("game-menu offline-game-menu match-menu", "pause_menu", {
+        "PauseMenuPanel": ".game-panel", "SettingsButton": '.game-panel [data-do="go/settings-sound"]',
+        "PauseMenuResumeButton": ".game-panel .actions:last-child .strong",
+    }),
+    (GROUPS["Menu & controls"]["settings"], "pause_menu", {
+        "SettingsTabSound": '.rail [data-do="go/settings-sound"]',
+        "SettingsTabGraphics": '.rail [data-do="go/settings-graphics"]',
+        "SettingsTabCamera": '.rail [data-do="go/settings-camera"]',
+        "SettingsTabHud": '.rail [data-do="go/settings-hud"]',
+        "SettingsTabLanguage": '.rail [data-do="go/settings-language"]',
+        "SettingsTabAbout": '.rail [data-do="go/settings-about"]',
+        "PauseMenuSettingsSection": ".settings-pane .surface",
+    }),
     ("profile-card", "frontend/card", {"CardBack": ".frame > header .hit"}),
-    ("party-lobby", "frontend/lobby", {"LobbyBack": ".frame > header .hit"}),
+    (GROUPS["Party & queue"]["party"], "frontend/lobby", {
+        "LobbyBack": ".frame > header .hit", "LobbySocialScroll": ".people .scroll",
+    }),
+    ("boot", "frontend/boot", {"BootSplash": ".splash", "BootTitle": ".splash h1"}),
+    ("region legal legal-doc region-restart", "legal", {
+        "LegalCardPanel": ".sheet", "LegalCardTitle": ".sheet header h2",
+    }),
+    ("legal", "legal", {"LegalAccept": '.sheet [data-do="go/home"]'}),
+    ("server-entry", "mobile_ui", {
+        "ConnectionLobbyField": ".sheet input", "ConnectionUse": ".sheet .actions .strong",
+    }),
+    ("ekza-account", "frontend/collection", {"CollectionConnectAccount": ".sheet"}),
+    ("wallet", "frontend/collection", {"CollectionConnectWallet": ".sheet"}),
+    (GROUPS["Heroes & appearance"]["aura"], "supporter", {"SupporterClose": ".frame > header .hit"}),
+    ("draft-avatars draft-weapons draft-locked draft-error", "frontend/draft", {
+        "DraftCancel": ".frame > header .hit",
+    }),
+    ("prematch-countdown loading-teams party-stage-countdown party-stage-loading", "frontend/loading", {
+        "LoadingPhaseTitle": ".frame > header h1", "LoadingRoster": ".load-teams",
+        "LoadingReadyCount": ".loading-summary b",
+    }),
+    ("skill-description", "mobile_controls", {"MobileSkillDescription": ".skill-card"}),
+    ("respawn-defeat", "player/respawn_ui", {"RespawnCountdown": ".sheet h2"}),
+    ("reaction-bubble", "social", {"SocialReactionBubble": ".bubble"}),
+    ("reaction-wheel", "social", {"SocialWheelCancel": ".wheel .hit"}),
+    ("reconnect", "net/recovery_ui", {
+        "MatchRecoveryControls": ".sheet", "RecoveryHome": '.sheet [data-do="go/resume-match"]',
+    }),
+    ("sculpture", "sponsorship/info", {"SculptureInfo": ".sheet", "SculptureInfoClose": ".sheet .hit"}),
+    ("vote-remake vote-surrender", "pause_menu/match_votes/prompt", {
+        "MatchVotePrompt": ".sheet", "MatchVotePromptYes": ".sheet .strong",
+        "MatchVotePromptNo": '.sheet .actions [data-do="go/hud"]',
+    }),
+    ("offline-practice-controls debug-tools", "debug/tools_page", {
+        "PauseMenuPracticeBackButton": ".frame > header .hit",
+    }),
+    ("debug-console", "debug/console", {"DebugConsole": ".terminal"}),
+    ("debug-hud", "render_settings", {"MeasuredFps": ".diagnostics"}),
+    ("combat-test", "sandbox/ui", {"CombatTestPanel": ".pane", "CombatTestClose": ".frame > header .hit"}),
     ("draft party-stage-draft ranked-draft", "frontend/draft", {
         "DraftLock": '[data-do="go/draft-locked"]', "DraftCancel": ".frame > header .hit",
     }),
@@ -217,7 +284,7 @@ CONTROLS = [
         "LoadingTipArea": ".loading-tip", "LoadingTipText": ".loading-tip span",
     }),
     ("home-help hud-help", "help_overlay", {"HelpDismissButton": ".actions .strong"}),
-    ("hud offline-practice shard-hud", "edge_hud", {"MatchScoreButton": ".score-ribbon"}),
+    (GROUPS["On the field"]["battle"], "edge_hud", {"MatchScoreButton": ".score-ribbon"}),
     ("hud offline-practice shard-hud hud-lane-fight", "mobile_controls", {
         "MobileJoystick": ".joystick", "MobileAttack": ".attack", "MobileRecall": ".recall",
         "MobileHaste": ".haste", "MobileDash": ".dash",
@@ -225,7 +292,10 @@ CONTROLS = [
         **{f"MobileAbility-{i}": f".cast.c{i}" for i in range(4)},
     }),
     ("hud offline-practice shard-hud", "shop", {"GoldShopButton": ".hud-map .choice"}),
-    ("shop shop-purchase shop-away", "shop", {"ShopCloseButton": ".frame > header .hit"}),
+    ("shop shop-purchase shop-away", "shop", {
+        "ShopCloseButton": ".frame > header .hit", "ShopCards": ".products",
+        "ShopEquipment": ".inventory", "ShopBalance": ".inventory h2", "ShopInventory": ".bag",
+    }),
     ("scoreboard phone-target-scoreboard shard-score", "edge_hud", {
         "ScoreboardInfoButton": '[data-do="modal/gold"]',
         "ScoreboardCloseButton": '[data-do="closeScore"]',
@@ -239,22 +309,32 @@ CONTROLS = [
 
 # Add a short verification record after comparing a native build with the HTML.
 # Example format per screen ID: build, viewport, evidence path and remaining differences.
-TOUCH_BUILD = "Bevy 0.50.0 · macOS touch 791×360 EN · "
-ART_BUILD = (
-    "Bevy 0.50.0 art preview · EN · Android 2374×1080 device, "
-    "macOS 791×360 and 1024×768 touch profiles, 1280×720 desktop · "
-)
-ART_FRAMES = {
-    "home": ART_BUILD + "home.png · Stock Warrior illustration. Mode and Play clear the stage. Status is live.",
-    "mode-select": TOUCH_BUILD + "mode-select.png · Local and unavailable choices use the actual connection.",
-    "favorite": ART_BUILD + "favorite.png · Mage, side star and four skills. Phone fits eight names or 17 faces. Taller profiles fit all 17 names.",
-    "offline-hero-picker": ART_BUILD + "offline-hero-picker.png · The practice action replaces the star. Starts a local 5v5.",
-    "hud": ART_BUILD + "hud.png · Live lane and actors. Touch and desktop controls differ. The HTML encounter is illustrative.",
-    "offline-practice": ART_BUILD + "offline-practice.png · Live practice with ten players and functional match controls.",
-    "scoreboard": ART_BUILD + "scoreboard.png · Both teams fit with Info open or closed. Player data varies by session.",
-}
+TOUCH_BUILD = "Bevy 0.50.0 Terrace · macOS touch 791×360 EN · "
 PARITY = {
-    **ART_FRAMES,
+    "home": TOUCH_BUILD + "home.png · Stock Warrior. Profile, utilities, four shortcuts and mode clear the stage.",
+    "mode-select": TOUCH_BUILD + "mode-select.png · Connection and market determine available modes.",
+    "favorite": TOUCH_BUILD + "favorite.png · Mage. Both densities, last row, filter and ability tooltip checked.",
+    "offline-hero-picker": TOUCH_BUILD + "offline-hero-picker.png · The practice action replaces the star.",
+    "hud": "Bevy 0.50.0 Terrace · Android 2374×1080 EN · hud.png · Local practice, live terrain and combat controls. The HTML scene uses sample actors.",
+    "offline-practice": TOUCH_BUILD + "offline-practice.png · Local 5v5. The lane, targets and data are live.",
+    "scoreboard": TOUCH_BUILD + "scoreboard.png · Both teams fit with Info open and closed.",
+    "profile-card": TOUCH_BUILD + "profile-card.png · Header stays up while the hero, accent and title controls scroll.",
+    "collection-included": TOUCH_BUILD + "collection-included.png · The shipped library uses the selected model and a separate card action.",
+    "weapons": TOUCH_BUILD + "weapons.png · Offline preview. Studio needs a connected account for the owned list.",
+    "face": TOUCH_BUILD + "face.png · The face picker and import controls use the same tab row. No file was selected.",
+    "avatar-studio": TOUCH_BUILD + "avatar-studio.png · Offline Studio controls. The HTML uses an example catalogue.",
+    "home-help": TOUCH_BUILD + "home-help.png · First-match guide with a fixed dismissal control.",
+    "home-help-closed": TOUCH_BUILD + "home-help-closed.png · Returned to Home.",
+    "game-menu": TOUCH_BUILD + "game-menu.png · Compact front-end menu. Available shortcuts depend on the build.",
+    "match-menu": TOUCH_BUILD + "match-menu.png · Match controls and a simulated remake option.",
+    "settings-sound": TOUCH_BUILD + "settings-sound.png · Audio controls share the settings rail.",
+    "settings-graphics": TOUCH_BUILD + "settings-graphics.png · Scrolled to model scale and graphics reset.",
+    "settings-language": TOUCH_BUILD + "settings-language.png · English selected. About depends on the market.",
+    "offline-local-chat": TOUCH_BUILD + "offline-local-chat.png · Local composer with the keyboard hidden. No messages sent.",
+    "party-lobby": TOUCH_BUILD + "party-lobby.png · Solo party. The social rail reflects an unavailable server.",
+    "searching": TOUCH_BUILD + "searching.png · Offline request. The queue and player data vary.",
+    "post-match": TOUCH_BUILD + "post-match.png · Local practice without recorded statistics.",
+    "vote-remake": TOUCH_BUILD + "vote-remake.png · Synthetic in-match prompt with both voting actions.",
     "shard-picker": TOUCH_BUILD + "shard-picker.png · The same gallery starts local 3v3.",
     "shard-score": TOUCH_BUILD + "shard-score.png · Three 44-unit rows per team. Live HUD behind the score.",
     "collection": TOUCH_BUILD + "collection.png · Eight entries fit. Studio, Face and Weapons have separate tabs.",
@@ -271,7 +351,7 @@ PARITY = {
     "loading-failed": TOUCH_BUILD + "loading-failed.png · Offline connection failure with retry, cancel and tips.",
     "result": TOUCH_BUILD + "result.png · Fixture with a surrender victory, totals, XP and replay.",
     "vote-surrender": TOUCH_BUILD + "vote-surrender.png · Fixture with a vote in progress. Both answers share a row.",
-    "career-profile": TOUCH_BUILD + "career-profile.png · Fixture with career level and placement.",
+    "career-profile": TOUCH_BUILD + "career-profile.png · Synthetic player identity, career and account actions side by side.",
     "career-history": TOUCH_BUILD + "career-history.png · Fixture with outcomes, colored markers and details.",
     "career-result": TOUCH_BUILD + "career-result.png · Fixture with a saved result and fixed replay controls.",
     "career-result-bottom": TOUCH_BUILD + "career-result-bottom.png · Fixture at the end of the result list.",
@@ -281,8 +361,8 @@ PARITY = {
     "career-friends-list": TOUCH_BUILD + "career-friends-list.png · Fixture with friends scrolled into view.",
     "career-friend-profile": TOUCH_BUILD + "career-friend-profile.png · Fixture with a sample friend profile.",
     "career-website": TOUCH_BUILD + "career-website.png · Fixture of the account link page. No sign-in attempted.",
-    "hero-select": TOUCH_BUILD + "hero-select.png · Loopback practice. Warden selected with the shipped appearance.",
-    "draft": TOUCH_BUILD + "draft.png · Loopback practice. Warden and Jungle selected before locking in.",
+    "hero-select": TOUCH_BUILD + "hero-select.png · Practice picker with the default Warrior and all role filters.",
+    "draft": TOUCH_BUILD + "draft.png · Loopback practice. Warrior and Jungle selected before locking in.",
     "prematch-countdown": TOUCH_BUILD + "prematch-countdown.png · Loopback practice. All ten players fit above the countdown status.",
     "loading-teams": TOUCH_BUILD + "loading-teams.png · Loopback practice. Both fifth players remain above the readiness indicator.",
     "in-match-first": TOUCH_BUILD + "in-match-first.png · Loopback practice. A short hint points to the controls guide in the game menu.",
@@ -342,9 +422,8 @@ def screen_index():
         require(key in screens and record.strip(), f"Missing comparison details for {key}")
         screens[key]["parity"] = record
     for key, entry in screens.items():
-        if key not in ART_FRAMES and entry["view"] in {"home", "picker", "battle"}:
-            previous = " Previous reference · " + entry["parity"] if "parity" in entry else ""
-            entry["parity"] = "Art preview · This state still needs its own visual comparison." + previous
+        require(entry.get("controls"), f"Map at least one native control or visual anchor for #{key}")
+        entry.setdefault("parity", "Terrace · Shared styling. This state has no separate visual comparison yet.")
     return screens
 
 
@@ -438,6 +517,25 @@ def catalog():
     return dict(heroes=heroes, looks=copy["looks"], items=items)
 
 
+def sync_palette(write):
+    """The same local overrides are merged by client/build.rs."""
+    folder = ROOT / "client/ui/tokens"
+    base = read(folder / "verdant-crown.json")
+    palette = read(folder / "terrace.json")
+    lines = ["/* Updated by sync.py --write from the client palette. */", "#game {"]
+    for key, value in palette.items():
+        require(key.startswith("color.") and key in base, f"Unknown palette key {key}")
+        require(re.fullmatch(r"#[0-9A-F]{8}", value), f"Invalid sRGB color for {key}")
+        name = key[6:].replace(".", "-").replace("_", "-")
+        lines.append(f"  --tc-{name}: {value};")
+    lines.append("}")
+    path = HERE / "palette.css"
+    generated = "\n".join(lines) + "\n"
+    if write:
+        path.write_text(generated, encoding="utf-8")
+    require(path.is_file() and path.read_text() == generated, "Palette drift. Run sync.py --write")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="Refresh checked-in browser data")
@@ -450,6 +548,7 @@ def main():
         if not args.write:
             return
     data = catalog()
+    sync_palette(args.write)
     for name, value in [("screens", screens), ("catalog", data)]:
         target = HERE / f"{name}.js"
         rows = [f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in value.items()]

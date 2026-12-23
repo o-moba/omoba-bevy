@@ -206,7 +206,7 @@ fn button(
             ..default()
         },
         text,
-        theme::TextStyle::new(TextRole::Button).sized(Metric::new(14.0 * unit, 14.0 * unit)),
+        theme::TextStyle::keep_case(TextRole::Label).sized(Metric::new(14.0 * unit, 14.0 * unit)),
         ButtonKind::Secondary,
         None,
         action,

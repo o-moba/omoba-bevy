@@ -733,6 +733,7 @@ fn render_loading(
                 CoverImage { anchor_y: 0.5 },
                 Pickable::IGNORE,
             ));
+            crate::ui::terrace::layer(root, "sky-haze.png");
             let shell = Shell::of(form, safe);
             if form == Form::Desktop {
                 root.spawn(surfaces::ornament_frame());
@@ -968,7 +969,7 @@ fn spawn_cancel(parent: &mut ChildSpawnerCommands, form: Form) {
             ..button_node(ButtonSize::Regular, ButtonKind::Secondary, form)
         },
         tr("common.cancel"),
-        TextStyle::new(TextRole::Button),
+        TextStyle::keep_case(TextRole::Label),
         ButtonKind::Secondary,
         None,
         LoadingAction::Cancel,
@@ -1247,6 +1248,12 @@ fn spawn_connecting_body(
     };
     let mut body = root.spawn((
         Node {
+            margin: UiRect::horizontal(Val::Auto),
+            max_width: Val::Percent(92.),
+            width: Val::Px(width + 36.),
+            padding: UiRect::axes(Val::Px(12.), Val::Px(4.)),
+            border_radius: BorderRadius::all(Val::Px(10.)),
+            border: UiRect::all(Val::Px(1.)),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: if desktop {
@@ -1261,6 +1268,8 @@ fn spawn_connecting_body(
             },
             ..absolute(Val::Px(0.0), Val::Px(0.0), Val::Px(top), Val::Px(bottom))
         },
+        crate::ui::terrace::window_wash(),
+        BorderColor::all(color::BORDER_HAIRLINE),
         Name::new("LoadingBody"),
     ));
     if !desktop {
@@ -1360,7 +1369,7 @@ fn spawn_connecting_body(
                         ..button_node(ButtonSize::Regular, ButtonKind::Secondary, shell.form)
                     },
                     tr("net.retry"),
-                    TextStyle::new(TextRole::Button),
+                    TextStyle::keep_case(TextRole::Label),
                     ButtonKind::Secondary,
                     Some(Icon::NavRefreshCw),
                     LoadingAction::Retry,

@@ -477,10 +477,17 @@ fn spawn_card_screen(
                         );
                     });
             });
-            root.spawn(Node {
-                column_gap: Val::Px(24.0),
-                ..default()
-            })
+            root.spawn((
+                Node {
+                    min_height: Val::ZERO,
+                    flex_grow: 1.,
+                    flex_basis: Val::ZERO,
+                    column_gap: Val::Px(if phone { 12. } else { 24. }),
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                crate::ui::ScrollArea::phone_panel(),
+            ))
             .with_children(|body| {
                 body.spawn((
                     Node {
@@ -499,8 +506,16 @@ fn spawn_card_screen(
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(if phone { 8.0 } else { 18.0 }),
                         flex_grow: 1.0,
+                        min_width: Val::ZERO,
+                        flex_basis: Val::ZERO,
+                        align_self: AlignSelf::FlexStart,
+                        padding: UiRect::all(Val::Px(if phone { 12. } else { 20. })),
+                        border_radius: BorderRadius::all(Val::Px(10.)),
+                        border: UiRect::all(Val::Px(1.)),
                         ..default()
                     },
+                    crate::ui::terrace::window_wash(),
+                    BorderColor::all(theme::EDGE),
                     Name::new("CardEditors"),
                 ))
                 .with_children(|editors| {
@@ -534,8 +549,8 @@ fn spawn_card_screen(
                                 row.spawn((
                                     Button,
                                     Node {
-                                        width: Val::Px(if phone { 74.0 } else { 46.0 }),
-                                        height: Val::Px(if phone { 74.0 } else { 46.0 }),
+                                        width: Val::Px(46.),
+                                        height: Val::Px(46.),
                                         border: UiRect::all(Val::Px(if index == card.accent {
                                             3.0
                                         } else {

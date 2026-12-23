@@ -303,6 +303,7 @@ fn measure_fps(
 }
 
 fn update_fps_readout(
+    social: Option<Res<crate::social::SocialClient>>,
     stack: Option<Res<crate::ui::ModalStack>>,
     score: Option<Res<crate::edge_hud::ScoreboardState>>,
     measured: Res<MeasuredFps>,
@@ -313,6 +314,7 @@ fn update_fps_readout(
 ) {
     for (mut text, mut node) in &mut readout {
         node.display = if settings.show_fps
+            && !social.as_ref().is_some_and(|s| s.blocks_gameplay())
             && screen
                 .as_ref()
                 .is_none_or(|screen| *screen.get() == crate::frontend::AppScreen::InMatch)

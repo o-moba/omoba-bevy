@@ -272,8 +272,8 @@ function scoreRow([nick, id, lvl, kda, gold]) {
     <b>${kda}</b><b class="gold">${gold}</b>
   </div>`;
 }
-function score() {
-  const teams = [greenRoster(), match[1]]
+function teamTables() {
+  return [greenRoster(), match[1]]
     .map(
       (entries, i) => `<div class="team ${i ? "blue" : "green"}">
     <div class="score-head"><strong>${i ? "Blue" : "Green"} team</strong><span>K/D/A</span><span>Gold ↑</span></div>
@@ -281,6 +281,9 @@ function score() {
   </div>`,
     )
     .join("");
+}
+function score() {
+  const teams = teamTables();
   game.innerHTML = `<div class="scene scoreboard"><div class="art"></div>
     <article class="board ${state.scoreSize === 3 ? "small-team" : ""}">
       <div class="score-title"><h1>Match score</h1>${hit("modal/gold", "info", "About gold")}${state.page === "phone-target-scoreboard" ? badge("Target · Ranger") : ""}

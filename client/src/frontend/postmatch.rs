@@ -702,6 +702,7 @@ fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option
                 },
                 form,
             );
+            crate::ui::terrace::layer(root, "sky-haze.png");
             parts = Some(match form {
                 Form::Desktop => {
                     root.spawn(surfaces::ornament_frame());
@@ -1794,7 +1795,7 @@ fn spawn_details(
             ..button_node(ButtonSize::Regular, ButtonKind::Secondary, form)
         },
         tr("career.button.details"),
-        TextStyle::new(TextRole::Button),
+        TextStyle::keep_case(TextRole::Label),
         ButtonKind::Secondary,
         None,
         PostMatchAction::Details,

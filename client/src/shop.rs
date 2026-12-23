@@ -72,7 +72,10 @@ struct ShopBuy(ItemId);
 #[derive(Component)]
 struct ShopCardLabel(ItemId);
 #[derive(Component)]
-struct ShopSummary;
+enum ShopSummary {
+    Balance,
+    Advice,
+}
 #[derive(Component)]
 struct ShopFeedback;
 #[derive(Component)]
@@ -766,7 +769,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.005, 0.025, 0.025, 0.68)),
+            BackgroundColor(crate::ui::theme::BACKDROP.with_alpha(0.68)),
             Visibility::Hidden,
             ZIndex(crate::ui::ModalId::Shop.layer()),
             ShopRoot,
@@ -785,7 +788,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                         padding: UiRect::all(Val::Px(22.0)),
                         ..ui::panel_node()
                     },
-                    BackgroundColor(ui::PANEL.with_alpha(1.0)),
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
                     Name::new("ShopPanel"),
                 ))
@@ -799,7 +802,10 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                         .with_children(|row| {
                             row.spawn((
                                 Localized::new("shop.title").into_text(),
-                                ui::text(26.0),
+                                ui::styled_text(
+                                    ui::TextStyle::keep_case(TextRole::Heading)
+                                        .sized(crate::ui::tokens::Metric::new(26., 20.)),
+                                ),
                                 TextColor(ui::IVORY),
                             ));
                             row.spawn((
@@ -813,6 +819,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                     ..default()
                                 },
                                 BackgroundColor(ui::TILE),
+                                ButtonStyle::new(ButtonKind::Secondary),
                                 BorderColor::all(ui::EDGE),
                                 UiAction(ShopAction::Close),
                                 TestId::new("ShopCloseButton"),
@@ -823,7 +830,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                     ShopText::CloseLabel,
                                     Name::new("ShopCloseLabel"),
                                     ui::text(13.0),
-                                    TextColor(ui::MUTED),
+                                    TextColor(ui::IVORY),
                                 ));
                             });
                         });
@@ -866,12 +873,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                                 width: Val::Percent(48.0),
                                                 flex_grow: 1.,
                                                 min_width: Val::ZERO,
-                                                height: Val::Px(150.0),
-                                                min_height: Val::Px(if definition.tier > 1 {
-                                                    132.0
-                                                } else {
-                                                    0.0
-                                                }),
+                                                min_height: Val::Px(150.),
                                                 flex_shrink: 0.0,
                                                 padding: UiRect::all(Val::Px(13.0)),
                                                 flex_direction: FlexDirection::Column,
@@ -963,11 +965,36 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                 Name::new("ShopEquipment"),
                             ))
                             .with_children(|equipment| {
+                                equipment
+                                    .spawn(Node {
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(6.),
+                                        flex_shrink: 0.,
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        row.spawn(crate::ui::terrace::icon(
+                                            crate::ui::terrace::Glyph::Coin,
+                                            24.,
+                                            ui::GOLD,
+                                        ));
+                                        row.spawn((
+                                            Text::new(""),
+                                            ui::styled_text(
+                                                ui::TextStyle::keep_case(TextRole::Heading).sized(
+                                                    crate::ui::tokens::Metric::new(20., 17.),
+                                                ),
+                                            ),
+                                            TextColor(ui::GOLD),
+                                            ShopSummary::Balance,
+                                            Name::new("ShopBalance"),
+                                        ));
+                                    });
                                 equipment.spawn((
                                     Text::new(""),
-                                    ui::text(16.0),
-                                    TextColor(ui::GOLD),
-                                    ShopSummary,
+                                    ui::text(15.0),
+                                    TextColor(ui::IVORY),
+                                    ShopSummary::Advice,
                                     Name::new("ShopSummary"),
                                 ));
                                 equipment
@@ -1418,9 +1445,8 @@ struct ShopLabels<'w, 's> {
     summary: Query<
         'w,
         's,
-        &'static mut Text,
+        (&'static ShopSummary, &'static mut Text),
         (
-            With<ShopSummary>,
             Without<ShopFeedback>,
             Without<ShopCardLabel>,
             Without<InventoryLabel>,
@@ -1484,7 +1510,11 @@ fn update_shop(
         });
     }
     let phone = phone_copy(mobile.as_deref());
-    for mut text in &mut labels.summary {
+    for (part, mut text) in &mut labels.summary {
+        if matches!(part, ShopSummary::Balance) {
+            text.0 = trf("shop.balance", &[("gold", &equipment.gold)]);
+            continue;
+        }
         let status = tr(if !stats.is_alive() {
             "shop.reason.respawn"
         } else if !equipment.shop_available {
@@ -1496,11 +1526,7 @@ fn update_shop(
         });
         text.0 = trf(
             "shop.summary",
-            &[
-                ("gold", &equipment.gold),
-                ("class", &data::hero_name(class.0)),
-                ("status", &status),
-            ],
+            &[("class", &data::hero_name(class.0)), ("status", &status)],
         );
     }
     for mut text in &mut labels.feedback {
@@ -1655,7 +1681,7 @@ mod tests {
             .filter(|(name, _)| name.as_str() == "ShopFooter")
             .map(|(_, text)| text.0.clone())
             .collect();
-        assert_eq!(close, ["ESC  CLOSE"]);
+        assert_eq!(close, ["Esc · Close"]);
         assert_eq!(footer.len(), 1);
         assert!(footer[0].starts_with("Components become upgrades."));
     }
@@ -2126,9 +2152,9 @@ mod tests {
     /// The phone copy replaces the English patches `mobile_ui` used to apply
     /// (`CLOSE`, the short footer, `max HP`, `tap an item`).
     #[test]
-    fn phone_copy_reproduces_the_former_phone_wording() {
-        assert_eq!(ShopText::CloseLabel.text(false), "ESC  CLOSE");
-        assert_eq!(ShopText::CloseLabel.text(true), "CLOSE");
+    fn phone_copy_omits_the_keyboard_hint() {
+        assert_eq!(ShopText::CloseLabel.text(false), "Esc · Close");
+        assert_eq!(ShopText::CloseLabel.text(true), "Close");
         assert_eq!(
             ShopText::Footer.text(true),
             "Buy at your base. Items survive respawn and reset next round."
@@ -2187,7 +2213,7 @@ mod tests {
                 .map(|(_, text)| text.0.clone())
                 .unwrap()
         };
-        assert_eq!(named(&mut app, "ShopCloseLabel"), "ESC  CLOSE");
+        assert_eq!(named(&mut app, "ShopCloseLabel"), "Esc · Close");
         assert_eq!(item_name(&mut app), "Ember Blade");
         assert_eq!(keyed(&mut app, "shop.title"), "Sanctuary shop");
 

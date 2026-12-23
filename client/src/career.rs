@@ -1107,7 +1107,14 @@ fn label(
 ) {
     parent.spawn((
         Text::new(value),
-        ui::text(size),
+        ui::styled_text(
+            ui::TextStyle::keep_case(if size >= 20. {
+                crate::ui::tokens::TextRole::Heading
+            } else {
+                crate::ui::tokens::TextRole::Body
+            })
+            .sized(crate::ui::tokens::Metric::new(size, size)),
+        ),
         TextColor(color),
         Name::new(name.to_owned()),
     ));
@@ -1128,41 +1135,41 @@ fn button(parent: &mut ChildSpawnerCommands, value: &str, action: Action, name: 
     } else {
         ButtonKind::Secondary
     });
-    parent
-        .spawn((
-            Button,
-            // This compact control owns its native rounded fill and border.
-            // Do not layer a second textured slab inside its padded content.
-            crate::ui::widgets::NoSlab,
-            style,
-            Node {
-                min_height: Val::Px(if input { 52.0 } else { 44.0 }),
-                height: if input { Val::Px(52.0) } else { Val::Auto },
-                width: if input {
-                    Val::Percent(100.0)
-                } else {
-                    Val::Auto
-                },
-                overflow: if input {
-                    Overflow::clip()
-                } else {
-                    Overflow::default()
-                },
-                min_width: Val::Px(44.0),
-                padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(7.0)),
-                flex_shrink: 0.0,
-                ..default()
+    let mut control = parent.spawn((
+        Button,
+        style,
+        Node {
+            min_height: Val::Px(if input { 52.0 } else { 44.0 }),
+            height: if input { Val::Px(52.0) } else { Val::Auto },
+            width: if input {
+                Val::Percent(100.0)
+            } else {
+                Val::Auto
             },
-            BackgroundColor(style.idle_color()),
-            BorderColor::all(ui::EDGE),
-            UiAction(action),
-            TestId::new(name.to_owned()),
-        ))
-        .with_children(|parent| label(parent, value, 15.0, ui::IVORY, &label_name(name)));
+            overflow: if input {
+                Overflow::clip()
+            } else {
+                Overflow::default()
+            },
+            min_width: Val::Px(44.0),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(7.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(style.idle_color()),
+        BorderColor::all(ui::EDGE),
+        UiAction(action),
+        TestId::new(name.to_owned()),
+    ));
+    if !emphasis {
+        control.insert(crate::ui::widgets::NoSlab);
+    }
+    let ink = ui::button_label_color(style.kind, false, ui::ButtonState::Idle);
+    control.with_children(|parent| label(parent, value, 15.0, ink, &label_name(name)));
 }
 /// `Name` of a button's label: an identity, never display text.
 fn label_name(name: &str) -> String {
@@ -1826,113 +1833,205 @@ fn show_web_leaderboard(ios: bool, bound: bool) -> bool {
     !ios && bound
 }
 
-fn profile_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
-    label(
-        parent,
-        tr("career.profile.title"),
-        26.0,
-        ui::GOLD,
-        "CareerProfileTitle",
-    );
-    if let Some(profile) = &career.view.profile {
-        friend_code_label(parent, &profile.nickname);
-        label(
-            parent,
-            profile_progress(profile),
-            17.0,
-            ui::IVORY,
-            "CareerProfileProgress",
-        );
-        ranked_profile_labels(parent, profile);
-        if show_web_leaderboard(cfg!(target_os = "ios"), crate::account_region::bound()) {
-            button(
-                parent,
-                tr("home.button.leaderboard"),
-                Action::WebLeaderboard,
-                "CareerLeaderboard",
-            );
-        }
-    } else {
-        label(
-            parent,
-            tr(if career.view.loading {
-                "career.profile.connecting"
-            } else {
-                "career.profile.unavailable"
-            }),
-            16.0,
-            ui::MUTED,
-            "CareerProfilePending",
-        );
-    }
-    label(
-        parent,
-        tr("career.profile.tag_prompt"),
-        15.0,
-        ui::IVORY,
-        "CareerNicknamePrompt",
-    );
-    button(
-        parent,
-        &format!(
-            "{}{}{}",
-            career.draft,
-            career.preedit,
-            if career.nickname_focused { " |" } else { "" }
-        ),
-        Action::EditName,
-        "CareerNicknameField",
-    );
-    label(
-        parent,
-        career.form_error.as_deref().unwrap_or(""),
-        14.0,
-        ui::GOLD,
-        "CareerNicknameError",
-    );
-    button(
-        parent,
-        tr("career.button.save_tag"),
-        Action::SaveName,
-        "CareerSaveNickname",
-    );
-    label(
-        parent,
-        tr("career.profile.rating_explanation"),
-        14.0,
-        ui::MUTED,
-        "CareerRatingExplanation",
-    );
-    // The account's protection (LR-18); Protect progress is in the row below.
-    if career.view.profile.is_some() {
-        let protected = career
-            .protection
-            .status
-            .as_ref()
-            .is_some_and(|status| status.protected());
-        label(
-            parent,
-            protection::profile_line(&career.protection),
-            15.0,
-            if protected { ui::JADE } else { ui::GOLD },
-            "CareerProtection",
-        );
-    }
+/// A single scrolling body keeps focused fields and keyboard navigation
+/// in the same coordinate space even when the two panels stack.
+fn profile_body(
+    parent: &mut ChildSpawnerCommands,
+    career: &CareerClient,
+    width: f32,
+    portrait: Option<Handle<Image>>,
+) {
+    let wide = width >= 600.;
+    let pane = |share| Node {
+        flex_grow: if wide { share } else { 0. },
+        flex_basis: if wide { Val::ZERO } else { Val::Auto },
+        min_width: Val::ZERO,
+        padding: UiRect::all(Val::Px(12.)),
+        border: UiRect::all(Val::Px(1.)),
+        border_radius: BorderRadius::all(Val::Px(9.)),
+        ..column_node()
+    };
     parent
         .spawn(Node {
-            margin: UiRect::top(Val::Px(12.0)),
-            column_gap: Val::Px(8.0),
-            row_gap: Val::Px(8.0),
-            flex_wrap: FlexWrap::Wrap,
+            width: Val::Percent(100.),
+            flex_direction: if wide {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            flex_shrink: 0.,
+            column_gap: Val::Px(12.),
+            row_gap: Val::Px(12.),
+            align_items: if wide {
+                AlignItems::FlexStart
+            } else {
+                AlignItems::Stretch
+            },
             ..default()
         })
-        .with_children(|row| {
-            devices::sign_in_buttons(row, career, false);
-            for (key, action, name) in account_links(crate::account_region::features()) {
-                if action != Action::SocialStart {
-                    button(row, tr(key), action, name);
-                }
-            }
+        .with_children(|panels| {
+            panels
+                .spawn((
+                    pane(0.46),
+                    BackgroundColor(ui::TILE),
+                    BorderColor::all(crate::ui::tokens::color::BORDER_HAIRLINE),
+                    Name::new("CareerIdentity"),
+                ))
+                .with_children(|parent| {
+                    parent
+                        .spawn(Node {
+                            column_gap: Val::Px(12.),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            let mut face = row.spawn((
+                                Node {
+                                    width: Val::Px(54.),
+                                    height: Val::Px(54.),
+                                    flex_shrink: 0.,
+                                    border: UiRect::all(Val::Px(2.)),
+                                    border_radius: BorderRadius::MAX,
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                },
+                                BorderColor::all(ui::GOLD),
+                                BackgroundColor(ui::BACKDROP),
+                                Name::new("CareerProfilePortrait"),
+                            ));
+                            if let Some(image) = portrait {
+                                face.insert(ImageNode::new(image));
+                            } else {
+                                face.with_child(crate::ui::terrace::icon(
+                                    crate::ui::terrace::Glyph::Account,
+                                    30.,
+                                    ui::GOLD,
+                                ));
+                            }
+                            label(
+                                row,
+                                tr("career.profile.title"),
+                                22.0,
+                                ui::GOLD,
+                                "CareerProfileTitle",
+                            );
+                        });
+                    if let Some(profile) = &career.view.profile {
+                        friend_code_label(parent, &profile.nickname);
+                        label(
+                            parent,
+                            profile_progress(profile),
+                            15.0,
+                            ui::IVORY,
+                            "CareerProfileProgress",
+                        );
+                        ranked_profile_labels(parent, profile);
+                        if show_web_leaderboard(
+                            cfg!(target_os = "ios"),
+                            crate::account_region::bound(),
+                        ) {
+                            button(
+                                parent,
+                                tr("home.button.leaderboard"),
+                                Action::WebLeaderboard,
+                                "CareerLeaderboard",
+                            );
+                        }
+                    } else {
+                        label(
+                            parent,
+                            tr(if career.view.loading {
+                                "career.profile.connecting"
+                            } else {
+                                "career.profile.unavailable"
+                            }),
+                            16.0,
+                            ui::MUTED,
+                            "CareerProfilePending",
+                        );
+                    }
+                });
+            panels
+                .spawn((
+                    pane(0.54),
+                    BackgroundColor(ui::PANEL_OPAQUE),
+                    BorderColor::all(ui::EDGE),
+                    Name::new("CareerAccount"),
+                ))
+                .with_children(|parent| {
+                    // The account's protection (LR-18); Protect progress is in the row below.
+                    if career.view.profile.is_some() {
+                        let protected = career
+                            .protection
+                            .status
+                            .as_ref()
+                            .is_some_and(|status| status.protected());
+                        label(
+                            parent,
+                            protection::profile_line(&career.protection),
+                            15.0,
+                            if protected { ui::JADE } else { ui::GOLD },
+                            "CareerProtection",
+                        );
+                    }
+                    parent
+                        .spawn(Node {
+                            margin: UiRect::top(Val::Px(2.0)),
+                            column_gap: Val::Px(8.0),
+                            row_gap: Val::Px(8.0),
+                            flex_wrap: FlexWrap::Wrap,
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            devices::sign_in_buttons(row, career, false);
+                            for (key, action, name) in
+                                account_links(crate::account_region::features())
+                            {
+                                if action != Action::SocialStart {
+                                    button(row, tr(key), action, name);
+                                }
+                            }
+                        });
+                    label(
+                        parent,
+                        tr("career.profile.tag_prompt"),
+                        15.0,
+                        ui::IVORY,
+                        "CareerNicknamePrompt",
+                    );
+                    button(
+                        parent,
+                        &format!(
+                            "{}{}{}",
+                            career.draft,
+                            career.preedit,
+                            if career.nickname_focused { " |" } else { "" }
+                        ),
+                        Action::EditName,
+                        "CareerNicknameField",
+                    );
+                    label(
+                        parent,
+                        career.form_error.as_deref().unwrap_or(""),
+                        14.0,
+                        ui::GOLD,
+                        "CareerNicknameError",
+                    );
+                    button(
+                        parent,
+                        tr("career.button.save_tag"),
+                        Action::SaveName,
+                        "CareerSaveNickname",
+                    );
+                    label(
+                        parent,
+                        tr("career.profile.rating_explanation"),
+                        14.0,
+                        ui::MUTED,
+                        "CareerRatingExplanation",
+                    );
+                });
         });
 }
 
@@ -2494,8 +2593,12 @@ fn render(
     session: Option<Res<crate::net::ClientSession>>,
     // Grouped: a system takes at most 16 parameters.
     (mode, locale): (Option<Res<PlayerVisualMode>>, Option<Res<Locale>>),
-    assets: Option<Res<AssetServer>>,
-    sprites: Option<Res<SpriteVisualAssets>>,
+    (card, thumbnails, face): (
+        Option<Res<crate::frontend::card::ProfileCard>>,
+        Option<Res<crate::team::AvatarThumbnails>>,
+        Option<Res<crate::face_picture::FacePicture>>,
+    ),
+    (assets, sprites): (Option<Res<AssetServer>>, Option<Res<SpriteVisualAssets>>),
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
     (roots, pause_sections): (
         Query<Entity, With<CareerRoot>>,
@@ -2712,6 +2815,8 @@ fn render(
         .max(180.0)
         .min(if phone {
             f32::MAX
+        } else if career.modal == CareerModal::Profile {
+            960.0
         } else if compact {
             760.0
         } else {
@@ -2747,7 +2852,7 @@ fn render(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.025, 0.03, 0.94)),
+            BackgroundColor(ui::BACKDROP.with_alpha(0.94)),
             ZIndex(120),
             CareerRoot,
             crate::ui::ModalRoot(crate::ui::ModalId::Career),
@@ -2788,7 +2893,7 @@ fn render(
                         border: UiRect::all(Val::Px(1.0)),
                         ..column_node()
                     },
-                    BackgroundColor(ui::PANEL.with_alpha(1.0)),
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
                     Name::new("CareerPanel"),
                 ))
@@ -2923,7 +3028,20 @@ fn render(
                                 );
                             }
                             match career.modal {
-                                CareerModal::Profile => profile_body(body, &career),
+                                CareerModal::Profile => profile_body(
+                                    body,
+                                    &career,
+                                    width,
+                                    card.as_deref().zip(thumbnails.as_deref()).and_then(
+                                        |(card, thumbnails)| {
+                                            card.display_portrait(
+                                                thumbnails,
+                                                face.as_deref()
+                                                    .and_then(|face| face.profile_photo()),
+                                            )
+                                        },
+                                    ),
+                                ),
                                 CareerModal::WebLink => web::body(body, &career),
                                 CareerModal::SignIn => devices::sign_in_body(body, &career),
                                 CareerModal::Devices => devices::body(body, &career),

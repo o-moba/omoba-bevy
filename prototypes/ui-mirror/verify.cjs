@@ -453,6 +453,16 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     }
     await click("reset");
     const routes = await page.evaluate(() => Object.keys(screens));
+    const nativeIds = await page.evaluate(() => Object.keys(evidence));
+    if (nativeIds.length) {
+      await click("browse");
+      await click("scope/Bevy");
+      const attached = await page.locator('#inventory [data-do^="open/"]').evaluateAll(
+        (buttons) => buttons.map((button) => button.dataset.do.slice(5)),
+      );
+      assert.deepEqual(attached.sort(), nativeIds.sort());
+      await page.keyboard.press("Escape");
+    }
     // Visit each route through the actual navigation, including native gaps.
     for (const id of routes) {
       const issues = await page.evaluate(async (id) => {
@@ -467,6 +477,37 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
           issues.push("empty or incomplete");
         if (location.hash !== "#" + id || game.dataset.screen !== id) issues.push("route");
         if (!$("#source-info").textContent.includes(screens[id].source)) issues.push("source");
+        if (game.dataset.view !== screens[id].view) issues.push("wrong screen family");
+        const palette = getComputedStyle(game);
+        const ink = palette.getPropertyValue("--tc-text-on-gold").trim();
+        if (!ink || !palette.getPropertyValue("--tc-window").includes("linear-gradient"))
+          issues.push("missing Terrace palette or panel");
+        const testInk = document.createElement("span");
+        testInk.style.color = ink;
+        game.appendChild(testInk);
+        const expected = getComputedStyle(testInk).color;
+        testInk.remove();
+        for (const button of game.querySelectorAll(".choice.strong:enabled")) {
+          if (getComputedStyle(button).color !== expected) issues.push("primary action contrast");
+        }
+        if (id === "shop" || id === "shop-purchase") {
+          const offers = game.querySelectorAll(".product");
+          if (offers.length !== catalog.items.length || !game.querySelector(".product em"))
+            issues.push("shop catalogue or shortfall missing");
+          for (const offer of offers) {
+            const label = offer.querySelector("strong").getBoundingClientRect();
+            const card = offer.getBoundingClientRect();
+            if (label.bottom > card.bottom || label.right > card.right) issues.push("shop price clipped");
+          }
+        }
+        if (id === "result" || id === "defeat") {
+          if (game.querySelectorAll(".score-row").length !== 10) issues.push("incomplete teams");
+        }
+        if (id === "collection") {
+          const tabs = [...game.querySelectorAll(".filters button")].map((b) => b.textContent);
+          if (tabs.join("/") !== "All/Weapons/Face/Included/Studio") issues.push("appearance order");
+        }
+        if (!game.querySelector("[data-bevy]")) issues.push("no native anchors");
         for (const name of Object.keys(screens[id].controls || {})) {
           if (!game.querySelector('[data-bevy="' + name + '"]')) issues.push("Control " + name);
         }

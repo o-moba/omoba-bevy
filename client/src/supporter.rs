@@ -1439,7 +1439,7 @@ fn render_panel(
                     overflow: Overflow::scroll_y(),
                     ..ui::panel_node()
                 },
-                BackgroundColor(ui::PANEL.with_alpha(1.0)),
+                crate::ui::terrace::window_wash(),
                 BorderColor::all(ui::EDGE),
             ))
             .with_children(|panel| {

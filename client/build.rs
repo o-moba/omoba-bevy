@@ -165,7 +165,7 @@ fn generate_ui_tokens() {
     println!("cargo:rerun-if-changed=build/ui_tokens.rs");
     let source = fs::read_to_string(manifest.join(UI_TOKENS))
         .unwrap_or_else(|error| panic!("cannot read {UI_TOKENS}: {error}"));
-    let tokens: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&source)
+    let mut tokens: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&source)
         .unwrap_or_else(|error| panic!("{UI_TOKENS} is not a JSON object: {error}"));
     assert_eq!(
         tokens
@@ -174,6 +174,21 @@ fn generate_ui_tokens() {
         Some(1),
         "{UI_TOKENS}: unsupported $schema_version"
     );
+    // Keep the checksum-locked handoff intact. The mirror consumes the
+    // same local color layer in prototypes/ui-mirror/sync.py.
+    const PALETTE: &str = "ui/tokens/terrace.json";
+    println!("cargo:rerun-if-changed={PALETTE}");
+    let palette: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+        &fs::read_to_string(manifest.join(PALETTE)).expect("read Terrace palette"),
+    )
+    .expect("parse Terrace palette");
+    for (key, value) in palette {
+        assert!(
+            key.starts_with("color.") && tokens.contains_key(&key),
+            "Unknown color {key}"
+        );
+        tokens.insert(key, value);
+    }
     let code = ui_tokens::render(&tokens, &manifest.join("assets"));
     let target = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output")).join("ui_tokens.rs");
     fs::write(&target, code).expect("write ui tokens");

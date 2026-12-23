@@ -19,11 +19,9 @@ pub(in crate::net) struct ConnectionStatusLabel;
 #[derive(Component)]
 pub(in crate::net) struct ConnectionRetryButton;
 
-/// The Retry press. The button keeps its fixed green (no `ButtonStyle`).
+/// The Retry press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::net) struct RetryPressed;
-
-const CONNECTION_PANEL_BG: Color = Color::srgba(0.02, 0.02, 0.06, 0.72);
 
 pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
     commands
@@ -35,11 +33,14 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
                 max_width: Val::Percent(90.0),
                 top: Val::Px(12.0),
                 padding: UiRect::all(Val::Px(12.0)),
+                border_radius: BorderRadius::all(Val::Px(9.)),
+                border: UiRect::all(Val::Px(1.)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
                 ..default()
             },
-            BackgroundColor(CONNECTION_PANEL_BG),
+            crate::ui::terrace::window_wash(),
+            BorderColor::all(crate::ui::theme::EDGE),
             ConnectionStatusRoot,
             Visibility::Visible,
             ZIndex(20),
@@ -52,7 +53,7 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
                     font_size: (16.0).into(),
                     ..default()
                 },
-                TextColor(Color::WHITE),
+                TextColor(crate::ui::theme::IVORY),
                 ConnectionStatusLabel,
             ));
             parent
@@ -61,12 +62,13 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
                     Node {
                         display: Display::None,
                         width: Val::Px(120.0),
-                        height: Val::Px(36.0),
+                        height: Val::Px(44.0),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.25, 0.42, 0.32)),
+                    crate::ui::widgets::ButtonStyle::new(crate::ui::theme::ButtonKind::Secondary),
+                    BackgroundColor(crate::ui::theme::TILE),
                     Visibility::Hidden,
                     ConnectionRetryButton,
                     UiAction(RetryPressed),
@@ -79,7 +81,7 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
                             font_size: (16.0).into(),
                             ..default()
                         },
-                        TextColor(Color::WHITE),
+                        TextColor(crate::ui::theme::IVORY),
                     ));
                 });
         });

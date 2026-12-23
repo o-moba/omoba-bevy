@@ -689,6 +689,7 @@ pub(crate) struct ToastAge(Duration, bool);
 /// Spawns requested toasts (newest at the bottom, oldest dropped past three)
 /// and runs their slide-in, hold and exit.
 pub(crate) fn run_toasts(
+    social: Option<Res<crate::social::SocialClient>>,
     modals: Option<Res<crate::ui::ModalStack>>,
     career: Option<Res<crate::career::CareerClient>>,
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
@@ -760,6 +761,11 @@ pub(crate) fn run_toasts(
                     .is_some_and(|screen| *screen.get() != crate::frontend::AppScreen::InMatch))
         {
             commands.entity(entity).despawn();
+            continue;
+        }
+        // Keep the remaining hint time until the player leaves chat.
+        if age.1 && social.as_ref().is_some_and(|s| s.blocks_gameplay()) {
+            *visibility = Visibility::Hidden;
             continue;
         }
         age.0 += time.delta();
@@ -944,6 +950,41 @@ pub(crate) fn add_systems(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn practice_hint_pauses_while_the_player_uses_chat() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<crate::social::SocialClient>()
+            .add_message::<ToastRequest>()
+            .add_systems(Update, run_toasts);
+        app.world_mut().write_message(ToastRequest {
+            kind: ToastKind::Coach,
+            text: "hint".into(),
+        });
+        app.update();
+        let mut hints = app.world_mut().query::<(&ToastAge, &Visibility)>();
+        app.world_mut()
+            .resource_mut::<crate::social::SocialClient>()
+            .chat_open = true;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(12));
+        app.update();
+        let (age, visible) = hints.single(app.world()).unwrap();
+        assert_eq!(age.0, Duration::ZERO);
+        assert_eq!(*visible, Visibility::Hidden);
+        app.world_mut()
+            .resource_mut::<crate::social::SocialClient>()
+            .chat_open = false;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+        let (age, visible) = hints.single(app.world()).unwrap();
+        assert_eq!(age.0, Duration::from_millis(16));
+        assert_eq!(*visible, Visibility::Inherited);
+    }
 
     #[test]
     fn toasts_stack_at_most_three_and_expire() {

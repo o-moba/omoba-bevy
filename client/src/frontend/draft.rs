@@ -754,7 +754,8 @@ pub(super) fn action_button<T: UiActionT>(
             TestId::new(name.to_owned()),
         ))
         .with_children(|button| {
-            button.spawn(widgets::label(label, 13.0, theme::IVORY));
+            let ink = theme::button_label_color(style.kind, selected, theme::ButtonState::Idle);
+            button.spawn(widgets::label(label, 13.0, ink));
         })
         .id()
 }
@@ -1184,6 +1185,8 @@ fn render_draft(
             Name::new("DraftScreen"),
         ))
         .with_children(|root| {
+            crate::ui::terrace::layer(root, "terrace.webp");
+            crate::ui::terrace::layer(root, "sky-haze.png");
             root.spawn(Node {
                 height: Val::Px(44.0),
                 min_height: Val::Px(44.0),

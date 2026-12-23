@@ -1594,7 +1594,7 @@ fn spawn_team_button(row: &mut ChildSpawnerCommands, team: Team, name: &str) {
                 "team.join.find_match"
             })),
             theme::role_text(TextRole::ButtonLg),
-            TextColor(theme::IVORY),
+            TextColor(crate::ui::tokens::color::TEXT_ON_GOLD),
         ));
     });
 }

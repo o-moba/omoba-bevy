@@ -53,7 +53,7 @@ pub(super) fn render_prompt(
             Name::new("MatchVotePrompt"),
             crate::ui::TestId::new("MatchVotePrompt"),
             GlobalZIndex(31),
-            BackgroundColor(theme::PANEL_OPAQUE),
+            crate::ui::terrace::window_wash(),
             BorderColor::all(theme::GOLD),
             Node {
                 position_type: PositionType::Absolute,

@@ -622,6 +622,8 @@ fn spawn_card(
             Name::new("LegalCard"),
         ))
         .with_children(|root| {
+            crate::ui::terrace::layer(root, "terrace.webp");
+            crate::ui::terrace::layer(root, "sky-haze.png");
             root.spawn((
                 Node {
                     width: Val::Percent(92.0),
@@ -635,7 +637,7 @@ fn spawn_card(
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(theme::PANEL.with_alpha(1.0)),
+                crate::ui::terrace::window_wash(),
                 BorderColor::all(color::GOLD_700),
                 Name::new("LegalCardPanel"),
             ))

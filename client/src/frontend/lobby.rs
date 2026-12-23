@@ -277,9 +277,9 @@ fn spawn_backdrop(mut commands: Commands, platform: Res<crate::ui::UiPlatform>) 
                     ..default()
                 },
                 BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.88), 0.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.28), 40.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.94), 100.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.88), 0.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.28), 40.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.94), 100.0),
                 ])),
                 Pickable::IGNORE,
             ));
@@ -553,7 +553,7 @@ fn spawn_lobby(
                                     border_radius: BorderRadius::all(Val::Px(4.0)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.02, 0.06, 0.05, 0.82)),
+                                BackgroundColor(theme::BACKDROP.with_alpha(0.82)),
                             ));
                         });
                     column
@@ -751,7 +751,7 @@ fn spawn_nameplates(
                         ..default()
                     },
                     BorderColor::all(if you { theme::GOLD } else { theme::PANEL_EDGE }),
-                    BackgroundColor(Color::srgba(0.02, 0.06, 0.05, 0.82)),
+                    BackgroundColor(theme::BACKDROP.with_alpha(0.82)),
                     Name::new(format!("LobbyMemberPlate{index}")),
                 ))
                 .with_children(|plate| {
@@ -839,7 +839,7 @@ fn spawn_social(parent: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: 
                 border_radius: BorderRadius::all(Val::Px(12.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.025, 0.075, 0.067, 0.95)),
+            BackgroundColor(theme::BACKDROP.with_alpha(0.95)),
             BorderColor::all(theme::PANEL_EDGE),
             Name::new("LobbySocial"),
         ))

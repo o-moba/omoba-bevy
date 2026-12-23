@@ -403,10 +403,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                     },
                     // Native hairline and radius stay inside the safe area at
                     // fractional and high display densities.
-                    BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                        ColorStop::percent(Color::srgba(0.063, 0.18, 0.169, 0.96), 0.),
-                        ColorStop::percent(Color::srgba(0.027, 0.094, 0.09, 0.98), 100.),
-                    ])),
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
                     ZIndex(1),
                     Name::new("ScoreboardPanel"),

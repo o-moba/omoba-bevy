@@ -126,7 +126,7 @@ const renderers = {
 const captures = new Map();
 let comparison = "design",
   scope = "All";
-const reference = () => captures.get(state.page) || evidence[state.page];
+const reference = (id = state.page) => captures.get(id) || evidence[id];
 const previousDesign = {};
 const evidence = {}; // The optional local export can include private captures.
 const pickerIds = [
@@ -256,6 +256,7 @@ function navigate(id, fromHome = false, direct = false) {
 function draw(reveal = false) {
   const entry = screens[state.page];
   game.dataset.screen = state.page;
+  game.dataset.view = entry.view;
   game.innerHTML = "";
   renderers[entry.view](reveal);
   if (state.modal) overlay();
@@ -301,7 +302,7 @@ function toolbar() {
     ? flowCaption()
     : `<span><b>${s.title}</b>　${hints[s.view] || "Interactive design example. Use the screen index or arrows to review adjacent states."}</span><div class="stepper">${hit("step/prev", "back", "Previous screen")}<span>${index + 1} / ${ids.length}</span>${hit("step/next", "next", "Next screen")}</div>`;
   $("#mapping").innerHTML =
-    `<span class="eyebrow">${s.group}　·　${s.kind === "Gap" ? "Native capture gap" : s.kind === "Mapped" ? "Capture mapped" : "Additional design"}</span><h2>${s.title} <code>#${key}</code></h2>`;
+    `<span class="eyebrow">${s.group}　·　${reference() ? "Bevy frame attached" : s.kind === "Gap" ? "Native capture gap" : s.kind === "Mapped" ? "Capture mapped" : "Additional design"}</span><h2>${s.title} <code>#${key}</code></h2>`;
   $("#source-info").innerHTML =
     `<div><small>Bevy source</small><code>${s.source}</code>${(s.bindings || []).map((v) => `<small>${v}</small>`).join("")}</div>
  <div><small>Native reference</small>${s.frame ? `<code>${s.run} / ${s.frame}</code><small>${s.profiles.join(" · ")}</small>` : s.kind === "Gap" ? "Missing from the capture harness" : "No dedicated harness frame"}</div>
@@ -336,13 +337,13 @@ function toolbar() {
   $("#blend").parentElement.hidden = comparison !== "overlay";
   if (!shot.hidden) {
     shot.src = ref;
-    shot.alt = comparison === "before" ? "Earlier HTML prototype" : "Bevy screenshot";
+    shot.alt = comparison === "before" ? "Earlier reference frame" : "Bevy screenshot";
     shot.style.opacity = comparison === "overlay" ? $("#blend").value / 100 : 1;
     $("#compare-note").textContent = comparison === "before"
-      ? "Previous HTML study · select HTML to return to the interactive design"
+      ? "Earlier reference · select HTML to return to the interactive design"
       : captures.has(key)
         ? "Local capture · original aspect ratio"
-        : "Earlier Bevy build · sample data, camera and player may differ";
+        : "Recorded Bevy frame · sample data, camera and player may differ";
   }
 }
 function inventory() {
@@ -350,11 +351,12 @@ function inventory() {
   const showFlows = scope === "Flows";
   $(".finder-top h2").textContent = showFlows ? "Flow map" : "Screen index";
   $("#inventory").classList.toggle("flow-list", showFlows);
-  const filtered = ids.filter(
-    (id) => (scope === "All" || scope === screens[id].kind) && screenMatches(id, query),
-  );
+  const inScope = (id, group) =>
+    group === "All" || (group === "Bevy" ? !!reference(id) : group === screens[id].kind);
+  const filtered = ids.filter((id) => inScope(id, scope) && screenMatches(id, query));
   $("#types").innerHTML = Object.entries({
     All: "All",
+    ...(ids.some((id) => reference(id)) ? { Bevy: "With Bevy frame" } : {}),
     Mapped: "Mapped",
     Gap: "Gaps",
     Additional: "Additional",
@@ -368,7 +370,7 @@ function inventory() {
           " " +
           (k === "Flows"
             ? Object.keys(flows).length
-            : ids.filter((id) => k === "All" || screens[id].kind === k).length),
+            : ids.filter((id) => inScope(id, k)).length),
         k === scope ? "active" : "",
       ),
     )

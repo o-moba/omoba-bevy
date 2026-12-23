@@ -1,5 +1,11 @@
 // Reusable controls and screens for the shell, profile and settings.
 Object.assign(paths, {
+  settings: "M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M10 4h4v4h-4zM15 10h4v4h-4zM6 16h4v4H6z",
+  globe: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20M12 2q9 10 0 20",
+  code: "M7 6l-5 6 5 6M17 6l5 6-5 6M14 4l-4 16",
+  sound: "M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14",
+  display: "M3 4h18v13H3zM12 17v4M7 21h10",
+  camera: "M3 7h5l2-3h4l2 3h5v13H3zM8 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
   menu: "M3 5h18M3 12h18M3 19h18",
   chat: "M3 4h18v13H10l-5 4v-4H3Z",
   target: "M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0m8-10v5m0 10v5M2 12h5m10 0h5",
@@ -31,7 +37,7 @@ function tabs(items, cls = "tabs") {
       btn(
         "go/" + id,
         label,
-        label,
+        cls === "rail" ? icon({sound:"sound",graphics:"display",camera:"camera",hud:"target",language:"globe",about:"info"}[id.slice(9)]) + label : label,
         state.page === id ? "active" : "",
         `aria-pressed="${state.page === id}"`,
       ),
@@ -168,18 +174,18 @@ function guide() {
   ];
   frame(
     field ? "Combat guide" : "Field guide",
-    `<div class="lessons">${steps.map(([name, text], i) => `<div class="surface">${badge("0" + (i + 1))}<h3>${name}</h3><p>${text}</p></div>`).join("")}</div>${actions(link(field ? state.hud : state.helpOrigin, field ? "Got it · Play" : state.helpOrigin === "home-help-closed" ? "Back to home" : "Back to settings", true))}`,
+    `<div class="lessons">${steps.map(([name, text], i) => `<div class="surface">${badge("0" + (i + 1) + emblem(["star","sword","dash","coin","recall","arena"][i]))}<h3>${name}</h3><p>${text}</p></div>`).join("")}</div>${actions(link(field ? state.hud : state.helpOrigin, field ? "Got it · Play" : state.helpOrigin === "home-help-closed" ? "Back to home" : "Back to settings", true))}`,
     field ? "Practice guide" : "Verdant Arena",
   );
 }
 const appearanceTabs = () =>
   tabs(
     {
-      collection: "Portrait",
-      "collection-included": "Heroes",
-      "avatar-studio": "Studio",
+      collection: "All",
       weapons: "Weapons",
       face: "Face",
+      "collection-included": "Included",
+      "avatar-studio": "Studio",
     },
     "filters",
   );
@@ -292,8 +298,8 @@ function career() {
   const id = state.page;
   const nav = tabs({
     "career-profile": "Profile",
-    "career-friends-list": "Friends",
     "career-history": "History",
+    "career-friends-list": "Friends",
     "career-devices": "Account",
   });
   let content,
@@ -441,7 +447,7 @@ function settings() {
   else
     controls =
       badge("Open Moba") +
-      `<h2>The Verdant Arena</h2><p>Android · 0.49.0 beta · Reference build</p>` +
+      `<h2>The Verdant Arena</h2><p>Android · 0.50.0 · Terrace preview</p>` +
       listItem("legal-doc", "Agreements & privacy") +
       listItem("region", "Account region", "International");
   frame(
@@ -482,33 +488,21 @@ function menu() {
     return;
   }
   const target = offline || online ? state.hud : "home";
+  const shortcut = (id, title, glyph) =>
+    btn("go/" + id, title, icon(glyph) + title, "choice");
+  const context = offline ? "Offline practice · No rank or progression rewards." : online ? "Match in progress" : "The Verdant Arena";
   frame(
     "Game menu",
-    split(
-      badge(offline ? "Training" : online ? "Online match" : "The Verdant Arena") +
-        `<h2>${offline ? "Offline practice" : online ? "Match in progress" : "Northstar"}</h2>` +
-        actions(link("settings-sound", "Settings"), link(online || offline ? "hud-help" : "home-help", "Controls guide")) +
-        (offline || online ? actions(link("career-profile", "Profile"), link("career-history", "History"), link("career-friends-list", "Friends")) : "") +
-        (offline
-          ? listItem("offline-practice-controls", "Practice controls")
-          : online
-            ? listItem("vote-surrender", "Surrender vote")
-            : listItem("server-entry", "Server", "Change")),
-      badge("Session") +
-        (online ? listItem("vote-remake", "Remake match") : listItem("debug-tools", "Debug tools")) +
-        (offline || online
-          ? listItem("result", "Show result", "Preview")
-          : listItem("settings-about", "About", "Build & terms")) +
-        actions(
-          link(target, offline || online ? "Resume" : "Back to home", true),
-          offline
-            ? link("offline-return-home", "Leave practice")
-            : online
-              ? link("resume-match", "Leave match")
-              : actionButton("note/Exit preview only", "Exit game"),
-        ),
-    ),
-    "Menu",
+    `<section class="surface game-panel">
+     <div class="panel-caption">${context}</div>
+     ${shortcut("settings-sound","Settings","settings")}
+     ${shortcut(online || offline ? "hud-help" : "home-help","Controls guide","info")}
+     ${offline ? shortcut("offline-practice-controls","Practice controls","target") : online ? shortcut("vote-surrender","Surrender vote","chat") : shortcut("server-entry","Server","globe")}
+     ${online ? shortcut("vote-remake","Remake match","reset") : shortcut("debug-tools","Debug tools","code")}
+     ${actions(link("career-profile","Profile"),link("career-history","History"),link("career-friends-list","Friends"), offline || online ? link("result","Show result") : link("settings-about","About"))}
+     ${actions(offline ? link("offline-return-home","Leave practice") : online ? link("resume-match","Leave match") : actionButton("note/Exit preview only","Exit game"),link(target,offline || online ? "Resume" : "Back to home",true))}
+    </section>`,
+    "",
   );
 }
 function debug() {

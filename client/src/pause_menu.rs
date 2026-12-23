@@ -696,7 +696,7 @@ fn layout_pause_contents(
         }
         match name.as_str() {
             "PauseMenuPanel" if !menu.in_settings && front_end => {
-                node.height = Val::Px(if compact { 300.0 } else { 380.0 });
+                node.height = Val::Px(if compact { 228.0 } else { 332.0 });
             }
             "PauseMenuTitle" => {
                 node.margin.left = Val::Px(if compact && menu.in_settings {
@@ -1033,7 +1033,7 @@ pub(crate) fn menu_button(
         parent,
         node,
         Localized::new(key),
-        theme::TextStyle::new(TextRole::Button),
+        widgets::label_style(widgets::ButtonSize::Regular, kind),
         kind,
         Some(icon),
         action,
@@ -1082,7 +1082,7 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                         border_radius: BorderRadius::all(Val::Px(12.0)),
                         ..default()
                     },
-                    BackgroundColor(theme::PANEL.with_alpha(1.0)),
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(color::GOLD_700),
                     // The front-end Settings painting is inserted lazily as a
                     // sibling after this panel. Keep the controls in an

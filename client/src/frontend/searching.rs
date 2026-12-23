@@ -183,25 +183,28 @@ fn spawn_searching(
                     row_gap: Val::Px(if platform.is_mobile() { 8.0 } else { 16.0 }),
                     ..default()
                 },
-                BackgroundColor(theme::PANEL_OPAQUE),
+                crate::ui::terrace::window_wash(),
                 BorderColor::all(theme::PANEL_EDGE),
                 Name::new("SearchingBody"),
             ))
             .with_children(|body| {
-                body.spawn(widgets::label(
-                    Localized::new("searching.title"),
-                    12.0,
-                    theme::GOLD,
-                ));
-                body.spawn((
-                    Node {
-                        width: Val::Px(48.0),
-                        height: Val::Px(3.0),
-                        margin: UiRect::bottom(Val::Px(12.0)),
-                        ..default()
-                    },
-                    BackgroundColor(theme::GOLD),
-                ));
+                body.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|caption| {
+                    caption.spawn(crate::ui::terrace::icon(
+                        crate::ui::terrace::Glyph::Arena,
+                        23.,
+                        theme::GOLD,
+                    ));
+                    caption.spawn(widgets::label(
+                        Localized::new("searching.title"),
+                        12.0,
+                        theme::GOLD,
+                    ));
+                });
                 body.spawn((
                     widgets::heading(tr("searching.heading"), 34.0),
                     SearchingHeading,

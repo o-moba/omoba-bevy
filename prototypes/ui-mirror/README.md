@@ -4,6 +4,22 @@ Open [index.html](index.html) from a checkout. No server, install or account is 
 
 This is the working design for a landscape phone. The static HTML runs independently of the game. The target canvas is 791⅓ × 360 logical units, based on an English Android 0.49.0 beta session at 2374 × 1080 with 3× scaling. A desktop browser scales that same canvas. Its outer review tools are separate from the player interface. Use Expand in landscape. Escape closes the comparison, modal or expanded view. Reset restores the initial example, keeping loaded comparison images.
 
+## Terrace review
+
+Open **Screens** and choose **With Bevy frame** in an export with captures. **Before** displays a prior reference, **HTML** runs the clickable design, **Bevy** shows the recorded native frame and **Overlay** blends it with the design. The indicator under each screen describes the sample, including offline and simulated data. The review keeps screen IDs stable even when the native platform shows a different set of controls.
+
+All 123 routes have at least one control, surface or visual anchor in the client. The index checks the native name and module. The browser check opens every route, resolves its selectors and exercises the flows. These checks catch renamed controls and layout drift. Use a matching capture to assess alignment, real input and conditional actions.
+
+The palette lives in [terrace.json](../../client/ui/tokens/terrace.json). The client build overlays those colors on the original kit. The mirror generates [palette.css](palette.css) from the same values. Keep the kit handoff unchanged. Edit [terrace.css](terrace.css) for panel and action states, then check the resulting layout in HTML. To refresh the shell without rebuilding portraits and combat art, run the following from the repository root.
+
+```sh
+python3 prototypes/ui-mirror/sync.py --write
+node prototypes/ui-mirror/verify.cjs
+node prototypes/ui-mirror/bake-skin.cjs --shell
+```
+
+The shared frames are 2× nine-slices. Labels remain live in Bevy. Changes to the other art layers use the full bake command below. Verify the native client and add comparison notes to the affected routes.
+
 ## Art direction review
 
 Open [Home](index.html#home), [Heroes](index.html#favorite) or [HUD](index.html#hud). The three tabs use the existing actions and route IDs. These views have native counterparts in the 0.50.0 art preview. The mirror shows the landscape phone design. Bevy also lays out the controls for wider windows and taller tablets.
@@ -27,7 +43,7 @@ Set `CHROMIUM_PATH` if using a system browser. Commit the corresponding changes 
 - The touch HUD uses the current terrain, actors, scores, cooldowns and camera. Desktop retains its own input controls. The HTML lane is a composition guide.
 - Run the existing gallery harness at 791 × 360 for the full interaction path. Add `OMOBA_GALLERY_ART=1` for focused Home, Heroes, practice and score captures. Use `OMOBA_TOUCH_CONTROLS=1` for phone or tablet and `0` for desktop. The focused harness walks to the middle lane in its isolated practice match. It uses the game clock for the field capture. A simulated viewport cannot verify physical touch, gesture areas or controller focus.
 
-An export can include **Before** stills from a previous HTML revision, independently of **Bevy** and **Overlay**. Use separate directories of files named by route, for example `home.png`, `favorite.png` and `hud.png`. Select **HTML** to resume. The bundled screenshots can show a different player, build or match time.
+An export can include **Before** stills from a previous HTML or Bevy revision, independently of **Bevy** and **Overlay**. Use separate directories of files named by route, for example `home.png`, `favorite.png` and `hud.png`. Select **HTML** to resume. The bundled screenshots can show a different player, build or match time.
 
 ```sh
 python3 prototypes/ui-mirror/export.py /tmp/omoba-review.html --before "$OLD_HTML_FRAMES" --captures "$NATIVE_FRAMES"
@@ -64,7 +80,7 @@ python3 prototypes/ui-mirror/sync.py --find PracticeRoster
 ## HTML first, Bevy second
 
 1. Find the route and native source below the frame. Review [the worklist](TODO.md). For a visual or interaction change, edit and exercise the HTML state first. Include the important failure, selected, loading, empty and return paths for the change. Use the same route when comparing revisions.
-2. Use **Locate Bevy controls** where available. Buttons highlight the corresponding HTML element. Each `data-bevy` attribute references a string in the associated Rust module. These are anchors for the developer, not a generated Bevy layout.
+2. Use **Locate Bevy controls** on any route. Buttons highlight the corresponding HTML element. Each `data-bevy` attribute references a string in the associated Rust module. These are anchors for the developer, not a generated Bevy layout.
 3. Review the proposed layout, then implement it in the named Bevy module. Preserve real input, safe areas, localisation, accessibility, entitlement checks and server authority. Keep native gameplay and responsive sizing in Rust.
 4. Capture the affected native state in the same language, aspect ratio and scenario. **Load Bevy capture** attaches a local screenshot to the current route. Switch HTML / Bevy / Overlay and drag the opacity slider. Images keep their aspect ratio. Match the fixtures manually before judging alignment. Attachments stay in the current tab. Never commit private screenshots.
 5. Check the corresponding TODO acceptance criteria. Record a native comparison in `PARITY` in [sync.py](sync.py) with build, viewport, evidence reference and remaining differences. Refresh generated data. Include the HTML fragment and any accepted deviation in the pull request. Keep the task open until the client has been verified.
@@ -73,7 +89,7 @@ python3 prototypes/ui-mirror/sync.py --find PracticeRoster
 
 [The native map](../../scripts/ui_screen_map.json) owns the harness IDs and capture metadata. **Mapped** means the harness lists the frame. **Gap** means native evidence is missing from that harness. **Additional** marks a design state outside the map. Multiple routes can intentionally return to the same surface, for example after closing help. A mapped route alone says nothing about pixel parity. An Android screenshot from a different build may also exist for a harness gap.
 
-The initial inventory contains 64 mapped frames, 13 named gaps and 43 additional states. The prototype tracks all 10 `AppScreen` variants. It also checks `ModalId`, `SettingsTab`, `CareerModal`, `CollectionFilter` and the draft `PickerTab`. New UI outside those enums and the map must be added explicitly. This inventory covers screen families and selected transitions. It cannot enumerate every live combination of text, assets, timers, connection faults, devices or permissions.
+The inventory contains 64 mapped frames, 13 named gaps and 46 additional states. The prototype tracks all 10 `AppScreen` variants. It also checks `ModalId`, `SettingsTab`, `CareerModal`, `CollectionFilter` and the draft `PickerTab`. New UI outside those enums and the map must be added explicitly. This inventory covers screen families and selected transitions. It cannot enumerate every live combination of text, assets, timers, connection faults, devices or permissions.
 
 Run from the repository root after each update.
 
@@ -131,7 +147,9 @@ OMOBA_GALLERY_QA=1 OMOBA_GALLERY_SHARD=0 cargo run --locked -p client
 test -f "$out/passed.txt" && printf 'Review %s\n' "$out"
 ```
 
-Repeat in a fresh directory with `OMOBA_GALLERY_SHARD=1`. The script uses node IDs to locate painted centers, then sends touch down and up on separate frames. It cancels and saves a favorite, reaches the last roster row, opens the collection, chooses a mode, enters a real offline match and checks both score columns. It visits Info, the shop, the menu, optional practice tools and two Settings tabs before returning to the field. The test fails on overlapping Home targets, clipped navigation labels, missing score rows and unreachable footers. Overview is omitted when three 44-unit rows cannot fit.
+For the wardrobe and communication tour, add `OMOBA_GALLERY_TERRACE=1` to the gallery command in a fresh directory. It opens the available appearance tabs, enters local practice, opens chat, hides the keyboard, visits Language and resumes play. The tour sends no messages.
+
+For the 3v3 shop and scoreboard, use a fresh directory with `OMOBA_GALLERY_SHARD=1`. The script uses node IDs to locate painted centers, then sends touch down and up on separate frames. It cancels and saves a favorite, reaches the last roster row, opens the collection, chooses a mode, enters a real offline match and checks both score columns. It visits Info, the shop, the menu, optional practice tools and two Settings tabs before returning to the field. The test fails on overlapping Home targets, clipped navigation labels, missing score rows and unreachable footers. Overview is omitted when three 44-unit rows cannot fit.
 
 For separate presentation fixtures keep the same viewport, language, isolated config and offscreen settings. Use a fresh directory per run. Replace the gallery flags with `OMOBA_SHELL_QA=1 OMOBA_READY_CHECK_QA=1` to inspect the ready prompt. For career panels replace `OMOBA_FRONTEND_QA_OUTPUT` with `OMOBA_CAREER_QA_OUTPUT` and omit gallery flags. For party, drafts, votes and results use the [fair play harness](../../client/src/qa/fair_play_qa.rs). Inspect the summary and the rendered frame. These fixtures cannot demonstrate live matchmaking, account writes or server timing.
 

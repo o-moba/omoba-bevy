@@ -828,6 +828,7 @@ fn spawn_collection(
                     Name::new("CollectionPreview"),
                 ))
                 .with_children(|column| {
+                    crate::ui::terrace::layer(column, "stage-halo.png");
                     column.spawn((
                         Button,
                         ImageNode::new(image),

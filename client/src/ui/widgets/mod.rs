@@ -407,7 +407,7 @@ fn icon_tint(skin: KitSkin, style: &ButtonStyle, state: ButtonState) -> Color {
         (KitSkin::Tab { .. }, _) if style.selected => color::TEXT_GOLD,
         (KitSkin::Tab { .. }, Hover) => color::TEXT_PRIMARY,
         (KitSkin::Tab { .. }, _) => color::TEXT_MUTED,
-        (KitSkin::Slab, _) if style.kind == ButtonKind::Primary => color::TEXT_ON_PRIMARY,
+        (KitSkin::Slab, _) if style.kind == ButtonKind::Primary => color::TEXT_ON_GOLD,
         (KitSkin::Tertiary, _) => color::STATE_INFO,
         _ => theme::button_label_color(style.kind, style.selected, state),
     }
@@ -831,8 +831,9 @@ pub(crate) fn button_skin(kind: ButtonKind) -> KitSkin {
 
 /// The role of a button label by size (`type.button_lg` for the large and
 /// hero primary, `type.button` otherwise).
-fn label_style(size: ButtonSize, kind: ButtonKind) -> TextStyle {
+pub(crate) fn label_style(size: ButtonSize, kind: ButtonKind) -> TextStyle {
     match (size, kind) {
+        (_, ButtonKind::Secondary | ButtonKind::Danger) => TextStyle::keep_case(TextRole::Label),
         (_, ButtonKind::Link) => TextStyle::new(TextRole::Button).sized(TERTIARY_LABEL),
         (ButtonSize::Large | ButtonSize::Hero, _) => TextStyle::new(TextRole::ButtonLg),
         _ => TextStyle::new(TextRole::Button),
@@ -1334,7 +1335,7 @@ mod tests {
         let label = app.world().get::<KitParts>(resume).unwrap().label.unwrap();
         assert_eq!(
             app.world().get::<TextColor>(label).unwrap().0,
-            color::TEXT_ON_PRIMARY
+            color::TEXT_ON_GOLD
         );
         app.world_mut()
             .entity_mut(resume)

@@ -58,7 +58,8 @@ for (const file of ["terrace", "lead-warrior", "lead-mage"]) {
       document.body.append(game);
     });
     async function layer(name, width, height, render) {
-      const html = await page.evaluate(render);
+      const html =
+        typeof render === "string" ? render : await page.evaluate(render);
       await page.evaluate(
         async ({ html, width, height }) => {
           game.innerHTML = html;
@@ -79,6 +80,32 @@ for (const file of ["terrace", "lead-warrior", "lead-mage"]) {
         animations: "disabled",
       });
     }
+    // The client slices only the quiet perimeter of each layer. Every
+    // state is text-free and uses the same rules as the interactive controls.
+    for (const [name, style] of [
+      ["primary", "strong"],
+      ["secondary", ""],
+      ["danger", "danger"],
+    ]) {
+      for (const [suffix, interaction] of [
+        ["", ""],
+        ["-hover", "hot"],
+        ["-pressed", "down"],
+        ["-disabled", ""],
+      ]) {
+        await layer(
+          "button-" + name + suffix,
+          64,
+          48,
+          `<button class="tc-button ${style} ${interaction}" ${suffix === "-disabled" ? "disabled" : ""}></button>`,
+        );
+      }
+    }
+    await layer("window-frame", 96, 96, '<div class="tc-panel"></div>');
+    await layer("tile-frame", 64, 64, '<div class="tc-tile"></div>');
+    await layer("sky-haze", 792, 360, '<div class="terrace-haze"></div>');
+    await layer("stage-halo", 256, 256, '<div class="terrace-halo"></div>');
+    if (process.argv.includes("--shell")) return;
     await layer(
       "glyphs",
       384,

@@ -29,7 +29,11 @@ pub(super) fn register(app: &mut App, directory: PathBuf) {
     app.insert_resource(GalleryQa {
         directory,
         start: Instant::now(),
-        step: 0,
+        step: if std::env::var("OMOBA_GALLERY_TERRACE").as_deref() == Ok("1") {
+            100
+        } else {
+            0
+        },
         frames: 0,
         requested: false,
         tools: false,
@@ -280,6 +284,19 @@ fn drive(
                 assert!(bounds("ShopCards").max.x <= bounds("ShopEquipment").min.x);
                 assert!(contains(bounds("ShopPanel"), bounds("ShopInventory")));
                 assert!(bounds("ShopCloseButton").height() >= 43.);
+                // Off-screen rows need the same clearance after a scroll.
+                let mut checked = 0;
+                for (id, text) in &boxes {
+                    if let Some(code) = id.strip_prefix("ShopDetails-") {
+                        let tile = bounds(&format!("ShopBuy-{code}"));
+                        assert!(
+                            contains(tile, *text) && text.max.y <= tile.max.y - 3.,
+                            "{id} spills out of the product card: {text:?} / {tile:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+                assert_eq!(checked, shared::shop::items().len());
             }
             if tag == "menu" {
                 let body = bounds("PauseMenuMainSection");
@@ -333,7 +350,48 @@ fn drive(
         }
         qa.requested && path.is_file()
     };
+    // Short independent tour. Touch each available wardrobe tab and open
+    // local chat without sending a message or changing a profile.
     let advanced = match step {
+        100 if *screen.get() == AppScreen::Home => tap("HomeCollection"),
+        101 => tap("CollectionIncluded"),
+        102 => capture("collection-included"),
+        103 => tap("CollectionWeapons"),
+        104 => capture("weapons"),
+        105 => tap("CollectionFace"),
+        106 => capture("face"),
+        107..=108
+            if !nodes
+                .iter()
+                .any(|(id, _, _)| id.as_str() == "CollectionStudio") =>
+        {
+            true
+        }
+        107 => tap("CollectionStudio"),
+        108 => capture("avatar-studio"),
+        109 => tap("CollectionBack"),
+        110 if *screen.get() == AppScreen::Home => tap("HomeModePicker"),
+        111 => tap("HomeOfflinePractice"),
+        112 if *screen.get() == AppScreen::Home => tap("HomePlay"),
+        113 if *screen.get() == AppScreen::HeroSelect => tap("FindMatchButton"),
+        114 if *screen.get() == AppScreen::InMatch => tap("SocialOpenChat"),
+        115 if nodes.iter().any(|(id, _, _)| id.as_str() == "SocialClose") => {
+            capture("offline-local-chat")
+        }
+        116 => tap("SocialKeyboard"),
+        117 if nodes
+            .iter()
+            .any(|(id, _, _)| id.as_str() == "SocialChatLog") =>
+        {
+            capture("chat-log")
+        }
+        118 => tap("SocialClose"),
+        119 => tap("MatchMenuButton"),
+        120 if pause.open => tap("SettingsButton"),
+        121 if pause.in_settings => tap("SettingsTabLanguage"),
+        122 if tab.0 == crate::pause_menu::SettingsTab::Language => capture("settings-language"),
+        123 => tap("BackButton"),
+        124 if pause.open && !pause.in_settings => tap("PauseMenuResumeButton"),
         0 if *screen.get() == AppScreen::Home => capture("home"),
         1 => tap("HomeHeroes"),
         2 => capture("saved"),
@@ -414,7 +472,7 @@ fn drive(
         48 if tab.0 == crate::pause_menu::SettingsTab::Camera => capture("camera-settings"),
         49 => tap("BackButton"),
         50 if pause.open && !pause.in_settings => tap("PauseMenuResumeButton"),
-        51 if !pause.open && !score.open && *screen.get() == AppScreen::InMatch => {
+        51 | 125 if !pause.open && !score.open && *screen.get() == AppScreen::InMatch => {
             std::fs::write(
                 qa.directory.join("passed.txt"),
                 "Gallery and local match checks passed.",

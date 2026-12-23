@@ -41,7 +41,7 @@ function queue() {
   const ranked = state.mode === "ranked";
   frame(
     "Matchmaking",
-    `<div class="center-stage">${badge(ranked ? "Ranked · 5 vs 5" : state.mode === "bots" ? "VS Bots" : "Casual PvP")}
+    `<div class="center-stage"><div class="sigil">${emblem("arena")}</div>${badge(ranked ? "Ranked · 5 vs 5" : state.mode === "bots" ? "VS Bots" : "Casual PvP")}
  <h2>${real ? "Ready check" : "Searching for a match"}</h2><div class="pips">${Array.from({ length: 10 }, (_, i) => `<i class="${i < (real ? 6 : 2) ? "found" : ""}"></i>`).join("")}</div>
  <p>${real ? "6 of 10 accepted · Confirm within 15s" : "2 of 10 ready · 00:06"}</p>
  ${actions(link("home", real ? "Decline" : "Cancel"), link(real ? (ranked ? "ranked-draft" : "draft") : "searching-real", real ? "Accept match" : "Advance queue", true))}</div>`,
@@ -366,10 +366,12 @@ function shop() {
   const products = catalog.items
     .map((item, i) => {
       const own = state.bag.includes(i);
+      const shortfall = item.cost - state.gold;
+      const advice = !own && !away && shortfall > 0 ? `<em>Need ${shortfall} more gold</em>` : "";
       return btn(
         "buy/" + i,
         item.name,
-        `${itemIcon(i)}<span><b>${item.name}</b><small>${item.description}</small></span><strong>${own ? "Owned" : item.cost + "g"}</strong>`,
+        `${itemIcon(i)}<span><b>${item.name}</b><small>${item.description}</small></span><strong>${own ? "Owned" : item.cost + "g"}${advice}</strong>`,
         "product" + (own ? " owned" : ""),
         own || away ? "disabled" : "",
       );
@@ -377,7 +379,7 @@ function shop() {
     .join("");
   frame(
     "Sanctuary shop",
-    `<div class="shop-layout"><div class="products scroll">${products}</div><aside class="surface inventory">${badge("Equipment")}<h2>${state.gold} gold</h2>
+    `<div class="shop-layout"><div class="products scroll">${products}</div><aside class="surface inventory">${badge("Equipment")}<h2>${emblem("coin")}${state.gold} gold</h2>
  <div class="bag">${Array.from({ length: 6 }, (_, i) => (state.bag[i] === undefined ? "<i></i>" : itemIcon(state.bag[i]))).join("")}</div>
  <p>${away ? "Return to your base to buy." : state.bag.length ? catalog.items[state.bag.at(-1)].name + " equipped." : "Tap an item to buy."}</p>
  ${link(away ? "shop" : state.online ? "hud-shop-closed" : state.hud, away ? "Return to base" : "Back to match", true)}</aside></div>`,
@@ -399,13 +401,14 @@ function social() {
   }
   game.insertAdjacentHTML(
     "beforeend",
-    `<div class="comms"><header>${badge(local ? "Local chat" : state.channel + " chat")}${hit("go/" + state.hud, "x", "Close chat")}</header>
+    `<div class="comms"><div class="compose"><input id="chat" maxlength="160" placeholder="Message your team…" aria-label="Sample message">${actionButton("send", "Send", true)}${hit("go/" + state.hud, "x", "Close chat")}</div>
+ <header>${badge(local ? "Local chat" : state.channel + " chat")}
  ${actions(...["Team", "Match"].map((c) => actionButton("channel/" + c, c, c === state.channel)), link("reaction-wheel", "React"))}
- <div class="scroll"><p>${local ? "Practice 1　♥" : "Zephyr　Group near the tower."}</p>${state.messages
+ </header><div class="scroll"><p>${local ? "Practice 1　♥" : "Zephyr　Group near the tower."}</p>${state.messages
    .filter((m) => m.channel === state.channel)
    .map((m) => `<p>You　${esc(m.text)}</p>`)
    .join("")}</div>
- <div class="compose"><input id="chat" maxlength="160" placeholder="Message your team…" aria-label="Sample message">${actionButton("send", "Send", true)}</div></div>`,
+</div>`,
   );
   $(".comms .scroll").scrollTop = 9999;
   $("#chat").onkeydown = (e) => {
@@ -425,11 +428,16 @@ function result() {
       : lost
         ? "Defeat"
         : "Victory";
-  game.innerHTML = `<div class="scene outcome ${lost ? "lost" : ""}"><section>${badge(interrupted ? "Remade" : empty ? "No result data" : saved ? "Progress saved" : state.online ? "Match complete" : "Local practice result")}
- <h1>${title}</h1>
- <p>${empty ? "Waiting for match details." : interrupted ? "This match ended early. No rating change." : (lost ? "Blue" : "Green") + " destroyed the enemy base."}</p>
- ${empty || interrupted ? "" : actions(stat(lost ? "1 / 2 / 0" : "2 / 1 / 4", "K / D / A"), stat("4 235", "Gold earned"), stat(saved ? "+18" : "13:52", saved ? "Rating" : "Duration"))}
- ${actions(link("home", "Back to menu"), saved ? link("career-result", "Breakdown") : "", link(state.online ? "searching" : state.scoreSize === 3 ? "shard-picker" : "offline-hero-picker", "Play again", true))}</section>${figure(state.practice, "outcome-hero")}</div>`;
+  const recap = empty || interrupted
+    ? `<p>${empty ? "Waiting for match details." : "This match ended early. No rating change."}</p>`
+    : `<div class="settlement">${teamTables()}</div>
+       <div class="summary"><b>${lost ? "Blue" : "Green"} destroyed the enemy base</b><span>13:52</span>
+       <span>${saved ? "+18 rating" : state.online ? "Match complete" : "Local practice"}</span></div>`;
+  game.innerHTML = `<div class="scene outcome ${lost ? "lost" : ""}"><section>
+    <h1>${title}</h1>
+    ${recap}
+    ${actions(link("home", "Back to menu"), saved ? link("career-result", "Breakdown") : "", link(state.online ? "searching" : state.scoreSize === 3 ? "shard-picker" : "offline-hero-picker", "Play again", true))}
+    </section></div>`;
 }
 function matchAction(key, arg) {
   if (key === "invite" || key === "remove") {
