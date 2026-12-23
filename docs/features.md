@@ -2,7 +2,11 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
-## Lobby announcements (unreleased)
+## First launch and lobby announcements in 0.49.1
+
+If the operating system cannot start the region lookup worker, the first
+launch screen keeps the account region unconfirmed and offers a retry.
+The player can check the region again without restarting the game.
 
 Native Home can display [scheduled regional news](lobby-announcements.md).
 Players can dismiss each item. The game checks for changes once a minute on
