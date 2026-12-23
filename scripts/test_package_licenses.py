@@ -185,6 +185,11 @@ class PackageLicenseTests(unittest.TestCase):
 
     def check_mobile_packager(self, module, release=False):
         output = self.base / module.__name__
+        if module is IOS and release:
+            output.mkdir()
+            cache = self.base / "shared-cache"
+            cache.mkdir()
+            (output / "cargo").symlink_to(cache, target_is_directory=True)
         sdk = self.base / "sdk"
         ndk = self.base / "ndk"
         stdlib = self.base / "stdlib"
@@ -215,6 +220,7 @@ class PackageLicenseTests(unittest.TestCase):
             elif tool == "cargo":
                 if module is IOS:
                     self.assertEqual("--release" in command, release)
+                    self.assertEqual(kwargs["env"]["CARGO_TARGET_DIR"], str((output / "cargo").resolve()))
                 profile = "release" if release else "debug"
                 relative = (f"cargo/{ANDROID.TARGET}/debug/libclient.so" if module is ANDROID
                             else f"cargo/{IOS.TARGET}/{profile}/client")

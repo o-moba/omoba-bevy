@@ -59,7 +59,8 @@ def main():
     out = args.output.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update({"CARGO_TARGET_DIR": str(out / "cargo"), "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
+    # Swift module caches must use the same absolute path across linked checkouts.
+    env.update({"CARGO_TARGET_DIR": str((out / "cargo").resolve()), "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
                 "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_INCREMENTAL": "0", "SDKROOT": sdk})
     if args.release:
         # Keep the same symbol settings as the physical iOS archive.
