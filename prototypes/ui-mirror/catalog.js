@@ -2,6 +2,12 @@
 const catalog = {
   "heroes": {
     "warrior": {
+      "mana": [
+        10.0,
+        18.0,
+        22.0,
+        40.0
+      ],
       "role": "solo",
       "name": "Warrior",
       "summary": "Hits hard up close and restores his own health.",
@@ -28,6 +34,12 @@ const catalog = {
       ]
     },
     "mage": {
+      "mana": [
+        22.0,
+        0.0,
+        28.0,
+        50.0
+      ],
       "role": "mid",
       "name": "Mage",
       "summary": "Bursts down enemies from range and restores mana.",
@@ -54,6 +66,12 @@ const catalog = {
       ]
     },
     "ranger": {
+      "mana": [
+        14.0,
+        16.0,
+        24.0,
+        36.0
+      ],
       "role": "carry",
       "name": "Ranger",
       "summary": "Fires rapid shots from the edge of a fight.",
@@ -80,6 +98,12 @@ const catalog = {
       ]
     },
     "cleric": {
+      "mana": [
+        12.0,
+        20.0,
+        0.0,
+        40.0
+      ],
       "role": "support",
       "name": "Cleric",
       "summary": "Heals wounded allies and shields the group",
@@ -106,6 +130,12 @@ const catalog = {
       ]
     },
     "warden": {
+      "mana": [
+        12.0,
+        16.0,
+        22.0,
+        40.0
+      ],
       "role": "jungle",
       "name": "Warden",
       "summary": "Clears jungle camps fast and earns extra gold.",
@@ -132,6 +162,12 @@ const catalog = {
       ]
     },
     "dawnweaver": {
+      "mana": [
+        15,
+        18,
+        24,
+        40
+      ],
       "role": "mid",
       "name": "Dawnweaver",
       "summary": "Binds enemies, shields allies and fires a beam of light.",
@@ -158,6 +194,12 @@ const catalog = {
       ]
     },
     "wildspark": {
+      "mana": [
+        0,
+        20,
+        24,
+        40
+      ],
       "role": "carry",
       "name": "Wildspark",
       "summary": "Switches weapons, sets traps and speeds up after takedowns.",
@@ -184,6 +226,12 @@ const catalog = {
       ]
     },
     "cinderforge": {
+      "mana": [
+        18,
+        24,
+        24,
+        45
+      ],
       "role": "solo",
       "name": "Cinderforge",
       "summary": "Forge defenses, raise terrain and lead the charge",
@@ -210,6 +258,12 @@ const catalog = {
       ]
     },
     "edgeweaver": {
+      "mana": [
+        16,
+        20,
+        18,
+        40
+      ],
       "role": "solo",
       "name": "Edgeweaver",
       "summary": "Strike directional vitals and parry decisive blows",
@@ -236,6 +290,12 @@ const catalog = {
       ]
     },
     "stormfist": {
+      "mana": [
+        50,
+        50,
+        50,
+        0
+      ],
       "role": "jungle",
       "name": "Stormfist",
       "summary": "Energy fighter with linked dashes and a chain kick",
@@ -262,6 +322,12 @@ const catalog = {
       ]
     },
     "veilstalker": {
+      "mana": [
+        18,
+        18,
+        20,
+        45
+      ],
       "role": "jungle",
       "name": "Veilstalker",
       "summary": "Hidden hunter with prepared curses and a retreating finisher",
@@ -288,6 +354,12 @@ const catalog = {
       ]
     },
     "emberveil": {
+      "mana": [
+        20,
+        18,
+        24,
+        40
+      ],
       "role": "mid",
       "name": "Emberveil",
       "summary": "Returning orb, charm and a sequence of fiery dashes",
@@ -314,6 +386,12 @@ const catalog = {
       ]
     },
     "orbitwright": {
+      "mana": [
+        16,
+        24,
+        20,
+        45
+      ],
       "role": "mid",
       "name": "Orbitwright",
       "summary": "Control the battlefield through one persistent orb",
@@ -340,6 +418,12 @@ const catalog = {
       ]
     },
     "riftshot": {
+      "mana": [
+        14,
+        18,
+        25,
+        45
+      ],
       "role": "carry",
       "name": "Riftshot",
       "summary": "Accurate shots, detonation marks and a blink",
@@ -366,6 +450,12 @@ const catalog = {
       ]
     },
     "chainkeeper": {
+      "mana": [
+        22,
+        24,
+        20,
+        45
+      ],
       "role": "support",
       "name": "Chainkeeper",
       "summary": "Hook enemies, rescue allies and collect souls",
@@ -392,6 +482,12 @@ const catalog = {
       ]
     },
     "frostguard": {
+      "mana": [
+        18,
+        20,
+        24,
+        45
+      ],
       "role": "support",
       "name": "Frostguard",
       "summary": "Protect allies and intercept incoming projectiles",
@@ -418,6 +514,12 @@ const catalog = {
       ]
     },
     "adventurer": {
+      "mana": [
+        12,
+        20,
+        18,
+        28
+      ],
       "role": "jungle",
       "name": "Adventurer",
       "summary": "Stuns an enemy and strikes from behind.",

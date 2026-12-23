@@ -3,9 +3,9 @@ const ids = Object.keys(screens);
 const quick = {
   home: "Home",
   favorite: "Heroes",
+  hud: "HUD",
   "offline-hero-picker": "Practice",
   collection: "Appearance",
-  hud: "Match",
   scoreboard: "Score",
 };
 const hints = {
@@ -127,6 +127,7 @@ const captures = new Map();
 let comparison = "design",
   scope = "All";
 const reference = () => captures.get(state.page) || evidence[state.page];
+const previousDesign = {};
 const evidence = {}; // The optional local export can include private captures.
 const pickerIds = [
   "favorite",
@@ -214,6 +215,7 @@ function navigate(id, fromHome = false, direct = false) {
     if (direct) state.hero = "mage";
     if (state.ranked && ["warrior", "ranger"].includes(state.hero)) state.hero = "mage";
   }
+  if (id === "hud" && direct) state.practice = "mage";
   if (id === "offline-reentered-wildspark") state.practice = "wildspark";
   if (id === "shard-hud" && direct) state.practice = "ranger";
   if (id === "in-match-first") {
@@ -308,32 +310,39 @@ function toolbar() {
   $("#anchors").innerHTML = controls.length
     ? `<small>Locate Bevy controls</small>${controls.map(([name, [, file]]) => btn("locate/" + name, name, name, "", `title="${file}"`)).join("")}`
     : "";
-  const ref = reference();
-  $("#switcher").innerHTML = ref
-    ? ["design", "bevy", "overlay"]
-        .map((t) =>
-          btn(
-            "compare/" + t,
-            t,
-            t === "design" ? "HTML" : t === "bevy" ? "Bevy" : "Overlay",
-            comparison === t ? "active" : "",
-            `aria-pressed="${comparison === t}"`,
-          ),
-        )
-        .join("")
+  const stageSwitch = $("#stage-art");
+  const onStage = game.querySelector(".main-hero, .preview-figure[data-hero]");
+  stageSwitch.hidden = !onStage || !assets["lead_" + onStage.dataset.hero];
+  stageSwitch.disabled = comparison !== "design";
+  stageSwitch.setAttribute("aria-pressed", showModels);
+  stageSwitch.title = showModels ? "Return to the illustrated pose" : "See the in-game pose";
+  const native = reference();
+  const previous = previousDesign[key];
+  const modes = [["design","HTML"]];
+  if (previous) modes.push(["before","Before"]);
+  if (native) modes.push(["bevy","Bevy"], ["overlay","Overlay"]);
+  $("#switcher").innerHTML = modes.length > 1
+    ? modes.map(([id,title]) => btn(
+        "compare/" + id, title, title, comparison === id ? "active" : "",
+        `aria-pressed="${comparison === id}"`,
+      )).join("")
     : "";
   $("#clear-capture").hidden = !captures.has(key);
   const shot = $("#baseline");
-  shot.hidden = !ref || comparison === "design";
+  const ref = comparison === "before" ? previous : native;
+  shot.hidden = comparison === "design" || !ref;
   game.inert = !shot.hidden;
   $("#compare-controls").hidden = shot.hidden;
   $("#blend").parentElement.hidden = comparison !== "overlay";
   if (!shot.hidden) {
     shot.src = ref;
-    shot.style.opacity = comparison === "bevy" ? 1 : $("#blend").value / 100;
-    $("#compare-note").textContent = captures.has(key)
-      ? "Local capture · contained at its original aspect ratio"
-      : "Bundled capture · original aspect ratio · sample data may differ";
+    shot.alt = comparison === "before" ? "Earlier HTML prototype" : "Bevy screenshot";
+    shot.style.opacity = comparison === "overlay" ? $("#blend").value / 100 : 1;
+    $("#compare-note").textContent = comparison === "before"
+      ? "Previous HTML study · select HTML to return to the interactive design"
+      : captures.has(key)
+        ? "Local capture · original aspect ratio"
+        : "Earlier Bevy build · sample data, camera and player may differ";
   }
 }
 function inventory() {
@@ -390,7 +399,11 @@ function handleMirror(key, arg) {
     navigate(arg, false, true);
   } else if (key === "go" || (arg === undefined && Object.hasOwn(screens, key)))
     navigate(key === "go" ? arg : key);
-  else if (key === "reset") {
+  else if (key === "stageArt") {
+    showModels = !showModels;
+    draw();
+  } else if (key === "reset") {
+    showModels = false;
     state = initial();
     navigate("favorite", false, true);
   } else if (key === "replay") {
@@ -520,7 +533,7 @@ function deepLink() {
   const id = location.hash.slice(1);
   const path = /^flow\/([a-z0-9-]+)\/(\d+)$/.exec(id);
   if (path && replayFlow(path[1], Number(path[2]))) return;
-  navigate(Object.hasOwn(screens, id) ? id : "favorite", false, true);
+  navigate(Object.hasOwn(screens, id) ? id : "home", false, true);
 }
 window.addEventListener("hashchange", () => {
   if (location.hash !== screenHash()) deepLink();

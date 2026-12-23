@@ -7,6 +7,7 @@
     <title>OMOBA · UI mirror</title>
     <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="mirror.css" />
+    <link rel="stylesheet" href="art-direction.css" />
   </head>
   <body>
     <main>
@@ -23,7 +24,7 @@
             <path d="m8 14 4 6 5 10-6-4Z M32 14l-4 6-5 10 6-4Z" fill="currentColor" /></svg
           >OMOBA
         </div>
-        <span class="edition">UI mirror</span>
+        <span class="edition">Art direction</span>
         <span class="build">English <i></i> Phone landscape</span>
         <button id="flow-map" data-do="flowMap">Flow map</button>
         <button id="browse" data-do="browse"></button>
@@ -32,6 +33,7 @@
         <div class="toolbar">
           <nav id="screens" aria-label="Preview screen"></nav>
           <div class="tools">
+            <button data-do="stageArt" id="stage-art" hidden>Game models</button>
             <div id="switcher"></div>
             <button data-do="reset" id="reset"></button>
             <button data-do="expand" id="expand"></button>
@@ -40,7 +42,7 @@
         <div id="stage">
           <div id="device">
             <section lang="en" id="game"></section>
-            <img id="baseline" alt="Bevy screenshot" hidden />
+            <img id="baseline" alt="Reference screenshot" hidden />
           </div>
         </div>
         <div id="compare-controls" hidden>
@@ -84,6 +86,8 @@
       <details class="credits">
         <summary>Artwork &amp; licences</summary>
         <p>
+          The terrace, lane and two illustrated poses are art proposals for the HTML preview.
+          The Game models switch shows the poses from the current roster.
           Character models and portraits © Wotori, OMOBA Set 01, VRM Public License 1.0. Static views
           use bundled face designs and a pose from the Quaternius motion library (CC0). Included
           collection thumbnails by Polygonal-Mind, 100Avatars R3 (CC0). Environment, UI and skill art by
@@ -99,6 +103,7 @@
     <script src="catalog.js"></script>
     <script src="assets.js"></script>
     <script src="screens.js"></script>
+    <script src="insignia.js"></script>
     <script src="concept.js"></script>
     <script src="panels.js"></script>
     <script src="match.js"></script>

@@ -99,7 +99,7 @@ function tile(id) {
   return btn(
     "hero/" + id,
     hero.name + (favorite ? ", favorite" : ""),
-    `<span class="face"><img alt="" src="${assets["p_" + id]}"></span>${star}${check}<span class="label">${hero.name}</span>`,
+    `<span class="face"><img alt="" src="${assets["m_" + id]}"></span>${star}${check}<span class="label">${hero.name}</span>`,
     "tile" + (selected ? " selected" : ""),
     `aria-pressed="${selected}"`,
   );
@@ -140,7 +140,7 @@ function picker(reveal = false) {
 
   const title =
     {
-      favorite: "Favorite hero",
+      favorite: "Heroes",
       "offline-hero-picker": "Offline practice",
       "shard-picker": "Shard Causeway",
       "hud-entry": "Join a team",
@@ -148,7 +148,7 @@ function picker(reveal = false) {
   const tabs = Object.entries(roles)
     .map(
       ([key, label]) =>
-        `<button data-do="role/${key}" ${showTab(state.filter === key)}>${label}</button>`,
+        `<button data-do="role/${key}" ${showTab(state.filter === key)}>${key === "all" ? emblem("star") : `<img alt="" src="${assets["role_" + key]}">`}${label}</button>`,
     )
     .join("");
   const index = rows.findIndex((row) => row.includes(state.pick));
@@ -161,7 +161,7 @@ function picker(reveal = false) {
           "return-pick",
         )
       : `<span><i class="legend-star">${icon("star", true)}</i>Favorite</span><span><i class="legend-check">${icon("check")}</i>Selected</span>`;
-  game.innerHTML = `<div class="scene hero-view"><div class="art"></div>
+  game.innerHTML = `<div class="scene hero-view gallery"><div class="art"></div>${motes()}
     <section class="picker">
       <div class="row-title">${goBack()}<h1>${title}</h1><span><b>${list.length}</b> heroes</span>${switcher}</div>
       <div class="filters">${tabs}</div>
@@ -231,7 +231,7 @@ function heroPanel() {
     .join("");
   const tip = h.skills[state.skill];
   $(".hero-pane").innerHTML = `<div class="floor"></div>
-    <img alt="" class="preview-figure" src="${assets["m_" + id]}">
+    ${stageFigure(id, "preview-figure")}
     <div class="skills">${abilities}</div>
     ${tip ? `<aside class="skill-tip appear"><div class="tip-top">${tip[0]}${hit("hide", "x", "Close ability")}</div>${tip[1]}</aside>` : ""}
     <div class="hero-line"><h2>${h.name}</h2><span class="role"><img alt="" src="${assets["role_" + h.role]}">${roles[h.role]}</span></div>
@@ -255,10 +255,17 @@ const match = [
     ["Siren", "ranger", 1, "0/0/0", 74],
   ],
 ];
+// The same roster drives the score sheet and the portrait strip. Replace the
+// example player with the current pick without duplicating an allied class.
+function greenRoster() {
+  return match[0].slice(0, state.scoreSize).map(([name, id, ...stats]) => {
+    const pick = name === "Practice 1" ? state.practice : id === state.practice ? "cinderforge" : id;
+    return [name, pick, ...stats];
+  });
+}
 function scoreRow([nick, id, lvl, kda, gold]) {
   const own = nick === "Practice 1";
   if (own && state.online) nick = "Northstar";
-  if (own) id = state.practice;
   return `<div class="score-row${own ? " local" : ""}">
     <div class="avatar"><img alt="" src="${assets["p_" + id]}"><span>${lvl}</span></div>
     <div class="player"><strong>${nick}${own ? "<i>You</i>" : ""}</strong><small>${heroes[id].name}${own || state.online ? "" : " · BOT"}</small></div>
@@ -266,7 +273,7 @@ function scoreRow([nick, id, lvl, kda, gold]) {
   </div>`;
 }
 function score() {
-  const teams = match
+  const teams = [greenRoster(), match[1]]
     .map(
       (entries, i) => `<div class="team ${i ? "blue" : "green"}">
     <div class="score-head"><strong>${i ? "Blue" : "Green"} team</strong><span>K/D/A</span><span>Gold ↑</span></div>
@@ -294,25 +301,41 @@ function home() {
     h = heroes[id],
     mode = modes[state.mode];
   const profile = state.profile === null ? assets["p_" + id] : assets["a_" + looks[state.profile].slug];
-  game.innerHTML = `<div class="scene home ${state.page === "gamepad" ? "controller" : ""}"><div class="art"></div>
-    <div class="side"><button class="identity" data-do="go/career-profile" aria-label="Career profile"><img alt="" src="${profile}"><div><b>Northstar</b><small>Level 1 · Rating 1 000</small></div></button>
-      <nav>
-        ${btn("myHeroes", "Choose favorite hero", icon("favorite") + "Heroes")}
-        ${btn("collection", "Appearance", icon("collection") + "Appearance")}
-        ${btn("go/career-history", "History", icon("history") + "History")}
-        ${btn("go/party-lobby", "Party & friends", icon("friends") + "Party & friends")}
-      </nav>
+  const online = !state.page.startsWith("offline-") && state.page !== "connection-states";
+  const location = !online ? "Offline" : state.page === "update-required" ? "Update" : "Online";
+  const links = [
+    ["myHeroes", "heroes", "Heroes"],
+    ["collection", "wardrobe", "Appearance"],
+    ["go/career-history", "book", "History"],
+    ["go/party-lobby", "party", "Party & friends"],
+  ];
+  game.innerHTML = `<div class="scene home ${state.page === "gamepad" ? "controller" : ""}">
+    <div class="art"></div>${motes()}
+    <div class="side">
+      <button class="identity" data-do="go/career-profile" aria-label="Career profile">
+        <span class="medal"><img alt="" src="${profile}"></span>
+        <span class="account-name"><b>Northstar</b><small>Level 1 <i></i> ${emblem("rank")} 1,000</small></span>
+        ${icon("next")}
+      </button>
+      <nav>${links.map(([action,mark,label]) =>
+        btn(action, action === "myHeroes" ? "Choose favorite hero" : label, emblem(mark) + label)).join("")}</nav>
     </div>
-    ${state.modal ? "" : '<span class="home-build">Preview build</span>'}
-    <img class="main-hero" src="${assets["m_" + id]}" alt="${h.name}">
-    ${btn("myHeroes", "Change favorite hero", icon("star", true) + h.name + icon("next"), "hero-link")}
-    ${btn("go/face","Edit face",icon("face"),"home-face")}
-    <div class="utility"><i></i> ${state.page.startsWith("offline-") || state.page === "connection-states" ? "Offline" : state.page === "update-required" ? "Update" : "Online"} ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/game-menu", "menu", "Game menu")}</div>
+    ${state.modal ? "" : `<span class="home-signature" title="Interface preview">${emblem("gem")} OMOBA</span>`}
+    <div class="landing-shadow"></div>
+    ${stageFigure(id, "main-hero")}
+    <div class="hero-caption">
+      ${btn("myHeroes", "Change favorite hero", icon("star", true) + h.name + icon("next"), "hero-link")}
+      ${btn("go/face", "Edit face", icon("face"), "home-face")}
+    </div>
+    <div class="utility">
+      <span class="connection ${online ? "" : "away"}">${emblem("signal")} ${location}</span>
+      ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/game-menu", "menu", "Game menu")}
+    </div>
     ${state.page === "gamepad" ? '<div class="pad-hint">Ⓐ Select　Ⓑ Back　Ⓨ Heroes</div>' : ""}
     ${state.page === "offline-return-home" ? '<div class="pad-hint">Practice ended · Left the arena</div>' : ""}
     <section class="play">
-      ${btn("modal/modes", "Choose mode", `<span><small>${mode[1]}</small>${mode[0]}</span>${icon("up")}`, "mode")}
-      ${btn("launch", "Play", icon("play") + "Play", "primary")}
+      ${btn("modal/modes", "Choose mode", `${emblem("arena")}<span>${mode[0]}<small>${mode[1]}</small></span>${icon("up")}`, "mode")}
+      ${btn("launch", "Play", emblem("swords") + "Play", "primary")}
     </section></div>`;
 }
 function appearance() {

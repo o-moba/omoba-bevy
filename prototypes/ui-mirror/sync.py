@@ -218,6 +218,12 @@ CONTROLS = [
     }),
     ("home-help hud-help", "help_overlay", {"HelpDismissButton": ".actions .strong"}),
     ("hud offline-practice shard-hud", "edge_hud", {"MatchScoreButton": ".score-ribbon"}),
+    ("hud offline-practice shard-hud hud-lane-fight", "mobile_controls", {
+        "MobileJoystick": ".joystick", "MobileAttack": ".attack", "MobileRecall": ".recall",
+        "MobileHaste": ".haste", "MobileDash": ".dash",
+        "MobileMinionAttack": ".minion-btn", "MobileTowerAttack": ".tower-btn",
+        **{f"MobileAbility-{i}": f".cast.c{i}" for i in range(4)},
+    }),
     ("hud offline-practice shard-hud", "shop", {"GoldShopButton": ".hud-map .choice"}),
     ("shop shop-purchase shop-away", "shop", {"ShopCloseButton": ".frame > header .hit"}),
     ("scoreboard phone-target-scoreboard shard-score", "edge_hud", {
@@ -321,11 +327,16 @@ def screen_index():
         source = (ROOT / path).read_text()
         for key in keys.split():
             for name, selector in controls.items():
-                require(f'"{name}"' in source, f"Review {name} in {path} for #{key}")
+                literal = "MobileAbility-{slot}" if re.fullmatch(r"MobileAbility-[0-3]", name) else name
+                require(f'"{literal}"' in source, f"Review {name} in {path} for #{key}")
                 screens[key].setdefault("controls", {})[name] = [selector, path]
     for key, record in PARITY.items():
         require(key in screens and record.strip(), f"Missing comparison details for {key}")
         screens[key]["parity"] = record
+    for entry in screens.values():
+        if entry["view"] in {"home", "picker", "battle"}:
+            previous = " Previous reference · " + entry["parity"] if "parity" in entry else ""
+            entry["parity"] = "Art direction · HTML only. Bevy port and visual comparison pending." + previous
     return screens
 
 
@@ -398,6 +409,7 @@ def catalog():
     sheets = read(ROOT / "client/assets/ui/skills/manifest.json")["atlases"]
     names = read(ROOT / "client/i18n/en/hero.json")
     abilities = read(ROOT / "client/i18n/en/ability.json")
+    kits = {s["id"]: s["mana_cost"] for s in read(data / "skills.json")["skills"]}
     heroes = {}
     for hero in classes:
         key = hero["id"]
@@ -405,7 +417,9 @@ def catalog():
             require((HERE / f"art/{prefix}_{key}.webp").is_file(), f"Add artwork for {key}")
         sheet = next(a for a in sheets if key in a["classes"])
         skills = hero.get("skills") or [a["id"] for a in hero["abilities"]]
+        costs = {a["id"]: a["mana_cost"] for a in hero.get("abilities", [])} or kits
         heroes[key] = dict(
+            mana=[costs[skill] for skill in skills],
             role=hero["role"], name=names[f"hero.{key}.name"], summary=copy["summaries"][key],
             atlas=sheets.index(sheet), row=sheet["classes"].index(key), rows=sheet["rows"],
             skills=[[abilities[f"ability.{skill}.name"], abilities[f"ability.{skill}.desc"]]

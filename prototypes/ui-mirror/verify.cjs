@@ -81,6 +81,25 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
         Array.from(document.querySelectorAll(".tile")).filter((e) => inside(e, ".roster")).length;
       const counts = () =>
         [...document.querySelectorAll(".hero-row")].map((e) => e.childElementCount).join("/");
+      const apart = (a,b) => {
+        const x = rect(a), y = rect(b);
+        return x.bottom <= y.top || x.top >= y.bottom || x.right <= y.left || x.left >= y.right;
+      };
+      // Use physical painted bounds after the frame transform, including invisible tap padding.
+      function checkTargets(scope) {
+        const buttons = [...game.querySelectorAll(scope + " button")];
+        for (const [i,el] of buttons.entries()) {
+          const key = state.page + " " + el.dataset.do;
+          ok(inside(el,game) && size(el).every(v => v >= 43.9), "target size " + key);
+          for(const other of buttons.slice(i + 1))
+            ok(apart(el,other), key + " touches " + other.dataset.do);
+        }
+      }
+      ok($(".illustration")?.dataset.hero === "mage", "featured Mage pose");
+      act("stageArt");
+      ok($(".maquette")?.dataset.hero === "mage" && state.pick === "mage", "Mage model switch");
+      act("stageArt");
+      ok(!showModels && $(".illustration"), "restore illustration");
       const first = size(".tile");
       const visible = tiles();
       ok(visible === 8, "visible " + visible);
@@ -139,6 +158,29 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
         );
         ok(!$(".skill-tip"), "open tip on " + role);
       }
+      for (const route of ["hud","hud-lane-fight","target-hero","target-minion","target-structure",
+                            "target-neutral","offline-practice","in-match-first","shard-hud"]) {
+        act("open/" + route);
+        checkTargets(".field-view");
+        const nameplates = [...game.querySelectorAll(".nameplate")];
+        for (const label of [...nameplates, ...game.querySelectorAll(".objective,.locked-target")]) {
+          for (const el of game.querySelectorAll("button, .allies, .minimap, .nameplate")) {
+            if (label !== el) ok(apart(label,el), route + " overlap " + label.className + " / " + el.className);
+          }
+        }
+        ok($(".allies").childElementCount === state.scoreSize - 1, "allied roster " + route);
+        ok(game.querySelectorAll(".cast").length === 4, "four abilities " + route);
+        ok($(".character .field-hero").alt === heroes[state.practice].name, "match hero " + route);
+      }
+      act("open/hud");
+      ok($(".cast.c0 b").textContent === "22" && $(".cast.c1 b").textContent === "0", "Mage mana costs");
+      for (const move of ["dash","haste"]) {
+        act("movement/" + move);
+        ok($(".move-feedback")?.classList.contains(move), move + " response");
+      }
+      act("ability/1");
+      ok($(".skill-card").innerText.includes("Mana Surge"), "ability inspection");
+      act("go/hud");
       act("open/scoreboard");
       const board = size(".board");
       for (const t of document.querySelectorAll(".team")) {
@@ -155,6 +197,10 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
       ok((rect(".board").top - rect("#game").top) / k >= 12, "safe top");
       ok(document.querySelectorAll(".local").length === 1, "one own row");
       act("open/home");
+      ok($(".illustration")?.dataset.hero === "warrior", "featured Warrior pose");
+      act("stageArt");
+      ok($(".main-hero.maquette") && state.favorite === "warrior", "model keeps favorite");
+      act("stageArt");
       const homeControls = [...document.querySelectorAll(".home button")];
       ok(homeControls.length >= 10, "Home destination missing");
       for (const [i, el] of homeControls.entries()) {
@@ -169,14 +215,24 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
             name + " overlaps " + other.getAttribute("aria-label"));
         }
       }
-      ok(inside(".home-build", "#game"), "Home build label missing");
-      ok(rect(".home-build").right < rect(".utility").left, "build label over utility buttons");
+      ok(inside(".home-signature", "#game"), "Home signature missing");
+      ok(rect(".home-signature").right < rect(".utility").left, "Home signature over utility buttons");
+      for (const id of Object.keys(heroes)) {
+        state.favorite = id;
+        act("open/home");
+        checkTargets(".home");
+        ok($(".hero-link").innerText.toLowerCase() === heroes[id].name.toLowerCase(), id + " Home caption");
+        act("open/invitation");
+        checkTargets(".home");
+      }
+      state.favorite = "warrior";
+      act("open/home");
       act("modal/modes");
-      ok(!$(".home-build"), "Home label visible through mode chooser");
+      ok(!$(".home-signature"), "Home label visible through mode chooser");
       act("hide");
-      ok($(".home-build"), "build label missing after closing modes");
+      ok($(".home-signature"), "Home signature missing after closing modes");
       act("go/career-history");
-      ok(!$(".home-build"), "Home label visible through History");
+      ok(!$(".home-signature"), "Home label visible through History");
       for (const route of ["invitation", "lobby-news", "update-available", "update-required", "protection-prompt", "connection-states"]) {
         act("open/" + route);
         ok(!$(".veil"), route + " must keep Home interactive");
@@ -239,6 +295,7 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     await click("launch");
     await click("confirm");
     await visit("offline-practice");
+    assert.equal(await page.locator(".character .field-hero").getAttribute("alt"), "Chainkeeper");
     await click("go/scoreboard");
     assert.equal(await page.locator(".score-row").count(), 10);
     await click("modal/gold");
@@ -271,6 +328,21 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     assert.equal(await page.locator(".score-row").count(), 6);
     await click("closeScore");
     await visit("shard-hud");
+    await click("open/hud");
+    await click("movement/dash");
+    assert.ok(await page.locator(".move-feedback.dash").count());
+    await click("movement/haste");
+    assert.ok(await page.locator(".move-feedback.haste").count());
+    await click("go/target-minion");
+    await visit("target-minion");
+    await click("go/target-structure");
+    await visit("target-structure");
+    await click("go/target-hero");
+    await visit("target-hero");
+    await click("go/hud-lane-fight");
+    await visit("hud-lane-fight");
+    await click("go/hud-help");
+    await visit("hud-help");
     await click("open/home");
     await click("go/party-lobby");
     await click("go/party-stage-five");
@@ -405,6 +477,14 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
           if (!Object.hasOwn(screens, button.dataset.do.slice(3))) issues.push(button.dataset.do);
         }
         for (const image of game.querySelectorAll("img")) await image.decode();
+        if (previousDesign[id]) {
+          act("compare/before");
+          await $("#baseline").decode();
+          if ($("#baseline").hidden || !game.inert || $("#baseline").style.opacity !== "1")
+            issues.push("Previous design did not take focus");
+          act("compare/design");
+          if (game.inert || !$("#baseline").hidden) issues.push("Cannot resume after comparison");
+        }
         if (reference()) {
           act("compare/overlay");
           await $("#baseline").decode();

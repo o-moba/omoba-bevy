@@ -4,6 +4,21 @@ Open [index.html](index.html) from a checkout. No server, install or account is 
 
 This is the working design for a landscape phone. The static HTML runs independently of the game. The target canvas is 791⅓ × 360 logical units, based on an English Android 0.49.0 beta session at 2374 × 1080 with 3× scaling. A desktop browser scales that same canvas. Its outer review tools are separate from the player interface. Use Expand in landscape. Escape closes the comparison, modal or expanded view. Reset restores the initial example, keeping loaded comparison images.
 
+## Art direction review
+
+Open [Home](index.html#home), [Heroes](index.html#favorite) or [HUD](index.html#hud). The three tabs use the existing actions and route IDs. This pass changes the HTML only. The 0.50.0 Bevy captures are earlier reference frames.
+
+- On Home, choose **Heroes**, select Mage and tap the small star. The profile portrait, favorite hero and appearance are separate choices. Try **Play** to carry the hero into practice.
+- **Game models** toggles between a proposed illustration and the existing model pose. The toggle is available for Warrior and Mage. The other fifteen heroes use their existing poses. It never changes the selection, wields a weapon or equips a skin.
+- In Heroes, check both grid densities, a role filter and the last row. Inspect a spell, switch roles, then return to your pick. The roster uses the same models in both illustration modes.
+- The HUD opens on a staged lane encounter. Tap the joystick, targets, spells, shop, score and menu. Dash and Haste show brief local feedback. Spell costs use the first rank from the shared catalogue. The scene, aiming, health, ranks and timing are illustrative. No simulation is running.
+
+An export can include **Before** stills from a previous HTML revision, independently of **Bevy** and **Overlay**. Use separate directories of files named by route, for example `home.png`, `favorite.png` and `hud.png`. Select **HTML** to resume. The bundled screenshots can show a different player, build or match time.
+
+```sh
+python3 prototypes/ui-mirror/export.py /tmp/omoba-review.html --before "$OLD_HTML_FRAMES" --captures "$NATIVE_FRAMES"
+```
+
 ## Flow map
 
 Choose **Flow map** in the header to explore the main journeys. Each row follows one task. Select a numbered step to replay all the preceding button actions from fresh local data. This replaces the current sample selections. Loaded comparison images stay available. Use the arrows under the frame to step through the path. Click an in-game control or the × beside the step count to explore freely.
@@ -116,7 +131,8 @@ Attach `favorite.png` to [Favorite](index.html#favorite), `practice.png` to [Pra
 
 ## Files and credits
 
+- `art-direction.css` handles the shared terrace, gallery, lane and HUD. `insignia.js` holds the glyphs, pose switch and ambient details. The four concept illustrations in `art/` are `terrace.webp`, `lane.webp`, `lead-warrior.webp` and `lead-mage.webp`. The last two are based on Wotori’s Warrior and Mage.
 - `concept.js` and `ui.css` contain the picker, profile portraits, home and score. `panels.js` covers shell and account screens. `match.js` covers party, draft, loading, HUD and results. `flow-map.js` handles replay. `mirror.js` and `mirror.css` provide the navigator, comparison tools and additional styles.
 - `art/` contains stills of the [bundled OMOBA Set 01 models](../../client/assets/avatars/manifest.json) by Wotori under VRM Public License 1.0, rendered with the bundled expressions and a Quaternius CC0 idle pose. The portraits are from [the game's hero picker](https://github.com/o-moba/omoba-bevy/tree/32997d0685ae34ffc7ceaa7b1f8844c078a57f53/client/assets/ui/hero-portraits). Eight reduced profile thumbnails are from Polygonal-Mind's 100Avatars R3, CC0.
 - The four reduced 512-pixel ability atlases retain the [source artwork and generation record](../../client/assets/ui/skills/manifest.json). Verdant art and ability illustrations by Open Moba contributors are used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shared backgrounds, icons and fonts load from the existing client assets. See [licence notices](licenses.txt) and [project licensing](../../LICENSING.md).
-- Interaction references include [compact role filters at 0:50](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=50s) and [hero staging at 2:11](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=131s). The artwork in this prototype comes from the game and the credited libraries.
+- Interaction references include [compact role filters at 0:50](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=50s) and [hero staging at 2:11](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=131s).

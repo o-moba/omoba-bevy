@@ -1,5 +1,7 @@
 // The static prototype loads only local artwork.
 const assets = {
+  lead_mage: "art/lead-mage.webp",
+  lead_warrior: "art/lead-warrior.webp",
   p_warrior: "art/p_warrior.webp",
   m_warrior: "art/m_warrior.webp",
   p_mage: "art/p_mage.webp",

@@ -144,35 +144,148 @@ function loading() {
   );
 }
 const targets = {
-  hero: ["Zephyr · Ranger", 68],
+  hero: ["Amber · Warrior", 68],
   minion: ["Melee minion", 42],
   structure: ["Outer tower", 87],
   neutral: ["Neutral monster", 54],
 };
-function sceneMap() {
+// An in-match snapshot. All map elements are illustrative, never server or player data.
+function sceneMap(shard) {
+  const paths = shard
+    ? "M10 90 90 10"
+    : "M11 87Q9 7 22 10H85Q94 10 91 28L89 80Q89 90 78 90H20ZM12 88 88 12";
+  const structures = shard
+    ? [
+        [22, 78],
+        [34, 66],
+      ]
+    : [
+        [12, 62],
+        [12, 41],
+        [12, 22],
+        [26, 74],
+        [38, 62],
+        [37, 89],
+        [57, 89],
+        [76, 89],
+      ];
+  const islands =
+    "M18 67V36l13 8 3 6-2 5Zm0-43 16 11-10 1Zm25-9 22 1-12 10-9-3ZM38 85l13-16 5 8 12 5-8 3Zm38-10-9-5 3-10 14-14v22ZM56 61l6-6 4 6-4 9Z";
   return `<svg class="minimap" viewBox="0 0 100 100" aria-hidden="true">
- <path stroke="#b7b273" stroke-width="3" fill="none" d="M9 91V9H91V91H9L91 9"/><path d="M9 9 91 91" stroke="#326059" stroke-width="4"/>
- ${[
-   [10, 87],
-   [10, 64],
-   [10, 40],
-   [33, 66],
-   [44, 56],
-   [41, 91],
-   [67, 91],
-   [61, 40],
-   [90, 10],
-   [90, 48],
-   [89, 67],
-   [38, 10],
-   [66, 10],
- ]
-   .map(
-     ([x, y], i) =>
-       `<circle cx="${x}" cy="${y}" r="${i === 0 || i === 8 ? 4 : 2.5}" fill="${i < 7 ? "#57e9ac" : "#64aeff"}"/>`,
-   )
-   .join("")}
- <circle cx="40" cy="60" r="7" stroke="#f7d98e" stroke-width="2" fill="none"/></svg>`;
+    <rect x="1" y="1" width="98" height="98" fill="#081b28" stroke="#ad985e"/>
+    <defs>
+      <pattern id="grove" width="7" height="7" patternUnits="userSpaceOnUse">
+        <rect width="7" height="7" fill="#12393d"/>
+        <path fill="#1f5450" d="M1 6 4 1 7 6Z"/>
+      </pattern>
+    </defs>
+    <path fill="url(#grove)" stroke="#236061" d="${islands}"/>
+    <path fill="url(#grove)" stroke="#236061" transform="rotate(180 50 50)" d="${islands}"/>
+    <path d="M4 6Q31 16 42 41T76 73L97 94" fill="none" stroke="#1586a0" stroke-width="6" opacity=".62"/>
+    <path d="${paths}" fill="none" stroke="#ac8a4c" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="${paths}" fill="none" stroke="#d5bd7c" stroke-width="1" opacity=".63"/>
+    ${["#40efbe", "#66acff"]
+      .map(
+        (tone, i) => `<g fill="${tone}" stroke="#052235" stroke-width=".9"
+      transform="rotate(${i * 180} 50 50)"><path d="M12 81l7 7-7 7-7-7Z"/><path d="M12 85l3 3-3 3-3-3Z" fill="#efffff"/>
+      ${structures.map(([x, y]) => `<rect x="${x - 2.2}" y="${y - 2.2}" width="4.4" height="4.4" rx=".8"/>`).join("")}
+      ${(shard
+        ? [
+            [39, 61],
+            [35, 64],
+          ]
+        : [
+            [13, 30],
+            [42, 87],
+            [31, 57],
+            [72, 87],
+          ]
+      )
+        .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.2"/>`)
+        .join("")}</g>`,
+      )
+      .join("")}
+    <path d="M33 40l2 2-2 2-2-2Zm29 19 2 2-2 2-2-2Z" fill="#ffd76f"/>
+    <circle cx="46" cy="54" r="11" stroke="#fffbd8" stroke-width=".6" fill="#ffe99240"/>
+    <path d="M41 52l12-5-6 12-1-5Z" fill="#fff294" stroke="#5b4510" stroke-width="1"/>
+  </svg>`;
+}
+
+function laneWave() {
+  // Same silhouette, team colour and facing direction as the two sides of the lane.
+  const positions = [
+    [239, 220, 92],
+    [278, 266, 75],
+    [405, 240, 54],
+    [390, 109, 68],
+    [536, 113, 90],
+    [503, 197, 42],
+  ];
+  return positions
+    .map(
+      (
+        [x, y, hp],
+        i,
+      ) => `<div aria-hidden="true" class="lane-unit ${i >= 3 ? "blue" : ""}" style="left:${x}px;top:${y}px">
+    <span style="--value:${hp}%"></span>
+    <svg viewBox="0 0 40 40">
+      <defs>
+        <linearGradient id="cloth-${i}" x2="80%" y2="40%">
+          <stop stop-color="#f5fcf1"/><stop offset=".43" stop-color="currentColor"/>
+          <stop offset="1" stop-color="#17233a"/>
+        </linearGradient>
+        <linearGradient id="steel-${i}" x2="42%" y2="100%">
+          <stop stop-color="#fffffe"/><stop offset=".48" stop-color="#fce6c1"/>
+          <stop offset=".5" stop-color="#8c8c96"/><stop offset="1" stop-color="#444973"/>
+        </linearGradient>
+      </defs>
+      <g stroke="#1a293c" stroke-width=".5">
+        <path d="M7 27h18v10h-7l-2-6-3 6H7Z" fill="#243348"/>
+        <path d="M12 12 4 30l15 4 9-6-6-15Z" fill="url(#cloth-${i})"/>
+        <path d="M10 14 15 24l9-4-3 10-13-2Z" fill="#04122965" stroke="none"/>
+        <path d="M5 15 10 6l7-4 7 3 5 10-10 8Z" fill="url(#steel-${i})"/>
+        <path d="M8 12 10 6l7-4 6 4Z" fill="#faf3cf" stroke="none"/>
+        <path d="M13 14l8-5 7 4-2 5-5 3Z" fill="#0d1d36"/>
+        <path d="M12 5 13 1l7-1 2 7-4 8-3-5Z" fill="url(#cloth-${i})"/>
+        <path d="M18 15h2v3h-2Zm6-2h2v3h-2Z" fill="#ffd364" stroke="none"/>
+        <path d="M28 22 34 7l4-3-1 6-6 13Z" fill="#fffbd4"/>
+        <path d="M29 23 26 20l6 2-5 8-2-1Z" fill="#f3c069"/>
+        <path d="M6 19 17 23 16 32 9 35 3 30 2 23Z" fill="#ffe199"/>
+        <path d="M6 21 15 24 14 30 9 33 5 29 4 24Z" fill="url(#cloth-${i})"/>
+        <path d="M9 24 12 27 9 30 7 27Z" fill="#ffe5a7" stroke="none"/>
+      </g>
+    </svg>
+  </div>`,
+    )
+    .join("");
+}
+function arcBolt() {
+  return `<svg class="spark-trail" viewBox="0 0 142 80" aria-hidden="true">
+    <defs>
+      <linearGradient id="arc-light">
+        <stop stop-color="#6748ff" stop-opacity=".12"/><stop offset=".55" stop-color="#ac6cff"/>
+        <stop offset="1" stop-color="#effbff"/>
+      </linearGradient>
+      <radialGradient id="spell-core">
+        <stop stop-color="#fff"/><stop offset=".18" stop-color="#bcfaff"/>
+        <stop offset=".42" stop-color="#8770ff"/><stop offset="1" stop-color="#641ff1" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <g fill="none" stroke-linecap="round">
+      <path d="M5 53Q48 64 82 34L109 23" stroke="#5426e8a3" stroke-width="10"/>
+      <path d="M0 50Q53 63 81 32L111 22" stroke="url(#arc-light)" stroke-width="6"/>
+      <path d="M5 49Q37 40 61 47T111 23M9 57Q57 61 64 46T111 20" stroke="#bd93ff" stroke-width="2"/>
+      <path d="M6 48Q49 64 70 42L89 37 85 32 110 23" stroke="white" stroke-width="1.7"/>
+      <path d="M37 58 56 53 51 49M95 29l6-9 9 2 3-10" stroke="#7efcff"/>
+    </g>
+    <circle cx="110" cy="23" r="25" fill="url(#spell-core)"/>
+    <path fill="#e5feff" d="M70 38l35-17-7-13 11 10 6-15-2 15 20-6-18 11 10 10-14-6-7 19 1-17Z"/>
+    <path fill="white" d="M51 37l3-1 1-5 1 4 4 1-4 1-2 5-1-4Zm24 18 3-3 2-7 1 7 5 2-5 1-2 6-1-5Zm13-41 1 5 4 1-4 1-2 4-1-4-3-1 4-1Z"/>
+  </svg>`;
+}
+function overhead(name, level, health, enemy = false) {
+  return `<div class="nameplate"><span>${name}</span><b>${level}</b>
+    <i class="hp" style="--value:${health}%"></i>${enemy ? "" : '<i class="mana"></i>'}</div>`;
 }
 function battle() {
   const id = state.page,
@@ -189,39 +302,55 @@ function battle() {
       ? "hero"
       : null;
   const clock = first ? "00:00" : shard ? "03:21" : "04:19";
-  const allies = lineup()
-    .filter((x) => x !== hero)
-    .slice(0, state.scoreSize - 1);
+  const allies = greenRoster()
+    .filter(([name]) => name !== "Practice 1")
+    .map(([, key]) => key);
   const skills = h.skills
     .map(([name], i) =>
       btn(
         "ability/" + i,
         name,
-        `<i style="background-image:url('${assets["skills" + h.atlas]}');background-size:400% ${h.rows * 100}%; background-position:${(i * 100) / 3}% ${(h.row * 100) / Math.max(1, h.rows - 1)}%"></i><b>${[22, 26, 24, 54][i]}</b>`,
+        `<i style="background-image:url('${assets["skills" + h.atlas]}');background-size:400% ${h.rows * 100}%; background-position:${(i * 100) / 3}% ${(h.row * 100) / Math.max(1, h.rows - 1)}%"></i><b>${Math.round(h.mana[i])}</b>`,
         "cast c" + i,
       ),
     )
     .join("");
   const skill = state.activeSkill || 0;
+  const recall = id === "offline-target" ? "At base" : "Recall";
+  const inLane = !first && !dead;
   game.innerHTML = `<div class="scene field-view ${shard ? "bridge" : ""} ${dead ? "dead" : ""}">
- <div class="terrain"><div class="lane"></div><div class="sanctuary"></div><div class="tower"></div></div>
- <div class="hud-map">${sceneMap()}${actionButton("go/shop", state.gold + " g")}</div>
- <div class="allies">${allies.map((x) => portrait(x, 25)).join("")}</div>
- <div class="hud-nav">${hit("go/" + (local ? "offline-game-menu" : "match-menu"), "menu", "Menu")}${hit("go/" + (local ? "offline-local-chat" : "chat"), "chat", "Chat")}${hit("go/reaction-wheel", "face", "Reaction")}</div>
- ${btn("go/" + (shard ? "shard-score" : "scoreboard"), "Match score", `<b>${first ? 0 : 2}</b> / <b>${first ? 0 : 1}</b>　${clock}　0/0/0`, "score-ribbon")}
- ${target ? `<div class="locked-target">${targets[target][0]}${progress(targets[target][1])}</div>` : ""}
- ${fight || target === "hero" ? figure("ranger", "enemy-model") : ""}
- <div class="character"><strong>6　${local ? "Practice 1" : "Northstar"}</strong>${progress(fight ? 51 : 98)}${figure(hero, "field-hero")}</div>
- ${id === "reaction-bubble" ? btn("go/" + state.hud, "Dismiss reaction", state.reaction, "bubble") : ""}
- ${id === "hud-shop-closed" ? `<div class="bought">${state.bag.length || 1} item equipped</div>` : ""}
- ${btn("go/hud-lane-fight", "Move into lane", "<i></i>", "joystick")}
- <div class="utility-casts">${actionButton("go/" + (id === "offline-target" ? "shop" : state.online ? "shop-away" : "offline-target"), id === "offline-target" ? "At base" : "Recall")}${hit("go/target-neutral", "target", "Neutral target")}${hit("go/hud-help", "info", "Controls guide")}</div>
- ${skills}${btn("go/target-hero", "Attack hero", icon("attack") + "ATK", "attack")}
- ${btn("go/target-structure", "Target structure", "Tower", "tower-btn")}${btn("go/target-minion", "Target minion", "Minion", "minion-btn")}
- ${first ? '<div class="objective practice-coach">Game menu · Controls guide</div>' : ""}
- ${id === "offline-practice" ? '<div class="objective practice-coach">Move with the left stick · Hold Attack to fight</div>' : ""}
- ${id === "skill-description" ? `<aside class="skill-card"><header><h3>${h.skills[skill][0]}</h3>${hit("go/" + state.hud, "x", "Close ability")}</header><p>${h.skills[skill][1]}</p></aside>` : ""}
- </div>`;
+    <div class="terrain"></div>
+    ${inLane ? laneWave() : ""}
+    ${inLane ? `<div class="rival ${target === "hero" ? "aimed" : ""}">${overhead("Amber", 11, 68, true)}${figure("warrior", "field-hero")}</div>` : ""}
+    <div class="character">${overhead(local ? "Practice 1" : "Northstar", 6, fight ? 51 : 84)}${figure(hero, "field-hero")}</div>
+    ${inLane && hero === "mage" ? arcBolt() : ""}
+    <div class="hud-map">${sceneMap(shard)}${btn("go/shop", "Shop, " + state.gold + " gold", emblem("coin") + state.gold, "choice")}</div>
+    <div class="allies">${allies.map((x, i) => `<span style="--hp:${[86, 61, 94, 77][i]}%">${portrait(x, 27)}</span>`).join("")}</div>
+    <div class="hud-nav">${hit("go/" + (local ? "offline-game-menu" : "match-menu"), "menu", "Menu")}${hit("go/" + (local ? "offline-local-chat" : "chat"), "chat", "Chat")}${hit("go/reaction-wheel", "face", "Reaction")}${hit("go/hud-help", "info", "Controls guide")}</div>
+    ${btn(
+      "go/" + (shard ? "shard-score" : "scoreboard"),
+      "Match score",
+      `<span class="kills"><b>${first ? 0 : 2}</b>${emblem("swords")}<b>${first ? 0 : 1}</b></span>
+       <time>${clock}</time><span class="kda">0 / 0 / 0</span>${icon("score")}`,
+      "score-ribbon",
+    )}
+    ${target ? `<div class="locked-target">${targets[target][0]}${progress(targets[target][1])}</div>` : ""}
+    ${id === "reaction-bubble" ? btn("go/" + state.hud, "Dismiss reaction", state.reaction, "bubble") : ""}
+    ${id === "hud-shop-closed" ? `<div class="bought">${state.bag.length || 1} item equipped</div>` : ""}
+    ${btn("go/hud-lane-fight", "Move into lane", `<i>${emblem("star")}</i>`, "joystick")}
+    <div class="utility-casts">
+      ${btn("go/" + (id === "offline-target" ? "shop" : state.online ? "shop-away" : "offline-target"), recall, emblem("recall") + recall, "recall")}
+      ${hit("go/target-neutral", "target", "Neutral target")}
+      ${btn("movement/haste", "Haste", emblem("haste"), "haste")}
+      ${btn("movement/dash", "Dash", emblem("dash"), "dash")}
+    </div>
+    ${skills}${btn("go/target-hero", "Attack hero", emblem("sword"), "attack")}
+    ${btn("go/target-structure", "Target structure", emblem("tower"), "tower-btn")}
+    ${btn("go/target-minion", "Target minion", emblem("minion"), "minion-btn")}
+    ${first ? '<div class="objective practice-coach">Game menu · Controls guide</div>' : ""}
+    ${id === "offline-practice" ? '<div class="objective practice-coach">Drag to move · Hold Attack to fight</div>' : ""}
+    ${id === "skill-description" ? `<aside class="skill-card"><header><h3>${h.skills[skill][0]}</h3>${hit("go/" + state.hud, "x", "Close ability")}</header><p>${h.skills[skill][1]}</p></aside>` : ""}
+    </div>`;
   if (dead)
     message(
       "Respawning in 8s",
@@ -318,6 +447,15 @@ function matchAction(key, arg) {
   } else if (key === "tip") {
     state.tip = (state.tip + (arg === "next" ? 1 : tips.length - 1)) % tips.length;
     draw();
+  } else if (key === "movement") {
+    // Local feedback only. No simulated cooldown is written to the character.
+    const flash = document.createElement("span");
+    flash.className = "move-feedback " + arg;
+    flash.textContent = arg === "dash" ? "Dash" : "Haste";
+    flash.role = "status";
+    $(".move-feedback")?.remove();
+    $(".character").append(flash);
+    setTimeout(() => flash.remove(), 850);
   } else if (key === "ability") {
     state.activeSkill = +arg;
     navigate("skill-description");

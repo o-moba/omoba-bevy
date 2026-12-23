@@ -4,7 +4,17 @@ Start with the [English HTML mirror](index.html). For each task, change the exam
 
 The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This pass targets 0.50.0 on the 0.49.1 mainline. The review used the macOS client with touch input at 791 × 360, English. The Android audit predates the changes.
 
-## Native implementation and review
+## Art direction review · HTML only
+
+This proposal follows the 0.50.0 implementation below. Its Bevy port is pending visual review.
+
+- [x] [Home](index.html#home) · Keep the platform clear. Group the four destinations, preserve profile and appearance actions, and reserve a separate slot for notices.
+- [x] [Heroes](index.html#favorite) · Fit eight named cards or seventeen portraits. Keep the favorite star outside the ability rail and compare Warrior and Mage with the in-game poses.
+- [x] [HUD](index.html#hud) · Separate information from combat inputs, keep base costs tied to the roster and check notices against the touch bounds.
+- [ ] Review the two illustrated poses and the model alternative. Decide which presentation to carry into the game.
+- [ ] After approval, adapt the stage, glyphs, focus states and spacing in Bevy. Use real terrain, game models, safe areas, mana costs, cooldowns and match data. Check the result on hardware.
+
+## Earlier native implementation and review
 
 - [x] **01** Share measured portrait layout across Heroes and Avatars. Eight labelled portraits fit. Overview fits 17. Filtered and partial rows span the roster.
 - [x] **02** Show two team columns, five or three rows each. Open Info and return to the field.
