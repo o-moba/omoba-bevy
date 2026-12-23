@@ -169,6 +169,14 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
             name + " overlaps " + other.getAttribute("aria-label"));
         }
       }
+      ok(inside(".home-build", "#game"), "Home build label missing");
+      ok(rect(".home-build").right < rect(".utility").left, "build label over utility buttons");
+      act("modal/modes");
+      ok(!$(".home-build"), "Home label visible through mode chooser");
+      act("hide");
+      ok($(".home-build"), "build label missing after closing modes");
+      act("go/career-history");
+      ok(!$(".home-build"), "Home label visible through History");
       act("open/collection");
       cards();
       ok(tiles() === 8, "all eight portraits must fit");

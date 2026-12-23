@@ -303,6 +303,7 @@ function home() {
         ${btn("go/party-lobby", "Party & friends", icon("friends") + "Party & friends")}
       </nav>
     </div>
+    ${state.modal ? "" : '<span class="home-build">Preview build</span>'}
     <img class="main-hero" src="${assets["m_" + id]}" alt="${h.name}">
     ${btn("myHeroes", "Change favorite hero", icon("star", true) + h.name + icon("next"), "hero-link")}
     ${btn("go/face","Edit face",icon("face"),"home-face")}

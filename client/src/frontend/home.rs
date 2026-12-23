@@ -45,7 +45,12 @@ impl Plugin for HomeScreenPlugin {
             .add_message::<ToastRequest>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
             .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, spawn_home))
-            .add_systems(Update, layout_home_chrome.run_if(in_state(AppScreen::Home)))
+            .add_systems(
+                Update,
+                layout_home_chrome
+                    .after(crate::ui::modal::ModalSet::Late)
+                    .run_if(in_state(AppScreen::Home)),
+            )
             .add_systems(
                 Update,
                 (
@@ -233,6 +238,7 @@ fn layout_home_chrome(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     platform: Res<crate::ui::UiPlatform>,
     scale: Res<UiScale>,
+    modals: Option<Res<crate::ui::ModalStack>>,
     mut chrome: Query<(&HomeChrome, &mut Node, Option<&mut TextFont>)>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -269,6 +275,13 @@ fn layout_home_chrome(
                 }
             }
             HomeChrome::BuildInfo => {
+                // The label is a separate viewport root. A raised career,
+                // settings or help panel should own the whole header.
+                if modals.as_ref().is_some_and(|stack| stack.is_open()) {
+                    node.display = Display::None;
+                    continue;
+                }
+                node.display = Display::Flex;
                 // The compact canvas uses the bottom row for navigation. Keep
                 // build identification in the gap between identity and utilities.
                 node.left = if compact {
@@ -2682,6 +2695,37 @@ mod tests {
             assert!((extent.x - viewport.x).abs() < 0.01);
         }
         assert!(home_canvas(true, Vec2::new(844.0, 390.0), 1.0).0);
+    }
+
+    #[test]
+    fn home_build_label_returns_only_after_the_last_modal_closes() {
+        use crate::ui::ModalStack;
+        let mut app = App::new();
+        app.insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Mobile))
+            .init_resource::<ModalStack>()
+            .init_resource::<UiScale>()
+            .add_systems(Update, layout_home_chrome);
+        let mut window = Window::default();
+        window.resolution.set(791., 360.);
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        let label = app
+            .world_mut()
+            .spawn((Node::default(), HomeChrome::BuildInfo))
+            .id();
+        for (id, open, shown) in [
+            (ModalId::Career, false, true),
+            (ModalId::Career, true, false),
+            (ModalId::Help, true, false),
+            (ModalId::Help, false, false),
+            (ModalId::Career, false, true),
+        ] {
+            app.world_mut().resource_mut::<ModalStack>().set(id, open);
+            app.update();
+            assert_eq!(
+                app.world().get::<Node>(label).unwrap().display != Display::None,
+                shown
+            );
+        }
     }
 
     #[test]
