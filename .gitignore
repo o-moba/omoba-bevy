@@ -43,6 +43,7 @@ CLAUDE.md
 docs/*
 !docs/ARCHITECTURE.md
 !docs/features.md
+!docs/lobby-announcements.md
 !docs/hero-code-map.md
 !docs/animated-faces.md
 !docs/controller.md

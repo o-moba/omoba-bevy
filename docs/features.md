@@ -2,6 +2,13 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Lobby announcements (unreleased)
+
+Native Home can display [scheduled regional news](lobby-announcements.md).
+Players can dismiss each item. The game checks for changes once a minute on
+Home after region selection and legal acceptance. Server updates to this
+feed require no new client build once the feature ships.
+
 ## Hero selection and match entry in 0.49.0
 
 Save a favorite on Home, then use the same 17 portraits in practice and

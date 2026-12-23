@@ -4,6 +4,8 @@
 //! generation, so a language change rebuilds the screen.
 // i18n-strict
 
+mod announcements;
+use announcements::News;
 use bevy::prelude::*;
 
 use super::card::{PROFILE_CARD_WIDTH, ProfileCard, spawn_card};
@@ -29,14 +31,19 @@ pub(crate) struct HomeViews;
 
 impl Plugin for HomeScreenPlugin {
     fn build(&self, app: &mut App) {
-        app.add_ui_action::<HomeAction>()
+        app.init_resource::<News>()
+            .add_ui_action::<HomeAction>()
             .add_message::<ToastRequest>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
             .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, spawn_home))
             .add_systems(Update, layout_home_chrome.run_if(in_state(AppScreen::Home)))
             .add_systems(
                 Update,
-                (home_actions, refresh_home)
+                (
+                    home_actions,
+                    announcements::refresh.run_if(crate::legal::bound_and_accepted),
+                    refresh_home,
+                )
                     .chain()
                     .in_set(HomeViews)
                     .after(UiSet::Dispatch)
@@ -74,6 +81,7 @@ enum HomeAction {
     Update,
     /// "Later" on the update-available banner.
     DismissUpdate,
+    DismissNews(u64),
     /// Opens Protect progress from its card (LR-18).
     Protect,
     /// "Not now" on the protect-progress card.
@@ -387,6 +395,7 @@ struct HomeSignature {
     update: Option<crate::update::UpdateOffer>,
     /// The protect-progress card is due (LR-18).
     protect: bool,
+    news: Option<(u64, String)>,
     /// The locale generation: a language change rebuilds the screen.
     locale: u32,
     /// Phone menu scaling settles after the window exists; rebuild once it
@@ -409,6 +418,7 @@ fn signature(
         resume_available: false,
         update: None,
         protect: false,
+        news: None,
         local_modes_available: !session.has_committed_join(),
         locale: locale.map_or(0, Locale::generation),
         ui_scale_bits: ui_scale.to_bits(),
@@ -538,6 +548,7 @@ fn spawn_home(
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     update: Option<Res<crate::update::ClientUpdate>>,
     prompt: Option<Res<crate::career::protection::ProtectPrompt>>,
+    news: Option<Res<News>>,
 ) {
     let can_resume = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
     let connection = connection.as_deref();
@@ -607,7 +618,16 @@ fn spawn_home(
     let protect_banner = party_line.invite.is_none()
         && update_banner.is_none()
         && crate::career::protection::home_card(&career, prompt.as_deref());
-    let has_banner = party_line.invite.is_some() || update_banner.is_some() || protect_banner;
+    let announcement = news.as_ref().and_then(|n| n.visible.as_ref()).filter(|_| {
+        required.is_none()
+            && session.compatibility_issue.is_none()
+            && session.directory_notice.is_none()
+            && !can_resume
+    });
+    let has_banner = party_line.invite.is_some()
+        || update_banner.is_some()
+        || protect_banner
+        || announcement.is_some();
     let (status, status_color) = connection_line(&session);
     let profile = career.view.profile.clone();
     let last_mode = crate::platform::settings_directory()
@@ -1056,7 +1076,7 @@ fn spawn_home(
                                 "HomeOfflinePractice",
                                 row_width - gap - aram_width,
                             ),
-                            ("home.button.aram", HomeAction::Aram, "HomeAram", aram_width),
+                            ("home.button.offline_aram", HomeAction::Aram, "HomeAram", aram_width),
                         ] {
                             let button = kit::spawn_button(
                                 row,
@@ -1077,20 +1097,6 @@ fn spawn_home(
                             }
                         }
                     });
-                column.spawn((
-                    widgets::label(
-                        tr("home.offline_hint"),
-                        if phone { 11.0 * unit } else { 12.0 },
-                        theme::IVORY,
-                    ),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        max_width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
-                    Name::new("HomeOfflineNotice"),
-                ));
             });
 
             root.spawn((
@@ -1173,6 +1179,8 @@ fn spawn_home(
                 spawn_update_banner(root, version, phone, platform.is_mobile(), fit);
             } else if protect_banner {
                 spawn_protect_banner(root, phone, platform.is_mobile(), fit);
+            } else if let Some((id, message)) = announcement {
+                announcements::banner(root, *id, message, phone, platform.is_mobile(), fit);
             }
             if !platform.is_mobile() {
                 root.spawn((
@@ -1588,11 +1596,12 @@ fn home_actions(
     mut server_entry: Option<ResMut<crate::mobile_ui::ServerEntry>>,
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     mut update: Option<ResMut<crate::update::ClientUpdate>>,
-    (mut prompt, mut gallery, mut filter, mut notices): (
+    (mut prompt, mut gallery, mut filter, mut notices, mut news): (
         Option<ResMut<crate::career::protection::ProtectPrompt>>,
         Option<ResMut<crate::team::FavoritePicker>>,
         Option<ResMut<super::collection::CollectionFilter>>,
         Option<ResMut<Messages<ToastRequest>>>,
+        Option<ResMut<News>>,
     ),
 ) {
     let in_party = party.as_ref().is_some_and(|p| p.in_party());
@@ -1715,6 +1724,11 @@ fn home_actions(
                     update.open_link(&session);
                 }
             }
+            HomeAction::DismissNews(id) => {
+                if let Some(news) = news.as_deref_mut() {
+                    news.dismiss(*id);
+                }
+            }
             HomeAction::DismissUpdate => {
                 if let Some(update) = update.as_deref_mut() {
                     update.dismiss();
@@ -1751,9 +1765,10 @@ fn refresh_home(
     resume: Option<Res<crate::net::recovery::ResumeMatchState>>,
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     // Grouped: a system takes at most 16 parameters.
-    (update, prompt): (
+    (update, prompt, news): (
         Option<Res<crate::update::ClientUpdate>>,
         Option<Res<crate::career::protection::ProtectPrompt>>,
+        Option<Res<News>>,
     ),
 ) {
     let mut current = signature(
@@ -1768,6 +1783,7 @@ fn refresh_home(
         }),
     );
     current.resume_available = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
+    current.news = news.as_ref().and_then(|n| n.visible.clone());
     current.update = update.as_ref().and_then(|update| update.offer(&session));
     current.protect = crate::career::protection::home_card(&career, prompt.as_deref());
     current.preferred_skin = face.preferred_skin(card.main_class).map(str::to_owned);
@@ -1801,6 +1817,7 @@ fn refresh_home(
         connection,
         update,
         prompt,
+        news,
     );
 }
 
@@ -2521,12 +2538,7 @@ mod tests {
                     .is_some_and(|p| p.disabled)
             );
         }
-        assert!(
-            app.world_mut()
-                .query::<&Name>()
-                .iter(app.world())
-                .any(|name| name.as_str() == "HomeOfflineNotice")
-        );
+        assert!(harness::find(app.world_mut(), "HomeOfflineNotice").is_none());
         harness::press(app.world_mut(), "HomeAram");
         app.update();
         assert_eq!(
@@ -3396,6 +3408,35 @@ mod tests {
 
     /// A game newer than the servers is told they are updating, with no
     /// update button; a newer published release shows the banner until Later.
+    #[test]
+    fn news_yields_to_update_and_dismissal_leaves_play_available() {
+        use crate::ui::test_id::harness;
+        let mut session = ClientSession::default();
+        session.set_state_for_test(ClientConnectionState::Connected);
+        let mut update =
+            crate::update::ClientUpdate::for_test(Some("https://portal.example"), || Ok(vec![]));
+        update.publish_for_test("999.0.0");
+        let mut app = update_home(update, session);
+        let mut news = News::default();
+        news.visible = Some((123, "Weekend event".into()));
+        app.insert_resource(news);
+        app.update();
+        assert!(harness::find(app.world_mut(), "HomeDismissNews").is_none());
+        harness::press(app.world_mut(), "HomeUpdateLater");
+        app.update();
+        app.update();
+        assert_eq!(
+            named_text(&mut app, "HomeNewsMessage").as_deref(),
+            Some("Weekend event")
+        );
+        harness::press(app.world_mut(), "HomeDismissNews");
+        app.update();
+        app.update();
+        assert!(named_text(&mut app, "HomeNewsMessage").is_none());
+        assert!(harness::find(app.world_mut(), "HomePlay").is_some());
+        assert!(harness::find(app.world_mut(), "HomeOfflinePractice").is_some());
+    }
+
     #[test]
     fn servers_updating_and_the_dismissible_update_banner() {
         use crate::ui::test_id::harness;

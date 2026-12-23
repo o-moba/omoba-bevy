@@ -89,7 +89,7 @@ const LABELS: [&str; 15] = [
     "HomeNickname",
     "HomeRating",
     "HomeCompatibilityDetail",
-    "HomeOfflineNotice",
+    "HomeNewsMessage",
     "HomeUpdateRequiredTitle",
     "HomeUpdateRequiredBody",
 ];
