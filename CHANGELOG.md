@@ -1401,6 +1401,20 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
+## [0.49.1] - 2026-12-23
+
+### Fixed
+
+- Show a retry option if the region lookup worker cannot start on first
+  launch. The player still needs to confirm the suggested region.
+- Prevent a deadlock when entering a match on Android.
+
+### Changed
+
+- Home distinguishes offline modes and can show dismissible regional news.
+- Updated servers let active matches finish and extend late-game respawn
+  times. These changes require a server update.
+
 ## [0.49.0] - 2026-12-21
 
 - Save a favorite hero from Home. Practice, direct play and draft share
