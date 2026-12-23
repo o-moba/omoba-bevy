@@ -22,9 +22,11 @@ TARGET = "aarch64-apple-ios-sim"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--release", action="store_true", help="Use the optimized client with release symbols")
     parser.add_argument("--output", type=Path, default=ROOT / "target/mobile/ios-simulator")
     parser.add_argument("--server", help="optional real host:port compiled as the editable initial server")
     args = parser.parse_args()
+    profile = "release" if args.release else "debug"
     legal_notices = None if args.check else collect_legal_notices(ROOT)
     problems = []
     sdk = None
@@ -48,7 +50,7 @@ def main():
     free = shutil.disk_usage(output_volume).free
     if free < 6 * 1024**3:
         problems.append(f"Only {free / 1024**3:.2f} GiB free; reserve at least 6 GiB for a fresh simulator build.")
-    print(json.dumps({"target": TARGET, "sdk": sdk, "ready_to_build": not problems, "problems": problems,
+    print(json.dumps({"target": TARGET, "profile": profile, "sdk": sdk, "ready_to_build": not problems, "problems": problems,
                       "distribution": "local Simulator bundle only; physical iPhone signing remains a release gate"}, indent=2))
     if problems:
         return 1
@@ -57,15 +59,22 @@ def main():
     out = args.output.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update({"CARGO_TARGET_DIR": str(out / "cargo"), "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
+    # Swift module caches must use the same absolute path across linked checkouts.
+    env.update({"CARGO_TARGET_DIR": str((out / "cargo").resolve()), "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
                 "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_INCREMENTAL": "0", "SDKROOT": sdk})
+    if args.release:
+        # Keep the same symbol settings as the physical iOS archive.
+        env.update({"CARGO_PROFILE_RELEASE_DEBUG": "1", "CARGO_PROFILE_RELEASE_STRIP": "none",
+                    "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO": "packed"})
     if args.server:
         env["OMOBA_DEFAULT_GAME_SERVER_ADDR"] = args.server
-    subprocess.run(["cargo", "build", "--locked", "-p", "client", "--bin", "client", "--target", TARGET],
-                   cwd=ROOT, env=env, check=True)
+    command = ["cargo", "build", "--locked", "-p", "client", "--bin", "client", "--target", TARGET]
+    if args.release:
+        command.append("--release")
+    subprocess.run(command, cwd=ROOT, env=env, check=True)
     bundle = out / "OmobaBeta.app"
     bundle.mkdir(exist_ok=True)
-    shutil.copy2(out / f"cargo/{TARGET}/debug/client", bundle / "client")
+    shutil.copy2(out / f"cargo/{TARGET}/{profile}/client", bundle / "client")
     shutil.copytree(ROOT / "client/assets", bundle / "assets", dirs_exist_ok=True)
     copy_legal_notices(legal_notices, bundle / "assets/legal")
     with Path(__file__).with_name("Info.plist").open("rb") as source:

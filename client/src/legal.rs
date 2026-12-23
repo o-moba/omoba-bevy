@@ -450,11 +450,28 @@ fn start_lookup(commands: &mut Commands) {
     {
         return;
     }
+    commands.insert_resource(region_request(|send| {
+        std::thread::Builder::new()
+            .name("region-lookup".into())
+            .spawn(move || {
+                let _ = send.send(omoba_passport::web_account::discover_region());
+            })
+            .map(drop)
+    }));
+}
+
+fn region_request(
+    start: impl FnOnce(
+        std::sync::mpsc::Sender<Option<crate::account_region::RegionId>>,
+    ) -> std::io::Result<()>,
+) -> RegionSuggestion {
     let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = send.send(omoba_passport::web_account::discover_region());
-    });
-    commands.insert_resource(RegionSuggestion(std::sync::Mutex::new(receive)));
+    // On spawn failure the sender drops. The normal disconnected path keeps
+    // the region gate closed and offers Retry, including on the first frame.
+    if let Err(error) = start(send) {
+        warn!("Could not start account region lookup: {error}");
+    }
+    RegionSuggestion(std::sync::Mutex::new(receive))
 }
 
 fn apply_region_suggestion(
@@ -1203,6 +1220,38 @@ mod tests {
     fn continue_disabled(app: &mut App) -> bool {
         let button = harness::find(app.world_mut(), "LegalContinue").unwrap();
         app.world().get::<Pressable>(button).unwrap().disabled
+    }
+
+    #[test]
+    fn failed_region_worker_keeps_first_launch_retryable() {
+        let mut consent = LegalConsent::for_test(ru(), None);
+        consent.choosing_region = true;
+        let mut app = card_app(consent);
+        app.insert_resource(region_request(|_| {
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }));
+        app.update();
+        app.update();
+        assert!(!app.world().contains_resource::<RegionSuggestion>());
+        assert!(app.world().resource::<LegalConsent>().lookup_failed);
+        assert!(continue_disabled(&mut app));
+        harness::press(app.world_mut(), "RegionRetry");
+        app.update();
+        assert!(!app.world().resource::<LegalConsent>().lookup_failed);
+        assert!(continue_disabled(&mut app));
+
+        app.insert_resource(region_request(|send| {
+            send.send(Some(crate::account_region::RegionId::Ru))
+                .unwrap();
+            Ok(())
+        }));
+        app.update();
+        app.update();
+        let consent = app.world().resource::<LegalConsent>();
+        assert!(consent.region_suggested);
+        assert_eq!(consent.region.id, "ru");
+        assert!(!consent.accepted());
+        assert!(continue_disabled(&mut app));
     }
 
     #[test]

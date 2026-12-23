@@ -180,8 +180,16 @@ class PackageLicenseTests(unittest.TestCase):
             with self.subTest(packager=module.__name__):
                 self.check_mobile_packager(module)
 
-    def check_mobile_packager(self, module):
+    def test_optimized_ios_simulator_packages_the_release_binary(self):
+        self.check_mobile_packager(IOS, release=True)
+
+    def check_mobile_packager(self, module, release=False):
         output = self.base / module.__name__
+        if module is IOS and release:
+            output.mkdir()
+            cache = self.base / "shared-cache"
+            cache.mkdir()
+            (output / "cargo").symlink_to(cache, target_is_directory=True)
         sdk = self.base / "sdk"
         ndk = self.base / "ndk"
         stdlib = self.base / "stdlib"
@@ -210,8 +218,12 @@ class PackageLicenseTests(unittest.TestCase):
             elif tool == "xcrun":
                 stdout = str(sdk)
             elif tool == "cargo":
+                if module is IOS:
+                    self.assertEqual("--release" in command, release)
+                    self.assertEqual(kwargs["env"]["CARGO_TARGET_DIR"], str((output / "cargo").resolve()))
+                profile = "release" if release else "debug"
                 relative = (f"cargo/{ANDROID.TARGET}/debug/libclient.so" if module is ANDROID
-                            else f"cargo/{IOS.TARGET}/debug/client")
+                            else f"cargo/{IOS.TARGET}/{profile}/client")
                 binary = output / relative
                 binary.parent.mkdir(parents=True)
                 binary.write_bytes(b"Fixture native binary")
@@ -246,6 +258,7 @@ class PackageLicenseTests(unittest.TestCase):
                     self.assertEqual(command[1], "verify")
             elif tool == "codesign":
                 bundle = Path(command[-1])
+                self.assertEqual((bundle / "client").read_bytes(), b"Fixture native binary")
                 self.assert_notices(lambda name: (bundle / "assets/legal" / name).read_bytes())
                 for relative, expected in self.local_notices.items():
                     self.assertEqual((bundle / "assets" / relative).read_bytes(), expected)
@@ -255,6 +268,8 @@ class PackageLicenseTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
 
         arguments = [module.__file__, "--output", str(output)]
+        if release:
+            arguments.append("--release")
         if module is ANDROID:
             arguments.extend(["--sdk", str(sdk), "--ndk", str(ndk)])
         with mock.patch.object(module, "ROOT", self.root), \
