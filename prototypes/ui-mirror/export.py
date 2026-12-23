@@ -17,7 +17,7 @@ def uri(file):
 def bundle(directory=None):
     captures = {}
     if directory:
-        routes = (HERE / "screens.js").read_text()
+        routes = (HERE / "screens.js").read_text().partition("const flows =")[0]
         for name in re.findall(r'^  "([\w-]+)": ', routes, re.M):
             for suffix in (".png", ".webp", ".jpg", ".jpeg"):
                 file = directory / (name + suffix)

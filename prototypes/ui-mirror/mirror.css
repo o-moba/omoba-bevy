@@ -10,6 +10,7 @@ input {
 button:hover {
   color: #fff;
 }
+#flow-map,
 #browse,
 .import,
 #clear-capture,
@@ -287,7 +288,7 @@ input {
   #source-info {
     grid-template-columns: 1fr;
   }
-  #browse {
+  #flow-map {
     margin-left: auto;
   }
   .review {
@@ -1444,4 +1445,117 @@ input {
 }
 .score-title .kicker {
   font-size: 10px;
+}
+
+/* The flow map stays in the review shell and leaves the game canvas unchanged. */
+#flow-map {
+  color: var(--bright);
+  border-color: #72623f;
+  background: #30271655;
+}
+#caption [data-do="flowMap"] {
+  color: var(--jade);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#inventory.flow-list {
+  display: block;
+}
+.flow-hint {
+  color: #a7c3bd;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 2px 0 16px;
+}
+#inventory .journey {
+  padding: 12px 0 17px;
+  border-top: 1px solid #29423d;
+}
+#inventory .journey h3 {
+  font-size: 15px;
+  margin: 0 0 10px;
+  color: var(--bright);
+}
+#inventory .journey > div {
+  display: grid;
+  gap: 10px 17px;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+}
+#inventory .journey button:not(:last-child)::after {
+  content: "›";
+  position: absolute;
+  top: 50%;
+  right: -13px;
+  translate: 0 -50%;
+  font-size: 19px;
+  color: #779f91;
+}
+#inventory .journey button {
+  display: flex;
+  position: relative;
+  min-height: 54px;
+  padding: 8px;
+  gap: 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: start;
+}
+#inventory .journey button b {
+  display: grid;
+  place-items: center;
+  color: #94d9c2;
+  font: 600 12px/1 Inter;
+  min-width: 23px;
+  height: 23px;
+  border: 1px solid #446258;
+  border-radius: 50%;
+}
+#inventory .journey code {
+  display: block;
+  font-size: 11px;
+  margin-top: 3px;
+}
+#inventory .journey button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 970px) {
+  #inventory .journey > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 690px) {
+  .mast {
+    gap: 6px;
+  }
+  #flow-map,
+  #browse {
+    font-size: 12px;
+    padding: 0 9px;
+  }
+  #inventory .journey > div {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  #inventory .journey button {
+    justify-content: start;
+  }
+  #inventory .journey button:not(:last-child)::after {
+    display: none;
+  }
+}
+@media (max-height: 450px) {
+  #index {
+    max-height: 98dvh;
+    padding: 10px 18px;
+  }
+  #index[open] {
+    gap: 6px;
+  }
+  .finder-top h2 {
+    font-size: 16px;
+  }
+  #query {
+    padding: 7px 12px;
+  }
 }

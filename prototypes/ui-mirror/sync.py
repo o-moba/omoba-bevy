@@ -256,6 +256,68 @@ def screen_index():
     return screens
 
 
+def flow_index(screens):
+    """Each step names the expected route followed by the local buttons to get there."""
+    flows = read(HERE / "flows.json")
+    for name, flow in flows.items():
+        require(re.fullmatch(r"[a-z0-9-]+", name), f"Invalid flow ID {name}")
+        steps = flow["steps"]
+        require(flow["title"].strip() and len(steps) >= 2, f"Incomplete flow {name}")
+        for i, step in enumerate(steps):
+            where = f"{name} step {i + 1}"
+            require(isinstance(step, list) and step and step[0] in screens,
+                    f"Unknown route in {where}")
+            require((len(step) == 1) == (i == 0), f"Check the button sequence in {where}")
+            for action in step[1:]:
+                require(isinstance(action, str) and action.strip(), f"Empty action in {where}")
+                if action.startswith("go/"):
+                    require(action[3:] in screens, f"Unknown destination {action} in {where}")
+        for step in flow.get("labels", {}):
+            require(step.isdigit() and 1 <= int(step) <= len(steps),
+                    f"Invalid label in {name} step {step}")
+    return flows
+
+
+def renderer_locations():
+    locations = {}
+    for filename in ("concept.js", "panels.js", "match.js"):
+        for number, line in enumerate((HERE / filename).read_text().splitlines(), 1):
+            match = re.match(r"function (\w+)\(", line)
+            if match:
+                name = match[1]
+                locations[name] = f"{filename}:{number} {name}()"
+    return locations
+
+
+def find_screens(query, screens, flows):
+    """Show only relevant routes and the clicks into and out of each example."""
+    query = query.strip().casefold()
+    exact = query.startswith("#")
+    matches = []
+    locations = renderer_locations()
+    for key, item in screens.items():
+        fields = [key, item["title"], item["source"], item["group"], *item.get("bindings", []),
+                  *item.get("controls", {})]
+        found = key == query[1:] if exact else any(query in v.casefold() for v in fields)
+        if found:
+            matches.append(key)
+            print(f'#{key}  {item["group"]} / {item["title"]}  [{item["kind"]}]')
+            renderer = "wardrobe" if item["view"] == "appearance" else item["view"]
+            location = locations.get(renderer, f"mirror.js renderers.{item['view']}")
+            print(f'  {item["source"]}  |  {location}  |  TODO {item["task"]}')
+            if item.get("route"):
+                print("  Native path  " + item["route"])
+            for name, (selector, module) in item.get("controls", {}).items():
+                print(f"  {name}  {selector}  {module}")
+    require(matches, f"No screen matches {query!r}")
+    for name, flow in flows.items():
+        steps = flow["steps"]
+        links = [f"#flow/{name}/{n}" for n, step in enumerate(steps, 1) if step[0] in matches]
+        if links:
+            path = " → ".join(" / ".join(s[1:] + ["#" + s[0]]) for s in steps)
+            print(f'{flow["title"]}  {"  ".join(links)}\n  {path}')
+
+
 def catalog():
     copy = read(HERE / "copy.json")
     data = ROOT / "shared/assets/catalog"
@@ -284,8 +346,14 @@ def catalog():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="Refresh checked-in browser data")
+    parser.add_argument("--find", metavar="QUERY", help="Look up a screen, #id, Rust path or UI node")
     args = parser.parse_args()
     screens = screen_index()
+    flows = flow_index(screens)
+    if args.find is not None:
+        find_screens(args.find, screens, flows)
+        if not args.write:
+            return
     data = catalog()
     for name, value in [("screens", screens), ("catalog", data)]:
         target = HERE / f"{name}.js"
@@ -295,11 +363,13 @@ def main():
             content += "const catalog = " + json.dumps(value, indent=2, ensure_ascii=False) + ";\n"
         else:
             content += "const screens = {\n" + ",\n".join(rows) + "\n};\n"
+            paths = [f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in flows.items()]
+            content += "const flows = {\n" + ",\n".join(paths) + "\n};\n"
         if args.write:
             target.write_text(content, encoding="utf-8")
         require(target.is_file() and target.read_text() == content,
                 f"{target.name} is stale. Run python3 prototypes/ui-mirror/sync.py --write")
-    print(f"UI mirror: {len(screens)} views, {len(ENUMS)} Rust enums, "
+    print(f"UI mirror: {len(screens)} views, {len(flows)} flows, {len(ENUMS)} Rust enums, "
           f"{len(data['heroes'])} heroes, {len(data['items'])} items")
 
 
