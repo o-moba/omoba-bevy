@@ -7,7 +7,7 @@ use std::{
 use bevy::{
     app::AppExit,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{ScreenshotCaptured, save_to_disk},
     ui::FocusPolicy,
     window::PrimaryWindow,
 };
@@ -317,6 +317,7 @@ fn fail(qa: &mut CareerQa, reason: &str, exit: &mut MessageWriter<AppExit>) {
 }
 
 fn observe(
+    surface: Option<Res<super::offscreen::Surface>>,
     mut commands: Commands,
     mut qa: ResMut<CareerQa>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
@@ -348,7 +349,7 @@ fn observe(
         qa.stage += 1;
         qa.in_flight = false;
         if qa.stage == qa.views.len() {
-            let summary = serde_json::json!({"status":"passed", "scenario":"career-ui-fixture", "version":env!("CARGO_PKG_VERSION"), "method":"real Bevy primary_window ScreenshotCaptured + save_to_disk", "fixture":true, "live_account_or_database_evidence":false, "manual_input_verified":false, "physical_phone_verified":false, "settle_frames":SETTLE_FRAMES, "captures":qa.captures});
+            let summary = serde_json::json!({"status":"passed", "scenario":"career-ui-fixture", "version":env!("CARGO_PKG_VERSION"), "method":if surface.is_some() {"Bevy offscreen ScreenshotCaptured + save_to_disk"}else{"real Bevy primary_window ScreenshotCaptured + save_to_disk"}, "fixture":true, "live_account_or_database_evidence":false, "manual_input_verified":false, "physical_phone_verified":false, "settle_frames":SETTLE_FRAMES, "captures":qa.captures});
             let saved = std::fs::write(
                 qa.directory.join("qa-summary.json"),
                 serde_json::to_vec_pretty(&summary).unwrap(),
@@ -466,7 +467,10 @@ fn observe(
     let stage = qa.stage;
     let view = qa.views[stage];
     commands
-        .spawn((Screenshot::primary_window(), Shot(stage)))
+        .spawn((
+            super::offscreen::screenshot(surface.as_deref().map(|s| &s.image)),
+            Shot(stage),
+        ))
         .observe(save_to_disk(qa.directory.join(VIEWS[view].0)))
         .observe(readback);
     qa.in_flight = true;

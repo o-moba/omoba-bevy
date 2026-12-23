@@ -256,7 +256,12 @@ pub(crate) fn spawn_team_stage(
                                     } else {
                                         tr("draft.roster.picking")
                                     },
-                                    if player.locked && !player.is_bot {
+                                    if (if loading {
+                                        player.loaded
+                                    } else {
+                                        player.locked
+                                    }) && !player.is_bot
+                                    {
                                         theme::JADE
                                     } else {
                                         theme::MUTED
@@ -277,15 +282,11 @@ pub(crate) fn spawn_team_stage(
                                 } else {
                                     size
                                 };
-                                let fitted = if compact {
-                                    text.to_owned()
-                                } else {
-                                    super::super::lobby::plate_name(
-                                        text,
-                                        plate_width,
-                                        measured_size,
-                                    )
-                                };
+                                let fitted = super::super::lobby::plate_name(
+                                    text,
+                                    plate_width,
+                                    measured_size,
+                                );
                                 plate.spawn((
                                     widgets::label(fitted, size, ink),
                                     TextLayout::justify(Justify::Center)

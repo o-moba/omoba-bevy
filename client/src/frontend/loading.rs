@@ -1204,15 +1204,13 @@ fn spawn_connecting_body(
         body.insert(ScrollArea::phone_panel());
     }
     body.with_children(|block| {
-        parts.ring = Some(status_ring(
-            block,
-            RingMode::Indeterminate,
-            if desktop {
-                RingSize::Medium
-            } else {
-                RingSize::Small
-            },
-        ));
+        if desktop {
+            parts.ring = Some(status_ring(
+                block,
+                RingMode::Indeterminate,
+                RingSize::Medium,
+            ));
+        }
         let line = |gap: f32, height: f32| Node {
             width: Val::Px(width),
             max_width: Val::Percent(100.0),
@@ -1226,12 +1224,16 @@ fn spawn_connecting_body(
         block
             .spawn((
                 line(
-                    if desktop { space::S16 } else { space::S8 },
-                    if desktop { 28.0 } else { 24.0 },
+                    if desktop { space::S16 } else { 0. },
+                    if desktop { 28.0 } else { 44.0 },
                 ),
                 Name::new("LoadingHeadline"),
             ))
             .with_children(|row| {
+                // Leave one full tap target for Retry above the phone tip footer.
+                if !desktop {
+                    parts.ring = Some(status_ring(row, RingMode::Indeterminate, RingSize::Small));
+                }
                 parts.headline_icon = Some(
                     row.spawn((
                         icon_node(Icon::NavWifiOff, size::ICON_MD, color::STATE_WARNING),
@@ -1255,7 +1257,7 @@ fn spawn_connecting_body(
                     align_items: AlignItems::FlexStart,
                     ..line(
                         if desktop { space::S16 } else { 6.0 },
-                        if desktop { 36.0 } else { 34.0 },
+                        if desktop { 36.0 } else { 28.0 },
                     )
                 },
                 Name::new("LoadingDetail"),

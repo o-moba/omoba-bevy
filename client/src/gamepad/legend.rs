@@ -110,7 +110,7 @@ pub(crate) fn draw_legend(
         }
         // Desktop match: bottom-centre above the ability bar, y 520–572 at
         // 720 (hud.md § States, Controller active).
-        let desktop_match = !menu && phone.is_none();
+
         // Over the help guide the strip hugs the top edge so it clears the
         // guide's frame and the phone dismiss button.
         let help_open = help.as_ref().is_some_and(|help| help.0);
@@ -132,11 +132,9 @@ pub(crate) fn draw_legend(
             node.top = top;
             node.bottom = bottom;
         }
-        let (left, shift) = if desktop_match {
-            (Val::Percent(50.0), -50.0)
-        } else {
-            (Val::Percent(20.0), 0.0)
-        };
+        // Keep the right edge clear for the modal close button.
+        let (left, shift) = (Val::Percent(50.0), -50.0);
+        node.max_width = if menu { Val::Percent(66.) } else { Val::Auto };
         if node.left != left {
             node.left = left;
         }

@@ -192,7 +192,13 @@ fn button(
     widgets::spawn_button(
         parent,
         Node {
-            width: Val::Percent(100.0),
+            width: if action.prompt {
+                Val::Auto
+            } else {
+                Val::Percent(100.)
+            },
+            flex_basis: if action.prompt { Val::ZERO } else { Val::Auto },
+            flex_grow: if action.prompt { 1. } else { 0. },
             min_height: Val::Px(44.0 * unit),
             flex_shrink: 0.0,
             justify_content: JustifyContent::Center,

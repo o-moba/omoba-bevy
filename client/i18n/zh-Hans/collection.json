@@ -63,5 +63,7 @@
   "collection.face.empty_profile": "请在个人资料卡中选择头像，即可在此显示。",
   "collection.face.error_file": "无法打开图片。请选择不超过 16 MB 的 PNG 或 JPEG 文件。",
   "collection.face.error_picker": "无法打开图片选择器。",
-  "collection.face.error_save": "无法保存图片设置。"
+  "collection.face.error_save": "无法保存图片设置。",
+  "collection.included_tab": "内置",
+  "collection.studio_tab": "工作室"
 }

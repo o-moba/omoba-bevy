@@ -486,12 +486,21 @@ fn spawn_picker(
 ) {
     let selected = state.choice.as_ref().map(|c| c.hero_class);
     let gap = if layout.compact { 5.0 } else { 8.0 };
-    let columns = if layout.center_width >= 520.0 {
-        6.0
-    } else {
-        4.0
-    };
-    let tile_width = ((layout.center_width - 24.0 - (columns - 1.0) * gap) / columns).max(1.0);
+    let heroes: Vec<_> = HeroClass::ALL
+        .into_iter()
+        .filter(|hero| {
+            state
+                .role_filter
+                .is_none_or(|role| hero.primary_role() == role)
+        })
+        .collect();
+    let grid = crate::ui::portrait_grid::PortraitGrid::new(
+        layout.center_width - 22.,
+        gap,
+        76.,
+        heroes.len(),
+        if layout.center_width >= 520. { 6 } else { 4 },
+    );
     let pane = state
         .role_filter
         .and_then(|filter| Role::ALL.iter().position(|role| *role == filter))
@@ -565,17 +574,13 @@ fn spawn_picker(
                 TestId::new("RankedHeroPortraits"),
             ))
             .with_children(|cards| {
-                for class in HeroClass::ALL.into_iter().filter(|hero| {
-                    state
-                        .role_filter
-                        .is_none_or(|role| hero.primary_role() == role)
-                }) {
+                for (index, class) in heroes.into_iter().enumerate() {
                     let taken = class_pick_taken(draft, local_id, class);
                     hero_portrait(
                         cards,
                         class,
                         thumbnails,
-                        tile_width,
+                        grid.basis(index),
                         if layout.compact { 78. } else { 126. },
                         selected == Some(class),
                         !your_turn || state.pending.is_some() || taken,
@@ -639,6 +644,8 @@ fn spawn_portrait(
             kit::button_bundle(
                 Node {
                     width: Val::Px(portrait.width),
+                    min_width: Val::ZERO,
+                    flex_grow: 1.,
                     height: Val::Px(portrait.height),
                     flex_shrink: 0.0,
                     flex_direction: FlexDirection::Column,

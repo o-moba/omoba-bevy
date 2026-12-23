@@ -201,6 +201,8 @@ pub(crate) fn stepper_button<T: UiActionT>(
 pub(crate) enum TabPlacement {
     /// Top bar: sized to its label (≥ 96), 3 px gold bar under the selected one.
     Top,
+    /// Content-sized inline filters with short case-sensitive labels.
+    Filter,
     /// Side rail: `size.tab.rail_width.*`, 3 px bar on the left edge, filled
     /// when selected.
     Rail,
@@ -270,7 +272,14 @@ pub(crate) fn tab<T: UiActionT>(
             button
                 .spawn((
                     label.into_text(),
-                    theme::role_text(TextRole::Button),
+                    if placement == TabPlacement::Filter {
+                        theme::styled_text(
+                            theme::TextStyle::keep_case(TextRole::Label)
+                                .sized(crate::ui::tokens::Metric::new(14., 12.)),
+                        )
+                    } else {
+                        theme::role_text(TextRole::Button)
+                    },
                     TextColor(color::TEXT_SECONDARY),
                 ))
                 .id(),

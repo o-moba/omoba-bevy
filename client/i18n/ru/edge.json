@@ -2,8 +2,8 @@
   "edge.kda": "Уб./Смерт./Помощ.",
   "edge.scoreboard.title": "СЧЁТ МАТЧА",
   "edge.scoreboard.close": "Закрыть",
-  "edge.team.green": "ЗЕЛЁНАЯ КОМАНДА",
-  "edge.team.blue": "СИНЯЯ КОМАНДА",
+  "edge.team.green": "ЗЕЛЁНЫЕ",
+  "edge.team.blue": "СИНИЕ",
   "edge.column.player": "ИГРОК",
   "edge.column.kda": "У / С / П",
   "edge.column.gold": "ЗОЛОТО ↑",
@@ -20,5 +20,6 @@
   "edge.target.minion_caster": "Миньон-заклинатель",
   "edge.target.tower": "Башня",
   "edge.target.base": "База",
-  "edge.target.boss": "БОСС"
+  "edge.target.boss": "БОСС",
+  "edge.scoreboard.info": "Золото и эффекты команды"
 }

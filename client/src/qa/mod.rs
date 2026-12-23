@@ -111,6 +111,7 @@ pub(crate) use crate::ui::test_id::NodeKey as QaName;
 pub(crate) struct TestIdPresses<'w, 's> {
     buttons: Query<'w, 's, (Entity, &'static crate::ui::TestId), With<crate::ui::Pressable>>,
     presses: MessageWriter<'w, crate::ui::SyntheticPress>,
+    modes: Option<Res<'w, crate::frontend::home::ModeMenu>>,
 }
 
 impl TestIdPresses<'_, '_> {
@@ -126,8 +127,34 @@ impl TestIdPresses<'_, '_> {
         pressed
     }
 
+    pub(crate) fn play_mode(&mut self, target: &'static str) {
+        if let Some(modes) = self.modes.as_ref() {
+            self.press(modes.next_button(target));
+        }
+    }
+
     /// Presses the button with id `wanted`, if it is on screen.
     pub(crate) fn press(&mut self, wanted: &str) -> bool {
         self.press_where(|id| id == wanted)
+    }
+}
+
+/// Advance only when Play has been pressed. The intermediate frames open the
+/// sheet and select the requested mode through the normal gesture dispatcher.
+fn play_mode(world: &mut World, target: &'static str) -> bool {
+    let Some(modes) = world.get_resource::<crate::frontend::home::ModeMenu>() else {
+        return false;
+    };
+    let id = modes.next_button(target);
+    let entity = world
+        .query_filtered::<(Entity, &crate::ui::TestId, &ComputedNode), With<crate::ui::Pressable>>()
+        .iter(world)
+        .find(|(_, test, node)| test.as_str() == id && node.size().min_element() > 0.)
+        .map(|(entity, _, _)| entity);
+    if let Some(entity) = entity {
+        world.write_message(crate::ui::SyntheticPress(entity));
+        id == "HomePlay"
+    } else {
+        false
     }
 }

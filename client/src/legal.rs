@@ -610,6 +610,7 @@ fn spawn_card(
         consent.region.legal
     };
     let form = theme::Form::of(platform.as_deref().is_some_and(|p| p.is_mobile()));
+    let phone = form == theme::Form::Phone;
     commands
         .spawn((
             full_layer(),
@@ -624,11 +625,11 @@ fn spawn_card(
             root.spawn((
                 Node {
                     width: Val::Percent(92.0),
-                    max_width: Val::Px(560.0),
+                    max_width: Val::Px(if phone { 664. } else { 560. }),
                     max_height: Val::Percent(92.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(14.0),
-                    padding: UiRect::all(Val::Px(24.0)),
+                    row_gap: Val::Px(if phone { 8. } else { 14. }),
+                    padding: UiRect::all(Val::Px(if phone { 12. } else { 24. })),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(12.0)),
                     overflow: Overflow::clip(),

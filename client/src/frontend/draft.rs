@@ -990,6 +990,48 @@ fn face_controls(parent: &mut ChildSpawnerCommands, state: &DraftClient) {
     }
 }
 
+/// Lane intent stays beside the team while the catalogue scrolls.
+fn role_choices(
+    parent: &mut ChildSpawnerCommands,
+    width: f32,
+    selected: Option<Role>,
+    locked: bool,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                column_gap: Val::Px(4.),
+                flex_shrink: 0.,
+                ..default()
+            },
+            Name::new("DraftRoles"),
+        ))
+        .with_children(|roles| {
+            for role in Role::ALL {
+                let id = action_button(
+                    roles,
+                    if role == Role::Carry {
+                        tr("team.practice.adc")
+                    } else {
+                        data::role(role)
+                    },
+                    DraftAction::Role(role),
+                    &format!("DraftRole-{}", role.label()),
+                    (width - 16.) / 5.,
+                    false,
+                    selected == Some(role),
+                );
+                if locked {
+                    roles.commands().entity(id).insert(Pressable {
+                        disabled: true,
+                        ..default()
+                    });
+                }
+            }
+        });
+}
+
 fn render_draft(
     mut commands: Commands,
     game: Res<GameStateSnapshot>,
@@ -1224,6 +1266,8 @@ fn render_draft(
                 body.spawn(Node {
                     width: Val::Px(roster_width),
                     min_width: Val::Px(roster_width),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(4.),
                     height: Val::Percent(100.0),
                     ..default()
                 })
@@ -1235,10 +1279,18 @@ fn render_draft(
                         party_stage.as_deref(),
                         &assets,
                         roster_width,
-                        (window.height() - if compact { 136.0 } else { 152.0 }).max(180.0),
+                        (window.height() - if compact { 184.0 } else { 152.0 }).max(114.0),
                         false,
                         compact,
                     );
+                    if compact {
+                        role_choices(
+                            roster,
+                            roster_width,
+                            choice.map(|c| c.role).or_else(|| local.map(|p| p.role)),
+                            locked,
+                        );
+                    }
                 });
                 body.spawn((
                     Node {
@@ -1394,7 +1446,17 @@ fn render_draft(
                         }
                     }
                     if !compact || state.picker_tab == PickerTab::Classes {
-                        let cols = if picker_width >= 510.0 { 5.0 } else { 4.0 };
+                        let classes: Vec<_> = HeroClass::ALL
+                            .into_iter()
+                            .filter(|h| state.role_filter.is_none_or(|r| r == h.primary_role()))
+                            .collect();
+                        let grid = crate::ui::portrait_grid::PortraitGrid::new(
+                            picker_width,
+                            4.,
+                            78.,
+                            classes.len(),
+                            if compact { 4 } else { 5 },
+                        );
                         picker
                             .spawn(Node {
                                 flex_shrink: 0.0,
@@ -1403,16 +1465,14 @@ fn render_draft(
                                 flex_wrap: FlexWrap::Wrap,
                                 ..default()
                             })
-                            .with_children(|classes| {
-                                for class in HeroClass::ALL.into_iter().filter(|h| {
-                                    state.role_filter.is_none_or(|r| r == h.primary_role())
-                                }) {
+                            .with_children(|tiles| {
+                                for (index, class) in classes.into_iter().enumerate() {
                                     let taken = class_pick_taken(draft, game.your_id, class);
                                     ranked::hero_portrait(
-                                        classes,
+                                        tiles,
                                         class,
                                         &thumbnails,
-                                        (picker_width - 4. * (cols - 1.)) / cols,
+                                        grid.basis(index),
                                         if compact { 78. } else { 94. },
                                         choice.is_some_and(|c| c.hero_class == class),
                                         locked || taken,
@@ -1420,25 +1480,9 @@ fn render_draft(
                                     );
                                 }
                             });
-                        picker
-                            .spawn(Node {
-                                column_gap: Val::Px(4.0),
-                                ..default()
-                            })
-                            .with_children(|roles| {
-                                for role in Role::ALL {
-                                    action_button(
-                                        roles,
-                                        data::role(role),
-                                        DraftAction::Role(role),
-                                        // The TestId keeps the English label: ids never translate.
-                                        &format!("DraftRole-{}", role.label()),
-                                        (picker_width - 16.0) / 5.0,
-                                        false,
-                                        choice.is_some_and(|c| c.role == role),
-                                    );
-                                }
-                            });
+                        if !compact {
+                            role_choices(picker, picker_width, choice.map(|c| c.role), locked);
+                        }
                     }
                     if !compact || state.picker_tab == PickerTab::Avatars {
                         picker
@@ -1469,7 +1513,7 @@ fn render_draft(
                                 for &defaults in
                                     super::collection::avatar_sections(studio_available)
                                 {
-                                    let mut entries = catalogue
+                                    let entries = catalogue
                                         .entries
                                         .iter()
                                         .filter(|entry| {
@@ -1477,8 +1521,8 @@ fn render_draft(
                                                 == defaults
                                                 && eligible.contains(&entry.avatar.slug.as_str())
                                         })
-                                        .peekable();
-                                    if entries.peek().is_none() {
+                                        .collect::<Vec<_>>();
+                                    if entries.is_empty() {
                                         continue;
                                     }
                                     avatars.spawn((
@@ -1505,7 +1549,14 @@ fn render_draft(
                                             ..default()
                                         })
                                         .with_children(|tiles| {
-                                            for entry in entries {
+                                            let grid = crate::ui::portrait_grid::PortraitGrid::new(
+                                                picker_width,
+                                                6.,
+                                                78.,
+                                                entries.len(),
+                                                6,
+                                            );
+                                            for (index, entry) in entries.into_iter().enumerate() {
                                                 let selected = choice.is_some_and(|c| {
                                                     c.avatar.as_deref() == Some(&entry.avatar.slug)
                                                 });
@@ -1517,7 +1568,9 @@ fn render_draft(
                                                     .spawn((
                                                         Button,
                                                         Node {
-                                                            width: Val::Px(84.0),
+                                                            width: Val::Px(grid.basis(index)),
+                                                            min_width: Val::ZERO,
+                                                            flex_grow: 1.,
                                                             height: Val::Px(78.0),
                                                             min_height: Val::Px(78.0),
                                                             flex_shrink: 0.0,

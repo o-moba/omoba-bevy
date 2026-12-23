@@ -219,9 +219,9 @@ pub mod metric {
         (width * 0.26).clamp(150.0, 210.0)
     }
 
-    /// Phone shop card, `(width, height)`, three to a row.
+    /// Shop tile basis in percent of the product pane and height in logical units.
     pub fn phone_shop_card(width: f32) -> (f32, f32) {
-        ((width - 36.0) / 3.0, 103.0)
+        (if width < 575. { 100. } else { 48. }, 110.)
     }
 
     /// Phone bar button (`?`, MENU, SERVER) width before `UiScale`; the bar
@@ -1089,7 +1089,7 @@ mod tests {
         assert_eq!(metric::phone_class_column(400.0), 150.0);
         assert_eq!(metric::phone_class_column(700.0), 182.0);
         assert_eq!(metric::phone_class_column(1000.0), 210.0);
-        assert_eq!(metric::phone_shop_card(846.0), (270.0, 103.0));
+        assert_eq!(metric::phone_shop_card(846.0), (48.0, 110.0));
         // Phone text families.
         assert_eq!(metric::phone_font(PhoneText::Bar, 16.0, 800.0, 0.5), 32.0);
         assert_eq!(metric::phone_font(PhoneText::Entry, 30.0, 800.0, 1.0), 16.0);

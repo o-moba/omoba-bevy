@@ -296,7 +296,7 @@ fn stage_scene(
 fn prepare_controls(
     qa: Res<BetaUiQa>,
     session: Res<ClientSession>,
-    help: Res<HelpOverlayVisible>,
+    mut help: ResMut<HelpOverlayVisible>,
     mut buttons: crate::qa::TestIdPresses,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     shop: Res<crate::shop::ShopState>,
@@ -328,6 +328,11 @@ fn prepare_controls(
             avatar: selection.avatar.clone(),
             sprite_character: Some(selection.sprite_character.clone()),
         });
+    }
+    // The real first round is playable immediately. Request the full guide
+    // explicitly for this guide-specific frame.
+    if qa.stage == 1 && session.join_confirmed() && *screen.get() == AppScreen::InMatch {
+        help.0 = true;
     }
     let wanted = if qa.stage == 0 {
         Some(AppScreen::HeroSelect)

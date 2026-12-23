@@ -336,6 +336,7 @@ pub(crate) enum PauseAction {
     LeavePractice,
     LeaveMatch,
     ResetGraphics,
+    ResetCamera,
     ResetHud,
     /// One step of a setting; the sign is the direction.
     Step(Setting, i8),
@@ -1013,6 +1014,21 @@ pub(crate) fn menu_button(
     let mut node = widgets::button_node(widgets::ButtonSize::Regular, kind, theme::Form::Desktop);
     node.width = Val::Percent(100.0);
     node.max_width = Val::Px(400.0);
+    if matches!(
+        action,
+        PauseAction::OpenSettings
+            | PauseAction::Help
+            | PauseAction::Resume
+            | PauseAction::LeaveMatch
+            | PauseAction::LeavePractice
+            | PauseAction::Exit
+    ) {
+        node.flex_basis = Val::ZERO;
+        node.flex_grow = 1.;
+        node.min_width = Val::ZERO;
+        node.min_height = Val::Px(44.);
+        node.padding = UiRect::horizontal(Val::Px(6.));
+    }
     widgets::spawn_button(
         parent,
         node,
@@ -1235,47 +1251,46 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                                 TextColor(theme::MUTED),
                                 Name::new("PauseMenuMainTitle"),
                             ));
-                            menu_button(
-                                main,
-                                "pause.button.settings",
-                                ButtonKind::Secondary,
-                                Icon::NavSettings,
-                                PauseAction::OpenSettings,
-                                "SettingsButton",
-                            );
+                            main.spawn((
+                                Node {
+                                    width: Val::Percent(100.),
+                                    max_width: Val::Px(if form == theme::Form::Phone {
+                                        548.
+                                    } else {
+                                        400.
+                                    }),
+                                    flex_direction: if form == theme::Form::Phone {
+                                        FlexDirection::Row
+                                    } else {
+                                        FlexDirection::Column
+                                    },
+                                    justify_content: JustifyContent::Center,
+                                    column_gap: Val::Px(10.),
+                                    row_gap: Val::Px(10.),
+                                    flex_shrink: 0.,
+                                    ..default()
+                                },
+                                Name::new("PauseMenuShortcuts"),
+                            ))
+                            .with_children(|row| {
+                                menu_button(
+                                    row,
+                                    "pause.button.settings",
+                                    ButtonKind::Secondary,
+                                    Icon::NavSettings,
+                                    PauseAction::OpenSettings,
+                                    "SettingsButton",
+                                );
+                                menu_button(
+                                    row,
+                                    "pause.button.help",
+                                    ButtonKind::Secondary,
+                                    Icon::SettingsGamepad2,
+                                    PauseAction::Help,
+                                    "PauseMenuHelpButton",
+                                );
+                            });
                             crate::debug::tools_page::spawn_practice_open_button(main);
-                            menu_button(
-                                main,
-                                "pause.button.help",
-                                ButtonKind::Secondary,
-                                Icon::SettingsGamepad2,
-                                PauseAction::Help,
-                                "PauseMenuHelpButton",
-                            );
-                            menu_button(
-                                main,
-                                "pause.button.exit",
-                                ButtonKind::Danger,
-                                Icon::NavLogOut,
-                                PauseAction::Exit,
-                                "PauseMenuExitButton",
-                            );
-                            menu_button(
-                                main,
-                                "pause.button.leave_match",
-                                ButtonKind::Danger,
-                                Icon::NavLogOut,
-                                PauseAction::LeaveMatch,
-                                "PauseMenuLeaveMatchButton",
-                            );
-                            menu_button(
-                                main,
-                                "pause.button.leave_practice",
-                                ButtonKind::Secondary,
-                                Icon::NavLogOut,
-                                PauseAction::LeavePractice,
-                                "PauseMenuLeavePracticeButton",
-                            );
                         });
 
                     panel
@@ -1595,6 +1610,13 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                                     "PauseMenuCameraZoomControls",
                                 );
                                 causeway_camera_controls(settings, form);
+                                widgets::button(
+                                    settings,
+                                    Localized::new("pause.button.reset_camera"),
+                                    ButtonKind::Secondary,
+                                    PauseAction::ResetCamera,
+                                    "PauseMenuResetCameraButton",
+                                );
                             });
                             settings_group(settings, SettingsTab::Graphics, |settings| {
                                 section_title(
@@ -1658,6 +1680,8 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                             Node {
                                 flex_shrink: 0.0,
                                 min_height: Val::Px(metric::BUTTON_H),
+                                width: Val::Percent(100.),
+                                column_gap: Val::Px(10.),
                                 justify_content: JustifyContent::Center,
                                 ..default()
                             },
@@ -1665,6 +1689,30 @@ fn setup_pause_menu_ui(mut commands: Commands, platform: Option<Res<crate::ui::U
                             Name::new("PauseMenuMainFooter"),
                         ))
                         .with_children(|footer| {
+                            menu_button(
+                                footer,
+                                "pause.button.exit",
+                                ButtonKind::Danger,
+                                Icon::NavLogOut,
+                                PauseAction::Exit,
+                                "PauseMenuExitButton",
+                            );
+                            menu_button(
+                                footer,
+                                "pause.button.leave_match",
+                                ButtonKind::Danger,
+                                Icon::NavLogOut,
+                                PauseAction::LeaveMatch,
+                                "PauseMenuLeaveMatchButton",
+                            );
+                            menu_button(
+                                footer,
+                                "pause.button.leave_practice",
+                                ButtonKind::Secondary,
+                                Icon::NavLogOut,
+                                PauseAction::LeavePractice,
+                                "PauseMenuLeavePracticeButton",
+                            );
                             menu_button(
                                 footer,
                                 "pause.button.resume",
@@ -1743,9 +1791,10 @@ pub(crate) fn toggle_pause_menu(
         return;
     }
     if back.just_pressed() && (menu_state.open || back.pressed_on_keyboard()) {
-        if menu_state.open {
-            menu_state.open = false;
+        if menu_state.open && menu_state.in_settings {
             menu_state.in_settings = false;
+        } else if menu_state.open {
+            menu_state.open = false;
         } else {
             menu_state.open = true;
             menu_state.in_settings = false;
@@ -1946,12 +1995,13 @@ fn apply_pause_settings(
                     }
                 }
             }
+            PauseAction::ResetCamera => *camera = CameraSettings::default(),
             PauseAction::ResetGraphics => {
                 let addr = server_addr_for_prefs(&resolved_addr);
                 reset_graphics_to_defaults(
                     lighting.as_mut(),
                     model.as_mut(),
-                    camera.as_mut(),
+                    camera.as_ref(),
                     prefs_gate.as_mut(),
                     team.character,
                     addr,
@@ -2582,7 +2632,7 @@ mod tests {
     }
 
     #[test]
-    fn practice_tools_scroll_to_last_action_on_phone() {
+    fn practice_tools_keep_back_visible_while_scrolling_on_phone() {
         let (mut app, window) = layout_app_with_practice(Vec2::new(852.0, 393.0), 1.0, true, true);
         app.insert_resource(ClientSession::admitted_for_test())
             .insert_resource(crate::debug::ClientDebugAccess {
@@ -2600,7 +2650,8 @@ mod tests {
             app.update();
         }
         let body = named(&mut app, "PauseMenuPracticeSection");
-        let last = named(&mut app, "PauseMenuPracticeBackButton");
+        let back = named(&mut app, "PauseMenuPracticeBackButton");
+        let before = rect(&app, back, 1.0);
         let area = rect(&app, body, 1.0);
         assert!(area.height() > 100.0 && area.max.y <= 393.0, "{area:?}");
         for id in 1..10 {
@@ -2620,10 +2671,11 @@ mod tests {
             }
         }
         assert!(app.world().get::<ScrollPosition>(body).unwrap().y > 0.0);
-        let last_rect = rect(&app, last, 1.0);
+        let after = rect(&app, back, 1.0);
+        assert_eq!(before, after);
         assert!(
-            last_rect.height() >= 40.0 && area.contains(last_rect.center()),
-            "last tool must be reachable: {last_rect:?} in {area:?}"
+            after.min.y >= area.max.y && after.height() >= 44. && after.max.y <= 393.,
+            "back {after:?} should stay below tools {area:?}"
         );
     }
 
@@ -2724,8 +2776,26 @@ mod tests {
                             .0
                     );
                     assert!(app.world().resource::<PauseMenuState>().open);
-                    if size.y <= 320.0 {
-                        assert!(app.world().get::<ScrollPosition>(main).unwrap().y > 0.0);
+                    // A side-by-side row can fit even at 320 px. The gesture
+                    // must scroll an overflowing body, or keep a fitted row
+                    // stationary and entirely inside the visible body.
+                    let measured = app.world().get::<ComputedNode>(main).unwrap();
+                    let offset = app.world().get::<ScrollPosition>(main).unwrap().y;
+                    if measured.content_size().y > measured.size().y + 1. {
+                        assert!(offset > 0.);
+                    } else {
+                        assert_eq!(offset, 0.);
+                        let area = rect(&app, main, dpi).inflate(1.);
+                        for key in ["SettingsButton", "PauseMenuHelpButton"] {
+                            let button = named(&mut app, key);
+                            let bounds = rect(&app, button, dpi);
+                            assert!(
+                                bounds.height() >= 44.
+                                    && area.contains(bounds.min)
+                                    && area.contains(bounds.max),
+                                "{key} {bounds:?} outside {area:?}"
+                            );
+                        }
                     }
                     let leave = named(&mut app, "PauseMenuLeaveMatchButton");
                     assert!(rect(&app, leave, dpi).height() >= 44.0);
@@ -3902,6 +3972,26 @@ mod tests {
     }
 
     #[test]
+    fn back_leaves_the_settings_tab_before_the_pause_menu() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(PauseMenuState {
+                open: true,
+                in_settings: true,
+            })
+            .add_systems(Update, toggle_pause_menu);
+        for open in [true, false] {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::Escape);
+            app.update();
+            let menu = app.world().resource::<PauseMenuState>();
+            assert_eq!(menu.open, open);
+            assert!(!menu.in_settings);
+        }
+    }
+
+    #[test]
     fn escape_dismisses_help_before_opening_menu() {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
@@ -3917,6 +4007,9 @@ mod tests {
                     .after(crate::help_overlay::HelpOverlaySet::Input)
                     .after(crate::shop::ShopModalSet),
             );
+        app.world_mut()
+            .resource_mut::<crate::help_overlay::HelpOverlayVisible>()
+            .0 = true;
         app.update();
         assert!(
             app.world()

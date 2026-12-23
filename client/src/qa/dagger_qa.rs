@@ -249,7 +249,10 @@ fn drive(world: &mut World) {
         }
     }
     match qa.phase {
-        0 if screen == AppScreen::Home && age > 2.0 && press(world, "HomeOfflinePractice") => {
+        0 if screen == AppScreen::Home
+            && age > 2.0
+            && super::play_mode(world, "HomeOfflinePractice") =>
+        {
             advance(&mut qa, 1);
         }
         1 if screen == AppScreen::HeroSelect && age > 1.0 => {

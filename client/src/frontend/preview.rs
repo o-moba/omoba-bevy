@@ -25,7 +25,7 @@ const PREVIEW_WIDTH: u32 = 460;
 const PREVIEW_HEIGHT: u32 = 620;
 /// The painted Home platform meets the preview at this fraction of its height.
 /// Camera fitting must preserve this ground line when a wide model zooms out.
-pub(super) const PREVIEW_GROUND_ANCHOR: f32 = 0.87;
+pub(crate) const PREVIEW_GROUND_ANCHOR: f32 = 0.87;
 /// Frames the layer tagging keeps running *after* the scene reported ready, to
 /// catch entities inserted by post-load systems. Before that it runs for as
 /// long as the scene takes, however slow the load is.
@@ -414,11 +414,21 @@ fn sync_preview_equipment(
     mut commands: Commands,
     preview: Res<AvatarPreview>,
     selection: Res<crate::team::TeamSelection>,
+    gallery: Option<Res<crate::team::PracticePickerState>>,
+    screen: Option<Res<State<AppScreen>>>,
 ) {
+    let class = gallery
+        .filter(|_| {
+            screen
+                .as_deref()
+                .is_some_and(|screen| *screen.get() == AppScreen::HeroSelect)
+        })
+        .and_then(|p| p.favorite)
+        .unwrap_or(selection.hero_class);
     if let Some(model) = preview.model {
         commands.entity(model).insert((
-            crate::net::NetworkHeroClass(selection.hero_class),
-            crate::net::PlayerHandheld(selection.handheld.clone()),
+            crate::net::NetworkHeroClass(class),
+            crate::net::PlayerHandheld(selection.match_handheld_for(class)),
         ));
     }
 }
@@ -693,9 +703,10 @@ fn toggle_preview_camera(
     preview: Res<AvatarPreview>,
     mut cameras: Query<&mut Camera, With<PreviewCamera>>,
     mut pedestals: Query<&mut Visibility, With<PreviewPedestal>>,
+    gallery: Query<(), With<crate::team::practice_picker::PracticePreview>>,
 ) {
     for mut visibility in &mut pedestals {
-        *visibility = if *screen.get() == AppScreen::Home {
+        *visibility = if *screen.get() == AppScreen::Home || !gallery.is_empty() {
             Visibility::Hidden
         } else {
             Visibility::Inherited

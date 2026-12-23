@@ -1,0 +1,166 @@
+{
+  "first-launch": {
+    "title": "First launch and consent",
+    "steps": [
+      ["boot"],
+      ["region", "go/region"],
+      ["legal", "go/legal"],
+      ["legal-doc", "go/legal-doc"],
+      ["legal", "go/legal"],
+      ["home", "go/home"]
+    ]
+  },
+  "favorite": {
+    "title": "Inspect and save a favorite",
+    "labels": {"2": "Inspect Arc Bolt", "3": "Filter to Support", "4": "Show all heroes"},
+    "steps": [
+      ["home"],
+      ["favorite", "myHeroes", "hero/mage", "skill/0"],
+      ["favorite", "role/support"],
+      ["favorite", "show"],
+      ["home", "confirm"]
+    ]
+  },
+  "appearance": {
+    "title": "Change appearance and portrait",
+    "steps": [
+      ["home"],
+      ["collection", "collection"],
+      ["face", "go/face", "face/Profile picture"],
+      ["weapons", "go/weapons", "weapon/Swift Grip"],
+      ["collection", "go/collection", "look/2"],
+      ["home", "profile"]
+    ]
+  },
+  "practice-score": {
+    "title": "Practice and check both teams",
+    "steps": [
+      ["home"],
+      ["offline-hero-picker", "launch", "hero/mage"],
+      ["offline-practice", "confirm"],
+      ["scoreboard", "go/scoreboard"],
+      ["offline-practice", "closeScore"]
+    ]
+  },
+  "shard-score": {
+    "title": "Shard Causeway · 3 vs 3",
+    "steps": [
+      ["home"],
+      ["shard-picker", "modal/modes", "mode/shard", "launch"],
+      ["shard-hud", "hero/ranger", "confirm"],
+      ["shard-score", "go/shard-score"],
+      ["shard-hud", "closeScore"]
+    ]
+  },
+  "shop": {
+    "title": "Buy equipment and return to play",
+    "steps": [
+      ["hud"],
+      ["shop", "go/shop"],
+      ["shop-purchase", "buy/0"],
+      ["hud-shop-closed", "go/hud-shop-closed"]
+    ]
+  },
+  "party": {
+    "title": "Form a party and enter a match",
+    "steps": [
+      ["home"],
+      ["party-lobby", "go/party-lobby"],
+      ["party-stage-five", "go/party-stage-five"],
+      ["party-stage-draft", "go/party-stage-draft"],
+      ["draft-locked", "inspect/mage", "go/draft-locked"],
+      ["party-stage-countdown", "go/party-stage-countdown"],
+      ["party-stage-loading", "go/party-stage-loading"],
+      ["in-match-first", "go/in-match-first"]
+    ]
+  },
+  "ranked": {
+    "title": "Ranked queue and draft",
+    "steps": [
+      ["home"],
+      ["searching", "modal/modes", "mode/ranked", "launch"],
+      ["searching-real", "go/searching-real"],
+      ["ranked-draft", "go/ranked-draft"],
+      ["draft-weapons", "go/draft-weapons"],
+      ["draft-locked", "go/draft-locked"],
+      ["prematch-countdown", "go/prematch-countdown"],
+      ["loading-teams", "go/loading-teams"],
+      ["in-match-first", "go/in-match-first"]
+    ]
+  },
+  "retry": {
+    "title": "Recover from a failed load",
+    "steps": [
+      ["loading-failed"],
+      ["loading-shell", "go/loading-shell"],
+      ["loading-teams", "go/loading-teams"],
+      ["in-match-first", "go/in-match-first"]
+    ]
+  },
+  "chat": {
+    "title": "Send a reaction from team chat",
+    "steps": [
+      ["hud"],
+      ["chat", "go/chat"],
+      ["reaction-wheel", "go/reaction-wheel"],
+      ["reaction-bubble", "react/2"],
+      ["hud", "go/hud"]
+    ]
+  },
+  "settings": {
+    "title": "Adjust controls and resume practice",
+    "steps": [
+      ["offline-practice"],
+      ["offline-game-menu", "go/offline-game-menu"],
+      ["settings-sound", "go/settings-sound"],
+      ["settings-hud", "go/settings-hud"],
+      ["home-help", "go/home-help"],
+      ["settings-hud", "back"],
+      ["offline-game-menu", "back"],
+      ["offline-practice", "go/offline-practice"]
+    ]
+  },
+  "result": {
+    "title": "Finish and review the match",
+    "steps": [
+      ["hud"],
+      ["match-menu", "go/match-menu"],
+      ["result", "go/result"],
+      ["home", "go/home"],
+      ["career-history", "go/career-history"],
+      ["career-result", "go/career-result"],
+      ["career-result-bottom", "go/career-result-bottom"],
+      ["career-history", "go/career-history"]
+    ]
+  },
+  "account": {
+    "title": "Protect progress from the profile",
+    "steps": [
+      ["home"],
+      ["career-profile", "go/career-profile"],
+      ["career-protect", "go/career-protect"],
+      ["recovery-codes", "go/recovery-codes"],
+      ["career-protect", "go/career-protect"],
+      ["career-profile", "go/career-profile"]
+    ]
+  },
+  "account-region": {
+    "title": "Sign in or recover the current account",
+    "steps": [
+      ["career-devices"],
+      ["career-sign-in", "go/career-sign-in"],
+      ["career-devices", "go/career-devices"],
+      ["recovery-entry", "go/recovery-entry"],
+      ["career-devices", "go/career-devices"]
+    ]
+  },
+  "coach": {
+    "title": "Find the guide during local play",
+    "steps": [
+      ["offline-practice"],
+      ["offline-game-menu", "go/offline-game-menu"],
+      ["hud-help", "go/hud-help"],
+      ["offline-practice", "go/offline-practice"]
+    ]
+  }
+}

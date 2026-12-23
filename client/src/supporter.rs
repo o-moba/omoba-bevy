@@ -1491,26 +1491,14 @@ fn render_panel(
                                 // Every listed style previews for free; the
                                 // server decides what can be worn.
                                 for style in listed_styles(&offer, status) {
-                                    button(
-                                        choices,
-                                        if state.selected == style {
-                                            trf(
-                                                "supporter.aura.preview",
-                                                &[("aura", &data::aura(style))],
-                                            )
-                                        } else if status.is_some_and(|s| s.active)
-                                            && !style_unlocked(status, style)
-                                        {
-                                            trf(
-                                                "tier.style.locked",
-                                                &[("aura", &data::aura(style))],
-                                            )
-                                        } else {
-                                            data::aura(style).into()
-                                        },
-                                        Action::Select(style),
-                                        true,
-                                    );
+                                    let mut title = data::aura(style).to_string();
+                                    if !style_unlocked(status, style) {
+                                        title = trf("tier.style.locked", &[("aura", &title)]);
+                                    }
+                                    if state.selected == style {
+                                        title = trf("supporter.aura.preview", &[("aura", &title)]);
+                                    }
+                                    button(choices, title, Action::Select(style), true);
                                 }
                                 let active = status.is_some_and(|s| s.active);
                                 button(
@@ -1602,7 +1590,7 @@ fn button(parent: &mut ChildSpawnerCommands, label: String, action: Action, enab
         .spawn((
             Button,
             Node {
-                min_height: Val::Px(38.),
+                min_height: Val::Px(44.),
                 padding: UiRect::axes(Val::Px(12.), Val::Px(7.)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,

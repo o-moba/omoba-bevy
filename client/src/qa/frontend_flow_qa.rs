@@ -295,12 +295,11 @@ fn drive_flow(
             }
             // Keep pressing until the screen actually changes: the UI focus
             // pass clears a synthetic press that no system read that frame.
-            press(
-                &mut buttons,
+            buttons.play_mode(
                 if std::env::var("OMOBA_BETA_FLOW_QA").as_deref() == Ok("1") {
                     "HomeBotPractice"
                 } else {
-                    "HomePlay"
+                    "HomeCasual"
                 },
             );
             if current == AppScreen::HeroSelect {
@@ -418,12 +417,11 @@ fn drive_flow(
                 );
                 return;
             }
-            press(
-                &mut buttons,
+            buttons.play_mode(
                 if std::env::var("OMOBA_BETA_FLOW_QA").as_deref() == Ok("1") {
                     "HomeBotPractice"
                 } else {
-                    "HomePlay"
+                    "HomeCasual"
                 },
             );
             if current == AppScreen::HeroSelect {

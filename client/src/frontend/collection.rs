@@ -20,8 +20,9 @@ use super::preview::{AvatarPreview, PreviewStatus};
 use super::widgets;
 use crate::i18n::{Locale, Localized, data, tr, trf};
 use crate::team::{AvatarThumbnails, TeamSelection};
-use crate::ui::kit_assets::{Frame, Icon, KitImage};
+use crate::ui::kit_assets::{CoverImage, Frame, Icon, KitImage};
 use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::portrait_grid::PortraitGrid;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{ButtonStyle, compact_screen_tile, screen_button, screen_tile};
 use crate::ui::{Activated, TestId, UiAction, UiActionAppExt, UiSet};
@@ -42,7 +43,7 @@ impl Plugin for CollectionScreenPlugin {
             .add_systems(OnExit(AppScreen::Collection), clear_collection_drag)
             .add_systems(
                 PostUpdate,
-                layout_collection
+                (layout_collection, fit_catalogue_tiles)
                     .before(bevy::ui::UiSystems::Layout)
                     .run_if(in_state(AppScreen::Collection)),
             )
@@ -127,9 +128,58 @@ struct ClipRow;
 #[derive(Component)]
 struct DetailPanel;
 
+#[derive(Component)]
+struct CatalogueTiles(Option<(f32, f32, usize)>);
+
+#[derive(Component)]
+struct CatalogueViewport;
+
+/// Measure the scrolling body and every section separately. Studio entries
+/// can arrive after the initial layout, with a different number of tiles.
+fn fit_catalogue_tiles(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut sections: Query<(&ComputedNode, &ChildOf, Ref<Children>, &mut CatalogueTiles)>,
+    bodies: Query<&ComputedNode, With<CatalogueViewport>>,
+    mut tiles: Query<&mut Node, With<Button>>,
+) {
+    let compact = windows.single().is_ok_and(|w| w.height() < 600.);
+    for (section, parent, children, mut last) in &mut sections {
+        let Ok(view) = bodies.get(parent.parent()) else {
+            continue;
+        };
+        let width = section.unrounded_size().x * section.inverse_scale_factor();
+        if width <= 0. {
+            continue;
+        }
+        let height = if compact {
+            ((view.unrounded_size().y * view.inverse_scale_factor() - 8.) * 0.5).clamp(76., 114.)
+        } else {
+            146.
+        };
+        let bounds = (width, height, children.len());
+        if last.0 == Some(bounds) && !children.is_changed() {
+            continue;
+        }
+        last.0 = Some(bounds);
+        let plan = PortraitGrid::new(
+            width,
+            8.,
+            if compact { 90. } else { 124. },
+            children.len(),
+            usize::MAX,
+        );
+        for (i, entity) in children.iter().enumerate() {
+            if let Ok(mut node) = tiles.get_mut(entity) {
+                plan.fit(&mut node, i, height);
+            }
+        }
+    }
+}
+
 fn layout_collection(
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
+    mobile: Option<Res<crate::mobile_controls::MobileControls>>,
     mut nodes: Query<(&Name, &mut Node)>,
 ) {
     let Ok(window) = windows.single() else {
@@ -137,18 +187,30 @@ fn layout_collection(
     };
     let compact = window.height() < 600.0;
     let height = window.height() / scale.0.max(0.1);
+    let [left, right, top, bottom] = mobile
+        .as_deref()
+        .filter(|m| m.enabled)
+        .map(|m| [m.safe.left, m.safe.right, m.safe.top, m.safe.bottom])
+        .unwrap_or([0.; 4])
+        .map(|v| v / scale.0.max(0.1));
     for (name, mut node) in &mut nodes {
         match name.as_str() {
             "CollectionScreen" => {
-                node.padding = UiRect::axes(
-                    Val::Px(if compact { 48.0 } else { 32.0 }),
-                    Val::Px(if compact { 12.0 } else { 28.0 }),
-                );
+                node.padding = if compact {
+                    UiRect {
+                        left: Val::Px((left + 8.).max(32.)),
+                        right: Val::Px((right + 8.).max(32.)),
+                        top: Val::Px((top + 2.).max(12.)),
+                        bottom: Val::Px((bottom + 2.).max(12.)),
+                    }
+                } else {
+                    UiRect::axes(Val::Px(32.), Val::Px(28.))
+                };
                 node.row_gap = Val::Px(if compact { 8.0 } else { 20.0 });
             }
             "AvatarPreviewSurface" => {
                 node.height = if compact {
-                    Val::Px((height - 216.0).max(100.0))
+                    Val::Px((height - top - bottom - 190.).max(80.))
                 } else {
                     Val::Auto
                 };
@@ -172,15 +234,11 @@ fn layout_collection(
                 node.flex_shrink = 0.0;
             }
             "CollectionGrid" => {
+                node.width = Val::Percent(if compact { 60. } else { 49. });
                 node.padding = UiRect::all(Val::Px(if compact { 8.0 } else { 20.0 }));
             }
             "CollectionPreview" => {
                 node.padding = UiRect::all(Val::Px(if compact { 8.0 } else { 20.0 }));
-            }
-            "CollectionAvatarTile" => {
-                node.width = Val::Px(if compact { 96.0 } else { 124.0 });
-                node.height = Val::Px(if compact { 120.0 } else { 150.0 });
-                node.flex_shrink = 0.0;
             }
             _ => {}
         }
@@ -225,14 +283,40 @@ fn spawn_catalogue_grid(
     })
     .with_children(|tabs| {
         for (value, label, id) in CollectionFilter::tabs(ekza) {
-            compact_screen_tile(
-                tabs,
-                Localized::new(label),
-                filter == value,
-                CollectionAction::Filter(value),
-                id,
-                phone,
-            );
+            if phone {
+                let label = match value {
+                    CollectionFilter::Included => "collection.included_tab",
+                    CollectionFilter::Studio => "collection.studio_tab",
+                    _ => label,
+                };
+                let tab = compact_screen_tile(
+                    tabs,
+                    Localized::new(label),
+                    filter == value,
+                    CollectionAction::Filter(value),
+                    id,
+                    true,
+                );
+                tabs.commands().entity(tab).insert(Node {
+                    height: Val::Px(44.),
+                    min_width: Val::Px(44.),
+                    flex_grow: 1.,
+                    padding: UiRect::horizontal(Val::Px(2.)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::bottom(Val::Px(1.)),
+                    ..default()
+                });
+            } else {
+                compact_screen_tile(
+                    tabs,
+                    Localized::new(label),
+                    filter == value,
+                    CollectionAction::Filter(value),
+                    id,
+                    false,
+                );
+            }
         }
     });
     grid.spawn((
@@ -247,6 +331,7 @@ fn spawn_catalogue_grid(
             ..default()
         },
         grid_scroll(),
+        CatalogueViewport,
         Name::new("CollectionCatalogueScroll"),
     ))
     .with_children(|grid| {
@@ -258,7 +343,7 @@ fn spawn_catalogue_grid(
             spawn_weapon_choices(grid, selection, phone, ekza);
             return;
         }
-        if filter != CollectionFilter::Studio {
+        if !phone && filter != CollectionFilter::Studio {
             grid.spawn(widgets::heading(tr("collection.included"), 17.0));
         }
         for &defaults in avatar_sections(ekza) {
@@ -315,16 +400,19 @@ fn spawn_catalogue_grid(
                     Name::new("CollectionAccountStatus"),
                 ));
             }
-            grid.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                flex_wrap: FlexWrap::Wrap,
-                column_gap: Val::Px(10.0),
-                row_gap: Val::Px(10.0),
-                justify_content: JustifyContent::Center,
-                width: Val::Percent(100.0),
-                flex_shrink: 0.0,
-                ..default()
-            })
+            grid.spawn((
+                CatalogueTiles(None),
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: Val::Px(8.0),
+                    row_gap: Val::Px(8.0),
+                    justify_content: JustifyContent::Center,
+                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ))
             .with_children(|tiles| {
                 for entry in &catalogue.entries {
                     if (entry.source == AvatarSource::Default) == defaults {
@@ -637,7 +725,9 @@ fn spawn_collection(
                 },
                 form,
             );
-            root.spawn(crate::ui::widgets::surfaces::ornament_frame());
+            if !phone {
+                root.spawn(crate::ui::widgets::surfaces::ornament_frame());
+            }
             root.spawn((
                 Node {
                     justify_content: JustifyContent::SpaceBetween,
@@ -655,12 +745,17 @@ fn spawn_collection(
                         ..default()
                     })
                     .with_children(|title| {
-                        title.spawn(widgets::heading(Localized::new("collection.title"), 30.0));
-                        title.spawn(widgets::label(
-                            Localized::new("collection.subtitle"),
-                            13.0,
-                            theme::MUTED,
+                        title.spawn(widgets::heading(
+                            Localized::new("collection.title"),
+                            if phone { 22. } else { 30. },
                         ));
+                        if !phone {
+                            title.spawn(widgets::label(
+                                Localized::new("collection.subtitle"),
+                                13.0,
+                                theme::MUTED,
+                            ));
+                        }
                     });
                 screen_button(
                     header,
@@ -796,9 +891,11 @@ fn spawn_avatar_tile(
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::FlexStart,
-            padding: UiRect::all(Val::Px(6.0)),
-            row_gap: Val::Px(4.0),
-            border_radius: BorderRadius::all(Val::Px(10.0)),
+            padding: UiRect::all(Val::Px(if phone { 2. } else { 6. })),
+            row_gap: Val::Px(2.),
+            flex_shrink: 0.,
+            overflow: Overflow::clip(),
+            border_radius: BorderRadius::all(Val::Px(6.0)),
             ..default()
         },
         BackgroundColor(style.idle_color()),
@@ -810,43 +907,50 @@ fn spawn_avatar_tile(
     .with_children(|tile| {
         let mut thumb = tile.spawn((
             Node {
-                width: Val::Px(84.0),
-                height: Val::Px(84.0),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
+                width: Val::Percent(100.),
+                flex_grow: 1.,
+                flex_basis: Val::ZERO,
+                min_height: Val::ZERO,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(Val::Px(5.)),
                 ..default()
             },
             BackgroundColor(theme::PANEL_OPAQUE),
+            Pickable::IGNORE,
         ));
         if let Some(image) = thumbnails.0.get(&avatar.slug) {
-            thumb.insert(ImageNode::new(image.clone()));
+            thumb.insert((ImageNode::new(image.clone()), CoverImage { anchor_y: 0.05 }));
         } else {
-            thumb
-                .insert(Node {
-                    width: Val::Px(84.0),
-                    height: Val::Px(84.0),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                    ..default()
-                })
-                .with_children(|portrait| {
-                    portrait.spawn(crate::ui::widgets::icon_node(
-                        Icon::ClassWarrior,
-                        32.0,
-                        theme::GOLD,
-                    ));
-                });
+            thumb.with_child(crate::ui::widgets::icon_node(
+                Icon::ClassWarrior,
+                32.,
+                theme::GOLD,
+            ));
         }
-        tile.spawn(widgets::label(&avatar.display_name, 12.0, theme::IVORY));
-        tile.spawn(widgets::label(
-            if playable {
-                source.label()
-            } else {
-                tr("collection.view_only")
+        tile.spawn((
+            Text::new(&avatar.display_name),
+            theme::text(12.),
+            TextColor(theme::IVORY),
+            TextLayout::no_wrap().with_justify(Justify::Center),
+            widgets::FittedLabel,
+            Node {
+                width: Val::Percent(100.),
+                flex_shrink: 0.,
+                ..default()
             },
-            10.5,
-            if playable { theme::MUTED } else { theme::GOLD },
         ));
+        if !phone || !playable || source != AvatarSource::Default {
+            tile.spawn(widgets::label(
+                if playable {
+                    source.label()
+                } else {
+                    tr("collection.view_only")
+                },
+                10.5,
+                if playable { theme::MUTED } else { theme::GOLD },
+            ));
+        }
     });
 }
 

@@ -29,7 +29,7 @@ impl Plugin for FrontendWidgetsPlugin {
 }
 
 #[derive(Component)]
-pub(super) struct FittedLabel;
+pub(crate) struct FittedLabel;
 
 /// The initial single-line glyph budget is only an estimate: W and other wide letters
 /// can exceed it. Use the production shaper's previous layout to elide before

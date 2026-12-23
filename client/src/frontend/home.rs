@@ -22,7 +22,7 @@ use crate::ui::theme::{self, ButtonKind, TextStyle};
 use crate::ui::tokens::{Metric, TextRole, border, color, radius, space};
 use crate::ui::widgets::surfaces::{ToastKind, ToastRequest};
 use crate::ui::widgets::{self as kit, ButtonSize, screen_button};
-use crate::ui::{Activated, Pressable, UiActionAppExt, UiSet};
+use crate::ui::{Activated, ModalAppExt, ModalId, ModalRoot, Pressable, UiActionAppExt, UiSet};
 
 pub struct HomeScreenPlugin;
 
@@ -32,6 +32,15 @@ pub(crate) struct HomeViews;
 impl Plugin for HomeScreenPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<News>()
+            .init_resource::<ModeMenu>()
+            .register_modal::<ModeMenu>(ModalId::GameMode, |menu| menu.open)
+            .add_systems(OnExit(AppScreen::Home), close_modes)
+            .add_systems(
+                Update,
+                mode_back
+                    .before(crate::pause_menu::toggle_pause_menu)
+                    .run_if(in_state(AppScreen::Home)),
+            )
             .add_ui_action::<HomeAction>()
             .add_message::<ToastRequest>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
@@ -58,6 +67,8 @@ enum HomeAction {
     /// Casual PvP on the public lobby (LR-08); the server's only match
     /// elsewhere.
     Play,
+    Modes,
+    CloseModes,
     Resume,
     Retry,
     Ranked,
@@ -90,6 +101,103 @@ enum HomeAction {
 
 #[derive(Component)]
 struct HomeRoot;
+
+/// Selection is a preview until a match is admitted. Only remember_mode persists it.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModeMenu {
+    open: bool,
+    selected: Option<HomeAction>,
+}
+
+#[cfg(feature = "qa")]
+impl ModeMenu {
+    /// Keep automated journeys on the same visible controls as the player.
+    pub(crate) fn next_button(&self, target: &'static str) -> &'static str {
+        if self.open {
+            return target;
+        }
+        let desired = match target {
+            "HomeOfflinePractice" => HomeAction::OfflinePractice,
+            "HomeAram" => HomeAction::Aram,
+            "HomeBotPractice" => HomeAction::BotPractice,
+            "HomeCasual" => HomeAction::Play,
+            _ => unreachable!("unknown mode"),
+        };
+        if self.selected == Some(desired) {
+            "HomePlay"
+        } else {
+            "HomeModePicker"
+        }
+    }
+}
+
+fn close_modes(mut menu: ResMut<ModeMenu>) {
+    menu.open = false;
+}
+
+fn mode_back(
+    mut back: crate::ui::BackInput,
+    mut menu: ResMut<ModeMenu>,
+    stack: Res<crate::ui::ModalStack>,
+    resume: Option<Res<crate::net::recovery::ResumeMatchState>>,
+    party: Option<Res<crate::party::PartyClient>>,
+    mut last_invite: Local<Option<u64>>,
+) {
+    let invitation = party
+        .as_ref()
+        .and_then(|p| p.view.invites.last())
+        .map(|i| i.party_id);
+    if menu.open
+        && (resume.is_some_and(|r| r.saved.is_some())
+            || invitation.is_some() && invitation != *last_invite)
+    {
+        menu.open = false;
+    }
+    *last_invite = invitation;
+    if menu.open && stack.top() == Some(ModalId::GameMode) && back.just_pressed() {
+        menu.open = false;
+        back.consume();
+    }
+}
+
+fn mode_key(action: HomeAction) -> &'static str {
+    match action {
+        HomeAction::OfflinePractice => "home.button.offline_practice",
+        HomeAction::Aram => "home.button.aram",
+        HomeAction::Ranked => "queue.ranked",
+        HomeAction::BotPractice => "queue.bots",
+        _ => "queue.casual",
+    }
+}
+
+fn local_mode(action: HomeAction) -> bool {
+    matches!(action, HomeAction::Aram | HomeAction::OfflinePractice)
+}
+
+fn available_mode(
+    choice: Option<HomeAction>,
+    fallback: HomeAction,
+    local: bool,
+    online: bool,
+    queues: bool,
+    ranked: bool,
+) -> HomeAction {
+    let valid = |action: &HomeAction| match action {
+        HomeAction::OfflinePractice | HomeAction::Aram => local,
+        HomeAction::Play => online,
+        HomeAction::BotPractice => online && queues,
+        HomeAction::Ranked => online && queues && ranked,
+        _ => false,
+    };
+    choice
+        .filter(valid)
+        .or_else(|| Some(fallback).filter(valid))
+        .unwrap_or(if local {
+            HomeAction::OfflinePractice
+        } else {
+            HomeAction::Play
+        })
+}
 
 fn rating_line(profile: Option<&shared::career::ProfileSummary>) -> String {
     let Some(profile) = profile else {
@@ -226,6 +334,28 @@ fn spawn_home_backdrop(mut commands: Commands, platform: Res<crate::ui::UiPlatfo
                 LivingBands::default(),
                 theme::Form::of(platform.is_mobile()),
             );
+            // Darken the edges behind the controls and keep the painted stage clear.
+            let ink = Color::srgb(0.01, 0.065, 0.058);
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::ZERO,
+                    top: Val::ZERO,
+                    right: Val::ZERO,
+                    bottom: Val::ZERO,
+                    ..default()
+                },
+                BackgroundGradient::from(LinearGradient::to_right(vec![
+                    ColorStop::percent(ink.with_alpha(0.98), 0.),
+                    ColorStop::percent(ink.with_alpha(0.84), 18.),
+                    ColorStop::percent(ink.with_alpha(0.60), 29.),
+                    ColorStop::percent(ink.with_alpha(0.), 45.),
+                    ColorStop::percent(ink.with_alpha(0.), 56.),
+                    ColorStop::percent(ink.with_alpha(0.52), 74.),
+                    ColorStop::percent(ink.with_alpha(0.94), 100.),
+                ])),
+                Pickable::IGNORE,
+            ));
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -313,7 +443,7 @@ fn header_top(fit: f32, outer_y: f32) -> f32 {
 
 fn home_control_size(authored: f32, mobile: bool, fit: f32) -> f32 {
     if mobile {
-        authored.max(theme::metric::TOUCH_MIN / fit.max(0.1))
+        authored.max((theme::metric::TOUCH_MIN / fit.max(0.1)).ceil())
     } else {
         authored
     }
@@ -369,6 +499,7 @@ fn spawn_home_utilities(
 /// What the home screen renders from. When it changes, the screen is rebuilt.
 #[derive(PartialEq, Clone)]
 struct HomeSignature {
+    mode: ModeMenu,
     resume_available: bool,
     local_modes_available: bool,
     nickname: String,
@@ -415,6 +546,7 @@ fn signature(
 ) -> HomeSignature {
     let profile = career.view.profile.as_ref();
     HomeSignature {
+        mode: ModeMenu::default(),
         resume_available: false,
         update: None,
         protect: false,
@@ -548,7 +680,7 @@ fn spawn_home(
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     update: Option<Res<crate::update::ClientUpdate>>,
     prompt: Option<Res<crate::career::protection::ProtectPrompt>>,
-    news: Option<Res<News>>,
+    (news, modes): (Option<Res<News>>, Option<Res<ModeMenu>>),
 ) {
     let can_resume = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
     let connection = connection.as_deref();
@@ -645,6 +777,29 @@ fn spawn_home(
                 && session.compatibility_issue.is_none(),
             party_line.ranked_season_open != Some(false)
                 && profile.as_ref().is_some_and(|p| p.ranked_unlocked()),
+        )
+    };
+    let online = session.is_connected()
+        && required.is_none()
+        && session.directory_notice.is_none()
+        && session.compatibility_issue.is_none();
+    let can_rank = party_line.ranked_season_open != Some(false)
+        && profile.as_ref().is_some_and(|p| p.ranked_unlocked());
+    let menu = modes.as_deref().copied().unwrap_or_default();
+    let primary = if can_resume || required.is_some() {
+        HomeAction::Play
+    } else {
+        available_mode(
+            menu.selected,
+            if party_line.party.is_some() {
+                HomeAction::Play
+            } else {
+                primary
+            },
+            party_line.local_modes_available && party_line.party.is_none(),
+            online,
+            party_line.public_matchmaking,
+            can_rank,
         )
     };
     let emphasis = |action| {
@@ -770,6 +925,15 @@ fn spawn_home(
                 .with_children(|buttons| {
                     // Phones have no title row: a contour build's badges lead the utilities.
                     crate::contour_badge::spawn(buttons, connection);
+                    let side = home_control_size(44., true, fit);
+                    let account = kit::controls::sized_icon_button(
+                        buttons, Icon::NavUser, form, ButtonKind::Secondary,
+                        HomeAction::Profile, "HomeAccount",
+                    );
+                    buttons.commands().entity(account).insert((
+                        kit::controls::icon_button_node(side, radius::PILL),
+                        AccessibleLabel(tr("home.button.account").into()),
+                    ));
                     spawn_home_utilities(buttons, true, theme::Form::Phone, fit, offers_connection);
                 });
                 root.spawn((
@@ -849,13 +1013,14 @@ fn spawn_home(
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px((reference.x - plate_width) * 0.5),
-                    top: Val::Px(if phone { 312.0 - side } else { stage_y + 28.0 }),
+                    top: Val::Px(if phone { 366.0 - side } else { stage_y + 28.0 }),
                     width: Val::Px(plate_width),
                     column_gap: Val::Px(8.0),
                     ..default()
                 },
                 Name::new("HomeHeroPlate"),
-            )).with_children(|plate| {
+            ))
+            .with_children(|plate| {
                 let favorite = kit::spawn_button(
                     plate,
                     Node {
@@ -866,36 +1031,52 @@ fn spawn_home(
                         ..kit::button_node(ButtonSize::Regular, ButtonKind::Secondary, form)
                     },
                     data::hero_name(card.main_class),
-                    TextStyle::keep_case(TextRole::Button).sized(Metric::new(16.0,13.0)),
+                    TextStyle::keep_case(TextRole::Button).sized(Metric::new(16.0, 13.0)),
                     ButtonKind::Secondary,
                     Some(Icon::NavStar),
                     HomeAction::Favorite,
                     "HomeFavorite".into(),
                     (),
                 );
-                plate.commands().entity(favorite).insert(AccessibleLabel(tr("team.gallery.favorite").into()));
+                plate
+                    .commands()
+                    .entity(favorite)
+                    .insert(AccessibleLabel(tr("team.gallery.favorite").into()));
                 let face = kit::controls::sized_icon_button(
-                    plate, Icon::NavSmile, form, ButtonKind::Secondary, HomeAction::EditFace, "HomeEditFace",
+                    plate,
+                    Icon::NavSmile,
+                    form,
+                    ButtonKind::Secondary,
+                    HomeAction::EditFace,
+                    "HomeEditFace",
                 );
-                plate.commands().entity(face).insert((kit::controls::icon_button_node(side, radius::PILL),
-                    AccessibleLabel(tr("team.gallery.face").into())));
+                plate.commands().entity(face).insert((
+                    kit::controls::icon_button_node(side, radius::PILL),
+                    AccessibleLabel(tr("team.gallery.face").into()),
+                ));
             });
 
             let play_label = match &party_line.party {
                 Some((size, _, true)) => trf("home.play.party", &[("size", size)]),
                 Some(_) => tr("home.play.party_lobby").to_owned(),
-                None if career.view.match_service.is_some() => tr("queue.play.casual").to_owned(),
-                None => tr("home.play.play").to_owned(),
+                _ => tr("home.play.play").to_owned(),
             };
+            let download = required.as_ref().is_some_and(|(_, link)| *link) && !can_resume;
+            let button_height = home_control_size(62., platform.is_mobile(), fit);
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(if phone { 561.0 * unit } else { 856.0 }),
-                    top: Val::Px(if phone { 108.0 * unit } else { HOME_PANEL_TOP }),
-                    width: Val::Px(if phone { 220.0 * unit } else { HOME_PLAY_WIDTH }),
+                    left: Val::Px(if phone { 561. } else { 856. }),
+                    top: if phone {
+                        Val::Auto
+                    } else {
+                        Val::Px(HOME_PANEL_TOP)
+                    },
+                    bottom: if phone { Val::Px(24.) } else { Val::Auto },
+                    width: Val::Px(if phone { 220. } else { HOME_PLAY_WIDTH }),
                     flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(8.),
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(if phone { 6.0 * unit } else { 8.0 }),
                     ..default()
                 },
                 Name::new("HomePlayColumn"),
@@ -904,23 +1085,72 @@ fn spawn_home(
                 if !phone {
                     panel_label(column, tr("home.enter_arena"));
                 }
-                // Update required (LR-14): the update takes Play's place.
-                let download = required.as_ref().is_some_and(|(_, link)| *link) && !can_resume;
+                if !can_resume {
+                    let mode = tr(mode_key(primary));
+                    let context = tr(if party_line.party.is_some() {
+                        "home.play.party_lobby"
+                    } else {
+                        match primary {
+                            HomeAction::OfflinePractice => "home.modes.classic",
+                            HomeAction::Aram => "home.modes.bridge",
+                            _ => "home.modes.online",
+                        }
+                    });
+                    column
+                        .spawn((
+                            kit::plate_button(
+                                Node {
+                                    width: Val::Percent(100.),
+                                    height: Val::Px(button_height),
+                                    padding: UiRect::horizontal(Val::Px(12.)),
+                                    column_gap: Val::Px(6.),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    ..default()
+                                },
+                                HomeAction::Modes,
+                                "HomeModePicker",
+                                default(),
+                            ),
+                            AccessibleLabel(trf("home.modes.label", &[("mode",&mode),("context",&context)])),
+                        ))
+                        .with_children(|button| {
+                            button
+                                .spawn(Node {
+                                    flex_direction: FlexDirection::Column,
+                                    min_width: Val::ZERO,
+                                    flex_grow: 1.,
+                                    row_gap: Val::Px(3.),
+                                    ..default()
+                                })
+                                .with_children(|text| {
+                                    text.spawn((
+                                        widgets::label(context, 13., theme::JADE),
+                                        Name::new("HomeModeScope"),
+                                    ));
+                                    text.spawn((
+                                        Text::new(mode),
+                                        theme::styled_text(
+                                            TextStyle::keep_case(TextRole::Label)
+                                                .sized(Metric::new(19., 16.)),
+                                        ),
+                                        TextColor(theme::IVORY),
+                                        Name::new("HomeModeName"),
+                                    ));
+                                });
+                            button.spawn(kit::icon_node(Icon::NavChevronRight, 18., theme::GOLD));
+                        });
+                }
                 let play = kit::spawn_button(
                     column,
-                    if phone {
-                        Node {
-                            width: Val::Px(220.0 * unit),
-                            height: Val::Px(64.0 * unit),
-                            padding: UiRect::horizontal(Val::Px(space::S24 * unit)),
-                            column_gap: Val::Px(space::S8 * unit),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border_radius: BorderRadius::all(Val::Px(radius::MD * unit)),
-                            ..default()
-                        }
-                    } else {
-                        kit::button_node(ButtonSize::Hero, emphasis(HomeAction::Play), form)
+                    Node {
+                        width: Val::Percent(100.),
+                        height: Val::Px(if phone { 56. } else { 76. }),
+                        padding: UiRect::horizontal(Val::Px(8.)),
+                        column_gap: Val::Px(8.),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..kit::button_node(ButtonSize::Hero, ButtonKind::Primary, form)
                     },
                     if can_resume {
                         tr("home.play.resume").to_owned()
@@ -930,243 +1160,284 @@ fn spawn_home(
                         play_label
                     },
                     TextStyle::new(TextRole::ButtonLg),
-                    emphasis(HomeAction::Play),
+                    ButtonKind::Primary,
                     Some(if download {
                         Icon::NavRefreshCw
                     } else {
-                        Icon::HudAttack
+                        Icon::NavPlay
                     }),
                     if can_resume {
                         HomeAction::Resume
                     } else if download {
                         HomeAction::Update
                     } else {
-                        HomeAction::Play
+                        primary
                     },
                     if download { "HomeUpdate" } else { "HomePlay" }.into(),
                     (),
                 );
-                // No online play while an update is required, even when the
-                // servers still accept this game (the catalog's minimum).
-                if !can_resume
-                    && !download
-                    && (required.is_some()
-                        || session.directory_notice.is_some()
-                        || !matches!(session.state(), ClientConnectionState::Connected))
-                {
+                if !can_resume && !download && !local_mode(primary) && !online {
                     column.commands().entity(play).insert(Pressable {
                         disabled: true,
                         ..default()
                     });
                 }
+                if !phone && local_mode(primary) && !download {
+                    column.spawn((
+                        widgets::label(tr("home.modes.local_hint"), 12., theme::IVORY),
+                        TextLayout::justify(Justify::Center),
+                        BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
+                        Node {
+                            max_width: Val::Percent(100.),
+                            padding: UiRect::all(Val::Px(4.)),
+                            ..default()
+                        },
+                        Name::new("HomeLocalHint"),
+                    ));
+                }
                 if !phone {
                     if let Some((latest, link)) = &required {
                         spawn_update_required(column, latest.as_deref(), *link, false, unit);
-                    } else if session.compatibility_issue.is_some() || session.directory_notice.is_some() {
+                    } else {
                         spawn_compatibility_detail(column, &session, false, unit);
                     }
                 }
-                if !phone {
-                    let mode = party_line.party.as_ref().and_then(|(_, leader, leads)| {
-                        (!*leads).then(|| trf("home.party_leader", &[("leader", leader)]))
-                    });
-                    column.spawn((
-                        widgets::label(
-                            mode.as_deref().unwrap_or_else(|| tr("home.mode")),
-                            13.0,
-                            theme::IVORY,
-                        ),
-                        BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
-                    ));
-                }
-                let row_width = if phone { 220.0 * unit } else { HOME_PLAY_WIDTH };
-                let row_height = home_control_size(
-                    if phone { 44.0 * unit } else { 46.0 },
-                    platform.is_mobile(),
-                    fit,
-                );
-                let secondary = |width: f32| Node {
-                    width: Val::Px(width),
-                    height: Val::Px(row_height),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(space::S8 * unit),
-                    border_radius: BorderRadius::all(Val::Px(radius::MD * unit)),
-                    ..default()
-                };
-                // The public lobby's other queues (LR-08): Ranked and vs Bots
-                // side by side under Casual PvP, in one row so the column
-                // keeps its height on a phone.
-                if !can_resume && career.view.match_service.is_some() {
-                    let gap = space::S8 * unit;
-                    column
-                        .spawn((
-                            Node {
-                                width: Val::Px(row_width),
-                                column_gap: Val::Px(gap),
-                                ..default()
-                            },
-                            Name::new("HomeQueues"),
-                        ))
-                        .with_children(|row| {
-                            for (label, action, id) in [
-                                ("queue.ranked", HomeAction::Ranked, "HomeRanked"),
-                                ("queue.bots", HomeAction::BotPractice, "HomeBotPractice"),
-                            ] {
-                                let label = if action == HomeAction::Ranked && career.view.ranked_season_open == Some(false) {
-                                    tr("home.ranked.between_seasons").to_owned()
-                                } else if action == HomeAction::Ranked {
-                                    career.view.profile.as_ref().map_or_else(
-                                        || tr(label).to_owned(),
-                                        |p| if p.ranked_unlocked() {
-                                            trf("home.ranked.rating", &[("rating", &p.rating)])
-                                        } else {
-                                            trf("home.ranked.locked", &[("played", &p.completed_public_matches), ("total", &shared::career::RANKED_REQUIRED_PUBLIC_MATCHES)])
-                                        },
-                                    )
-                                } else {
-                                    tr(label).to_owned()
-                                };
-                                let button = kit::spawn_button(
-                                    row,
-                                    secondary((row_width - gap) / 2.0),
-                                    label,
-                                    if phone {
-                                        // Two lines must fit the compact half-row,
-                                        // including the locked Ranked progress.
-                                        TextStyle::new(TextRole::Button)
-                                            .sized(Metric::new(14.0, 14.0))
-                                    } else {
-                                        TextStyle::new(TextRole::Button)
-                                    },
-                                    emphasis(action),
-                                    None,
-                                    action,
-                                    id.into(),
-                                    (),
-                                );
-                                if !session.is_connected() || required.is_some() || session.compatibility_issue.is_some() || session.directory_notice.is_some()
-                                {
-                                    row.commands().entity(button).insert(Pressable {
-                                        disabled: true,
-                                        ..default()
-                                    });
-                                }
-                            }
-                        });
-                }
-                // Keep both local modes reachable alongside server matchmaking
-                // in the fixed-height phone composition.
-                let gap = space::S8 * unit;
-                let aram_width = if phone { 114.0 * unit } else { (row_width - gap) / 2.0 };
-                column
-                    .spawn((
+            });
+
+            if !can_resume {
+                let side = home_control_size(46., platform.is_mobile(), fit);
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(-reference.x),
+                        top: Val::Px(-reference.y),
+                        width: Val::Px(reference.x * 3.),
+                        height: Val::Px(reference.y * 3.),
+                        display: if menu.open {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        },
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.005, 0.025, 0.025, 0.82)),
+                    ModalRoot(ModalId::GameMode),
+                    GlobalZIndex(ModalId::GameMode.layer()),
+                    Name::new("HomeModeSheet"),
+                ))
+                .with_children(|veil| {
+                    veil.spawn((
                         Node {
-                            width: Val::Px(row_width),
-                            column_gap: Val::Px(gap),
+                            width: Val::Px(if phone { 428. } else { 480. }),
+                            max_height: Val::Px(reference.y - 20.),
+                            padding: UiRect::all(Val::Px(10.)),
+                            border: UiRect::all(Val::Px(1.)),
+                            border_radius: BorderRadius::all(Val::Px(14.)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(6.),
                             ..default()
                         },
-                        Name::new("HomeLocalModes"),
+                        BackgroundColor(theme::PANEL_OPAQUE),
+                        BorderColor::all(theme::EDGE),
                     ))
-                    .with_children(|row| {
-                        for (key, action, id, width) in [
-                            (
-                                "home.button.offline_practice",
-                                HomeAction::OfflinePractice,
-                                "HomeOfflinePractice",
-                                row_width - gap - aram_width,
-                            ),
-                            ("home.button.offline_aram", HomeAction::Aram, "HomeAram", aram_width),
-                        ] {
-                            let button = kit::spawn_button(
-                                row,
-                                secondary(width),
-                                tr(key),
-                                TextStyle::new(TextRole::Button).sized(Metric::new(15.0, 12.0)),
-                                emphasis(action),
-                                None,
-                                action,
-                                id.into(),
-                                (),
-                            );
-                            if !party_line.local_modes_available {
-                                row.commands().entity(button).insert(Pressable {
-                                    disabled: true,
-                                    ..default()
-                                });
-                            }
+                    .with_children(|sheet| {
+                        sheet
+                            .spawn(Node {
+                                height: Val::Px(side),
+                                flex_shrink: 0.,
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::SpaceBetween,
+                                ..default()
+                            })
+                            .with_children(|header| {
+                                header.spawn(widgets::heading(tr("home.modes.title"), 22.));
+                                let close = kit::controls::sized_icon_button(
+                                    header,
+                                    Icon::NavChevronLeft,
+                                    form,
+                                    ButtonKind::Secondary,
+                                    HomeAction::CloseModes,
+                                    "HomeModeClose",
+                                );
+                                header.commands().entity(close).insert((
+                                    kit::controls::icon_button_node(side, radius::PILL),
+                                    AccessibleLabel(tr("team.back").into()),
+                                ));
+                            });
+                        if phone && party_line.local_modes_available && party_line.party.is_none() {
+                            sheet.spawn(widgets::label(
+                                tr("home.modes.local_hint"),
+                                13.,
+                                theme::IVORY,
+                            ));
                         }
+                        sheet
+                            .spawn((
+                                Node {
+                                    overflow: Overflow::scroll_y(),
+                                    min_height: Val::ZERO,
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(5.),
+                                    ..default()
+                                },
+                                crate::ui::ScrollArea::menu(36.),
+                                ScrollPosition::default(),
+                            ))
+                            .with_children(|list| {
+                                for (action, id) in [
+                                    (HomeAction::OfflinePractice, "HomeOfflinePractice"),
+                                    (HomeAction::Aram, "HomeAram"),
+                                    (HomeAction::Play, "HomeCasual"),
+                                    (HomeAction::BotPractice, "HomeBotPractice"),
+                                    (HomeAction::Ranked, "HomeRanked"),
+                                ] {
+                                    if matches!(action, HomeAction::Ranked | HomeAction::BotPractice)
+                                        && !party_line.public_matchmaking
+                                    {
+                                        continue;
+                                    }
+                                    let name = if action == HomeAction::Ranked
+                                        && party_line.ranked_season_open == Some(false)
+                                    {
+                                        tr("home.ranked.between_seasons").to_owned()
+                                    } else if action == HomeAction::Ranked
+                                        && let Some(p) = profile.as_ref()
+                                    {
+                                        if p.ranked_unlocked() {
+                                            trf("home.ranked.rating", &[("rating", &p.rating)])
+                                        } else {
+                                            trf(
+                                                "home.ranked.locked",
+                                                &[
+                                                    ("played", &p.completed_public_matches),
+                                                    (
+                                                        "total",
+                                                        &shared::career::RANKED_REQUIRED_PUBLIC_MATCHES,
+                                                    ),
+                                                ],
+                                            )
+                                        }
+                                    } else {
+                                        tr(mode_key(action)).to_owned()
+                                    };
+                                    let button = kit::spawn_button(
+                                        list,
+                                        Node {
+                                            width: Val::Percent(100.),
+                                            height: Val::Px(side),
+                                            flex_shrink: 0.,
+                                            align_items: AlignItems::Center,
+                                            justify_content: JustifyContent::Center,
+                                            column_gap: Val::Px(10.),
+                                            ..default()
+                                        },
+                                        name,
+                                        TextStyle::keep_case(TextRole::Button).sized(Metric::new(16., 14.)),
+                                        emphasis(action),
+                                        (action == primary).then_some(Icon::NavCheck),
+                                        action,
+                                        id.into(),
+                                        (),
+                                    );
+                                    let disabled = if local_mode(action) {
+                                        !party_line.local_modes_available || party_line.party.is_some()
+                                    } else {
+                                        !online
+                                    };
+                                    if disabled {
+                                        list.commands().entity(button).insert(Pressable {
+                                            disabled: true,
+                                            ..default()
+                                        });
+                                    }
+                                }
+                            });
                     });
-            });
+                });
+            }
 
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(if phone { 92.0 * unit } else { 856.0 }),
-                    top: Val::Px(if phone { 317.0 * unit } else { 500.0 }),
-                    width: Val::Px(if phone { 660.0 * unit } else { 360.0 }),
-                    height: Val::Px(if phone { 52.0 * unit } else { 88.0 }),
-                    column_gap: Val::Px(if phone { 12.0 } else { space::S8 }),
-                    border_radius: BorderRadius::all(Val::Px(radius::LG)),
-                    ..default()
-                },
-                BackgroundColor(Color::NONE),
-                Name::new("HomeNavigation"),
-            ))
-            .with_children(|nav| {
-                spawn_home_nav(
-                    nav,
-                    phone,
-                    tr("home.button.avatars"),
-                    Icon::HudAttack,
-                    HomeAction::Collection,
-                    "HomeCollection",
-                    unit,
-                );
-                spawn_home_nav(
-                    nav,
-                    phone,
-                    tr("home.button.history"),
-                    Icon::NavHistory,
-                    HomeAction::History,
-                    "HomeHistory",
-                    unit,
-                );
-                spawn_home_nav(
-                    nav,
-                    phone,
-                    tr("home.button.party"),
-                    Icon::NavUsers,
-                    HomeAction::Party,
-                    "HomeParty",
-                    unit,
-                );
-                if phone {
-                    spawn_home_nav(
-                        nav,
-                        true,
-                        tr("home.button.account"),
-                        Icon::NavUser,
-                        HomeAction::Profile,
-                        "HomeAccount",
-                        unit,
-                    );
-                }
-            });
+            if phone {
+                let crowded =
+                    has_banner || required.is_some() || session.directory_notice.is_some() || fit < 0.84;
+                spawn_phone_links(root, fit, crowded);
+            } else {
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(856.),
+                        top: Val::Px(500.),
+                        width: Val::Px(HOME_PLAY_WIDTH),
+                        column_gap: Val::Px(space::S8),
+                        ..default()
+                    },
+                    Name::new("HomeNavigation"),
+                ))
+                .with_children(|nav| {
+                    for (label, icon, action, id) in [
+                        (
+                            tr("home.button.avatars"),
+                            Icon::HudAttack,
+                            HomeAction::Collection,
+                            "HomeCollection",
+                        ),
+                        (
+                            tr("home.button.history"),
+                            Icon::NavHistory,
+                            HomeAction::History,
+                            "HomeHistory",
+                        ),
+                        (
+                            tr("home.button.party"),
+                            Icon::NavUsers,
+                            HomeAction::Party,
+                            "HomeParty",
+                        ),
+                    ] {
+                        kit::spawn_button(
+                            nav,
+                            Node {
+                                width: Val::Px((HOME_PLAY_WIDTH - 2. * space::S8) / 3.),
+                                height: Val::Px(88.),
+                                flex_direction: FlexDirection::Column,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                row_gap: Val::Px(space::S4),
+                                border_radius: BorderRadius::all(Val::Px(radius::MD)),
+                                ..default()
+                            },
+                            label,
+                            TextStyle::new(TextRole::Button).sized(Metric::new(13., 12.)),
+                            ButtonKind::Secondary,
+                            Some(icon),
+                            action,
+                            id.into(),
+                            (),
+                        );
+                    }
+                });
+            }
 
-            if phone && (required.is_some() || session.compatibility_issue.is_some() || session.directory_notice.is_some()) {
+            if phone
+                && (required.is_some()
+                    || session.compatibility_issue.is_some()
+                    || session.directory_notice.is_some())
+            {
                 // Long admission/update copy has its own left-hand slot. It
                 // cannot displace Offline practice onto the bottom navigation.
                 root.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(63.0 * unit), top: Val::Px(84.0 * unit),
+                        left: Val::Px(63.0 * unit),
+                        top: Val::Px(84.0 * unit),
                         width: Val::Px(300.0 * unit),
                         flex_direction: FlexDirection::Column,
                         ..default()
                     },
                     Name::new("HomeAdmissionNotice"),
-                )).with_children(|notice| {
+                ))
+                .with_children(|notice| {
                     if let Some((latest, link)) = &required {
                         spawn_update_required(notice, latest.as_deref(), *link, true, unit);
                     } else {
@@ -1428,7 +1699,7 @@ fn spawn_home_identity(
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(63.0 * unit),
-                top: Val::Px(72.0 * unit),
+                top: Val::Px(82.0 * unit),
                 width: Val::Px(260.0 * unit),
                 height: Val::Px(40.0 * unit),
                 padding: UiRect::horizontal(Val::Px(space::S12 * unit)),
@@ -1442,43 +1713,129 @@ fn spawn_home_identity(
     }
 }
 
-fn spawn_home_nav(
-    parent: &mut ChildSpawnerCommands,
-    phone: bool,
-    label: &'static str,
-    icon: Icon,
-    action: HomeAction,
-    id: &'static str,
-    unit: f32,
-) {
-    kit::spawn_button(
-        parent,
+/// Keep all destinations above the gesture bar. A time-sensitive banner
+/// takes the top of this column and leaves room for two rows of quick links.
+fn spawn_phone_links(root: &mut ChildSpawnerCommands, fit: f32, crowded: bool) {
+    let touch = home_control_size(48., true, fit);
+    let rows = if crowded { 2. } else { 4. };
+    let gap = if crowded { 8. } else { 4. };
+    let height = if crowded { touch.max(62.) } else { touch };
+    let width = if crowded { 244. } else { 222. };
+    let top = 362. - rows * height - (rows - 1.) * gap;
+    root.spawn((
         Node {
-            width: Val::Px(if phone {
-                156.0 * unit
-            } else {
-                (HOME_PLAY_WIDTH - 2.0 * space::S8) / 3.0
-            }),
-            height: Val::Px(if phone { 52.0 * unit } else { 88.0 }),
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(space::S4),
-            border_radius: BorderRadius::all(Val::Px(radius::MD)),
+            position_type: PositionType::Absolute,
+            left: Val::Px(63.),
+            top: Val::Px(top),
+            width: Val::Px(width),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(gap),
+            row_gap: Val::Px(gap),
             ..default()
         },
-        label,
-        TextStyle::new(TextRole::Button).sized(Metric::new(13.0, 12.0)),
-        ButtonKind::Secondary,
-        Some(icon),
-        action,
-        id.into(),
-        (),
-    );
+        Name::new("HomeNavigation"),
+    ))
+    .with_children(|nav| {
+        for (label, icon, action, id, label_id) in [
+            (
+                tr("team.gallery.heroes"),
+                Icon::HudAttack,
+                HomeAction::Favorite,
+                "HomeHeroes",
+                "HomeHeroesLabel",
+            ),
+            (
+                tr("home.button.appearance"),
+                Icon::NavShoppingBag,
+                HomeAction::Collection,
+                "HomeCollection",
+                "HomeCollectionLabel",
+            ),
+            (
+                tr("career.button.history"),
+                Icon::NavHistory,
+                HomeAction::History,
+                "HomeHistory",
+                "HomeHistoryLabel",
+            ),
+            (
+                tr("home.button.party"),
+                Icon::NavUsers,
+                HomeAction::Party,
+                "HomeParty",
+                "HomePartyLabel",
+            ),
+        ] {
+            let layout = Node {
+                width: Val::Px(if crowded { (width - gap) * 0.5 } else { width }),
+                height: Val::Px(height),
+                flex_shrink: 0.,
+                flex_direction: if crowded {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
+                align_items: AlignItems::Center,
+                justify_content: if crowded {
+                    JustifyContent::Center
+                } else {
+                    JustifyContent::FlexStart
+                },
+                padding: UiRect::horizontal(Val::Px(if crowded { 3. } else { 8. })),
+                column_gap: Val::Px(14.),
+                row_gap: Val::Px(3.),
+                ..default()
+            };
+            nav.spawn((
+                kit::button_bundle(layout, ButtonKind::Link, action, id.into()),
+                kit::KitSkin::Tertiary,
+                kit::NoSlab,
+                kit::KitParts::default(),
+                AccessibleLabel(label.into()),
+            ))
+            .with_children(|link| {
+                link.spawn(kit::icon_node(
+                    icon,
+                    if crowded { 20. } else { 23. },
+                    theme::GOLD,
+                ));
+                link.spawn((
+                    Text::new(label),
+                    theme::styled_text(
+                        TextStyle::keep_case(TextRole::Label)
+                            .sized(Metric::new(17., if crowded { 13. } else { 16. })),
+                    ),
+                    TextColor(theme::IVORY),
+                    TextShadow {
+                        offset: Vec2::new(0., 1.),
+                        color: Color::BLACK,
+                    },
+                    Name::new(label_id),
+                    TextLayout::new(
+                        if crowded {
+                            Justify::Center
+                        } else {
+                            Justify::Left
+                        },
+                        bevy::text::LineBreak::NoWrap,
+                    ),
+                    Node {
+                        width: Val::Px(if crowded {
+                            (width - gap) * 0.5 - 6.
+                        } else {
+                            width - 57.
+                        }),
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                ));
+            });
+        }
+    });
 }
 
 /// Remember admissions, never a cancelled search or a preview. The preference
-/// only controls emphasis. Every command retains its identity and guard.
+/// seeds the mode picker. Every command retains its identity and guard.
 fn remember_mode(
     session: Res<ClientSession>,
     flow: Option<Res<crate::match_service::MatchServiceClient>>,
@@ -1596,12 +1953,13 @@ fn home_actions(
     mut server_entry: Option<ResMut<crate::mobile_ui::ServerEntry>>,
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     mut update: Option<ResMut<crate::update::ClientUpdate>>,
-    (mut prompt, mut gallery, mut filter, mut notices, mut news): (
+    (mut prompt, mut gallery, mut filter, mut notices, mut news, mut menu): (
         Option<ResMut<crate::career::protection::ProtectPrompt>>,
         Option<ResMut<crate::team::FavoritePicker>>,
         Option<ResMut<super::collection::CollectionFilter>>,
         Option<ResMut<Messages<ToastRequest>>>,
         Option<ResMut<News>>,
+        Option<ResMut<ModeMenu>>,
     ),
 ) {
     let in_party = party.as_ref().is_some_and(|p| p.in_party());
@@ -1625,7 +1983,50 @@ fn home_actions(
         {
             continue;
         }
+        if let Some(menu) = menu.as_deref_mut() {
+            match action {
+                HomeAction::Modes => {
+                    menu.open = true;
+                    return;
+                }
+                HomeAction::CloseModes => {
+                    menu.open = false;
+                    return;
+                }
+                _ if menu.open => {
+                    if !matches!(
+                        action,
+                        HomeAction::Play
+                            | HomeAction::OfflinePractice
+                            | HomeAction::Aram
+                            | HomeAction::BotPractice
+                            | HomeAction::Ranked
+                    ) {
+                        continue;
+                    }
+                    if local_mode(*action) && (in_party || session.has_committed_join()) {
+                        continue;
+                    }
+                    menu.open = false;
+                    menu.selected = Some(*action);
+                    // A mandatory update keeps its own CTA. The local options
+                    // still enter the hero picker without contacting the lobby.
+                    if !(local_mode(*action)
+                        && update
+                            .as_ref()
+                            .and_then(|u| u.offer(&session))
+                            .is_some_and(|offer| {
+                                matches!(offer, crate::update::UpdateOffer::Required { .. })
+                            }))
+                    {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
         match action {
+            HomeAction::Modes | HomeAction::CloseModes => {}
             HomeAction::Retry => {
                 session_ui.write(crate::net::SessionUiCommand::Retry);
             }
@@ -1765,10 +2166,11 @@ fn refresh_home(
     resume: Option<Res<crate::net::recovery::ResumeMatchState>>,
     connection: Option<Res<crate::connection_profile::ActiveConnection>>,
     // Grouped: a system takes at most 16 parameters.
-    (update, prompt, news): (
+    (update, prompt, news, modes): (
         Option<Res<crate::update::ClientUpdate>>,
         Option<Res<crate::career::protection::ProtectPrompt>>,
         Option<Res<News>>,
+        Option<Res<ModeMenu>>,
     ),
 ) {
     let mut current = signature(
@@ -1783,6 +2185,7 @@ fn refresh_home(
         }),
     );
     current.resume_available = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
+    current.mode = modes.as_deref().copied().unwrap_or_default();
     current.news = news.as_ref().and_then(|n| n.visible.clone());
     current.update = update.as_ref().and_then(|update| update.offer(&session));
     current.protect = crate::career::protection::home_card(&career, prompt.as_deref());
@@ -1817,7 +2220,7 @@ fn refresh_home(
         connection,
         update,
         prompt,
-        news,
+        (news, modes),
     );
 }
 
@@ -1920,7 +2323,7 @@ fn spawn_compatibility_detail(
             crate::net::link_status(session)
                 .detail()
                 .unwrap_or_default(),
-            if phone { 10.0 * unit } else { 13.0 },
+            if phone { 12.0 * unit } else { 13.0 },
             color::TEXT_DANGER,
         ),
         Node {
@@ -1928,7 +2331,7 @@ fn spawn_compatibility_detail(
             padding: UiRect::all(Val::Px(if phone { 8.0 } else { 4.0 } * unit)),
             ..default()
         },
-        BackgroundColor(theme::PANEL),
+        BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
         Name::new("HomeCompatibilityDetail"),
     ));
     if session.directory_notice.is_some() && crate::net::link_status(session).can_retry() {
@@ -2565,6 +2968,31 @@ mod tests {
     /// active language; each button searches its own queue, and a party
     /// leader launches the party into it.
     #[test]
+    fn mode_selection_revalidates_party_and_queue_eligibility() {
+        use HomeAction::*;
+        assert_eq!(
+            available_mode(Some(Aram), Play, true, false, false, false),
+            Aram
+        );
+        assert_eq!(
+            available_mode(Some(Aram), Play, false, true, true, true),
+            Play
+        );
+        assert_eq!(
+            available_mode(Some(Ranked), Play, true, true, true, false),
+            Play
+        );
+        assert_eq!(
+            available_mode(Some(Ranked), Play, false, true, true, true),
+            Ranked
+        );
+        assert_eq!(
+            available_mode(Some(BotPractice), Play, true, false, true, false),
+            OfflinePractice
+        );
+    }
+
+    #[test]
     fn the_public_lobby_offers_ranked_casual_and_vs_bots() {
         if crate::i18n::testing::isolated(
             "frontend::home::tests::the_public_lobby_offers_ranked_casual_and_vs_bots",
@@ -2581,6 +3009,7 @@ mod tests {
                 .init_resource::<Assets<Image>>()
                 .init_resource::<super::super::preview::AvatarPreview>()
                 .init_resource::<CareerClient>()
+                .init_resource::<ModeMenu>()
                 .init_resource::<ClientSession>()
                 .init_resource::<ProfileCard>()
                 .init_resource::<crate::team::TeamSelection>()
@@ -2592,7 +3021,10 @@ mod tests {
                 .add_message::<NetworkCommand>()
                 .add_message::<crate::net::SessionUiCommand>()
                 .add_ui_action::<HomeAction>()
-                .add_systems(Update, home_actions.after(UiSet::Dispatch));
+                .add_systems(
+                    Update,
+                    (home_actions, refresh_home).chain().after(UiSet::Dispatch),
+                );
             app.world_mut()
                 .resource_mut::<Locale>()
                 .set(LocaleId::parse(locale).unwrap());
@@ -2626,16 +3058,16 @@ mod tests {
             texts.join(" ")
         };
         for (locale, casual, ranked, bots) in [
-            ("en", "CASUAL PVP", "Ranked\nRating 1000", "vs Bots"),
+            ("en", "Casual PvP", "Ranked\nRating 1000", "vs Bots"),
             (
                 "ru",
-                "ОБЫЧНЫЙ PVP",
+                "Обычный PvP",
                 "Рейтинговый\nРейтинг 1000",
                 "Против ботов",
             ),
         ] {
             let mut app = home(locale, true);
-            assert_eq!(text_of(&mut app, "HomePlay"), casual, "{locale}");
+            assert_eq!(text_of(&mut app, "HomeCasual"), casual, "{locale}");
             assert_eq!(text_of(&mut app, "HomeRanked"), ranked, "{locale}");
             assert_eq!(text_of(&mut app, "HomeBotPractice"), bots, "{locale}");
             for id in ["HomePlay", "HomeRanked", "HomeBotPractice"] {
@@ -2651,7 +3083,7 @@ mod tests {
         for (id, queue) in [
             ("HomeRanked", MatchPreference::Ranked),
             ("HomeBotPractice", MatchPreference::BotPractice),
-            ("HomePlay", MatchPreference::Casual),
+            ("HomeCasual", MatchPreference::Casual),
         ] {
             // Public queues commit a preferred presentation and go straight to search.
             let mut app = home("en", true);
@@ -2659,7 +3091,22 @@ mod tests {
             app.world_mut()
                 .resource_mut::<crate::team::TeamSelection>()
                 .handheld = shared::handheld::HandheldSelection::Unequipped;
+            harness::press(app.world_mut(), "HomeModePicker");
+            app.update();
+            assert!(app.world().resource::<ModeMenu>().open);
             harness::press(app.world_mut(), id);
+            app.update();
+            assert!(!app.world().resource::<ModeMenu>().open);
+            assert!(
+                app.world()
+                    .resource::<Messages<NetworkCommand>>()
+                    .is_empty()
+            );
+            assert!(matches!(
+                *app.world().resource::<NextState<AppScreen>>(),
+                NextState::Unchanged
+            ));
+            harness::press(app.world_mut(), "HomePlay");
             app.update();
             assert_eq!(
                 app.world()
@@ -2919,7 +3366,7 @@ mod tests {
         app.update();
         assert!(harness::find(app.world_mut(), "HomeDirectoryRetry").is_some());
         for (id, action) in [
-            ("HomePlay", HomeAction::Play),
+            ("HomeCasual", HomeAction::Play),
             ("HomeRanked", HomeAction::Ranked),
             ("HomeBotPractice", HomeAction::BotPractice),
         ] {
@@ -2943,7 +3390,7 @@ mod tests {
                 .drain()
                 .any(|command| matches!(command, crate::net::SessionUiCommand::Retry))
         );
-        harness::press(app.world_mut(), "HomeOfflinePractice");
+        harness::press(app.world_mut(), "HomePlay");
         app.update();
         assert!(
             app.world_mut()

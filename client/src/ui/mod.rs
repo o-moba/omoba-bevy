@@ -12,6 +12,7 @@ pub(crate) mod gesture;
 pub(crate) mod kit_assets;
 pub(crate) mod living_background;
 pub(crate) mod modal;
+pub(crate) mod portrait_grid;
 pub(crate) mod scroll;
 pub(crate) mod test_id;
 pub(crate) mod theme;

@@ -1,0 +1,103 @@
+# OMOBA UI mirror
+
+Open [index.html](index.html) from a checkout. No server, install or account is required. Choose **Screens** to search by name, route, native enum or Rust file. Use the arrow controls to step through the index. Share the fragment, for example `#favorite`, with the file or the revision. A link to HTML on the GitHub code page shows its source.
+
+This is the working design for a landscape phone. The static HTML runs independently of the game. The target canvas is 791⅓ × 360 logical units, based on an English Android 0.49.0 beta session at 2374 × 1080 with 3× scaling. A desktop browser scales that same canvas. Its outer review tools are separate from the player interface. Use Expand in landscape. Escape closes the comparison, modal or expanded view. Reset restores the initial example, keeping loaded comparison images.
+
+## Flow map
+
+Choose **Flow map** in the header to explore the main journeys. Each row follows one task. Select a numbered step to replay all the preceding button actions from fresh local data. This replaces the current sample selections. Loaded comparison images stay available. Use the arrows under the frame to step through the path. Click an in-game control or the × beside the step count to explore freely.
+
+Use a single screen link such as [Scoreboard](index.html#scoreboard) for the view in isolation. Use [Practice → Mage → Scoreboard](index.html#flow/practice-score/4) when the incoming state matters. Close the score and you should return to practice as Mage. Try [a filtered favorite](index.html#flow/favorite/3), [the party countdown](index.html#flow/party/6) or [a shop purchase](index.html#flow/shop/3). The flow map covers representative paths. **Screens** also contains isolated fixtures, native capture gaps and less common states.
+
+To locate a screen in the checkout, follow the [HTML-first UI skill](../../.agents/skills/omoba-ui-html-first/SKILL.md) or search from the repository root. The output includes the renderer, native source, known control names and matching paths.
+
+```sh
+python3 prototypes/ui-mirror/sync.py --find '#scoreboard'
+python3 prototypes/ui-mirror/sync.py --find PracticeRoster
+```
+
+## Walkthrough
+
+| Start | Try | What to check |
+| --- | --- | --- |
+| [Favorite hero](index.html#favorite) | Inspect Mage, open Arc Bolt, select Support, Show all, then the star | Filtering preserves the current hero. The star saves the choice for this session. |
+| [Practice](index.html#offline-hero-picker) | Switch to the overview, select the last hero, press the side Play button | All 17 portraits fit in the overview. The labelled layout shows eight complete cards. |
+| [Appearance](index.html#collection) | Try the portrait, hero, Studio, weapon and face tabs | A profile portrait never changes the playable class. |
+| [Home](index.html#home) | Choose a mode above Play, or open the profile, party, help and menu | Shard Causeway uses the full hero roster for a 3v3 match. Ranked leads to a draft with taken choices. |
+| [Party](index.html#party-stage-three) | Fill the party, enter the draft, lock, advance the countdown and load | The mock advances on tap so each intermediate state can be inspected. |
+| [Match](index.html#offline-practice) | Tap the ribbon, skills, shop, chat and menu | Compare [5v5](index.html#scoreboard) and [3v3](index.html#shard-score). Inspect gold without hiding the last row. |
+| [History](index.html#career-history) | Open a match, inspect both teams and return to profile | A result does not require a live account. |
+| [First launch](index.html#boot) | Step through region, consent and home | All account, purchase and document examples are local. No credentials, service requests or real approvals are used. |
+
+## HTML first, Bevy second
+
+1. Find the route and native source below the frame. Review [the worklist](TODO.md). For a visual or interaction change, edit and exercise the HTML state first. Include the important failure, selected, loading, empty and return paths for the change. Use the same route when comparing revisions.
+2. Use **Locate Bevy controls** where available. Buttons highlight the corresponding HTML element. Each `data-bevy` attribute references a string in the associated Rust module. These are anchors for the developer, not a generated Bevy layout.
+3. Review the proposed layout, then implement it in the named Bevy module. Preserve real input, safe areas, localisation, accessibility, entitlement checks and server authority. Keep native gameplay and responsive sizing in Rust.
+4. Capture the affected native state in the same language, aspect ratio and scenario. **Load Bevy capture** attaches a local screenshot to the current route. Switch HTML / Bevy / Overlay and drag the opacity slider. Images keep their aspect ratio. Match the fixtures manually before judging alignment. Attachments stay in the current tab. Never commit private screenshots.
+5. Check the corresponding TODO acceptance criteria. Record a native comparison in `PARITY` in [sync.py](sync.py) with build, viewport, evidence reference and remaining differences. Refresh generated data. Include the HTML fragment and any accepted deviation in the pull request. Keep the task open until the client has been verified.
+
+## Coverage and checks
+
+[The native map](../../scripts/ui_screen_map.json) owns the harness IDs and capture metadata. **Mapped** means the harness lists the frame. **Gap** means native evidence is missing from that harness. **Additional** marks a design state outside the map. Multiple routes can intentionally return to the same surface, for example after closing help. A mapped route alone says nothing about pixel parity. An Android screenshot from a different build may also exist for a harness gap.
+
+The initial inventory contains 64 mapped frames, 13 named gaps and 43 additional states. The prototype tracks all 10 `AppScreen` variants. It also checks `ModalId`, `SettingsTab`, `CareerModal`, `CollectionFilter` and the draft `PickerTab`. New UI outside those enums and the map must be added explicitly. This inventory covers screen families and selected transitions. It cannot enumerate every live combination of text, assets, timers, connection faults, devices or permissions.
+
+Run from the repository root after each update.
+
+```sh
+python3 scripts/capture_ui_audit.py --check
+python3 prototypes/ui-mirror/sync.py
+python3 scripts/test_ui_mirror.py
+```
+
+Edit [flows.json](flows.json) when a navigation path changes. Keep the flow ID stable. The first step contains only its entry route. Each subsequent step starts with the expected route followed by the `data-do` actions to reach that state from the previous step. For instance, `["scoreboard", "go/scoreboard"]` opens the score, and `["offline-practice", "closeScore"]` checks its return path. The same route may occur more than once. Use one-based `labels` to name meaningful changes within it. Refresh the generated browser data after edits.
+
+When the native map or hero/item catalogue changes, update `GROUPS`, `EXTRAS`, `ENUMS`, `CONTROLS` and the relevant renderer as needed. Review `copy.json` for short English taglines and sample avatars. Run `python3 prototypes/ui-mirror/sync.py --write` and inspect the changes to `screens.js` and `catalog.js`. The normal Python tooling tests check for stale files and missing native modules, node names and artwork. They do not perform visual approval.
+
+Optional browser verification uses an existing Playwright installation and Chromium. Set `CHROMIUM_PATH` only when the executable is outside Playwright's default location. The browser test visits every screen, checks geometry and targets, replays each flow through enabled controls and verifies the expected route after each step. It accepts a standalone HTML file as its last argument.
+
+```sh
+node prototypes/ui-mirror/verify.cjs
+python3 prototypes/ui-mirror/export.py /tmp/omoba-ui.html
+node prototypes/ui-mirror/verify.cjs /tmp/omoba-ui.html
+```
+
+The exporter can include private comparison images with `--captures /path/to/local/screenshots`. Name each file after the route, such as `favorite.webp` or `scoreboard.png`. Anyone receiving that HTML can extract the embedded images. Omit the flag for public distribution.
+
+## What is simulated
+
+The reference uses stills, a schematic battlefield, short copy and sample account and match data. Movement, combat, server matchmaking, networking, authentication, billing and the 3D preview are represented by UI states. Party rotation is a pose example. Weapon, clip and face choices change the selection display. They do not generate a new model. Settings demonstrate control state. The English copy remains in place when previewing language selection. Design controls such as Advance queue and Show result are for inspection only.
+
+## Reproduce the Bevy review
+
+The gallery shares one picker across favorites, local 5v5, Shard Causeway and standard direct 3D entry. The paired avatar library, sandbox and sprite picker keep their own controls. Home has one mode sheet. The client checks availability before Play and keeps mandatory updates, resume and party invitations ahead of ordinary actions.
+
+Run this from the repository root with a desktop client built with the default `qa` feature. The smoke test writes a favorite to its own temporary profile. Use a new directory on every run. The region fixture models a returning player. The client connects only to a loopback game address.
+
+```sh
+out="$(mktemp -d)"
+PYTHONPATH=scripts python3 -c 'import sys, qa_account_fixture as qa; assert qa.prepare_capture_account(sys.argv[1])' "$out"
+OMOBA_CLIENT_CONFIG_DIR="$out/config" OMOBA_FRONTEND_QA_OUTPUT="$out" \
+OMOBA_ASSET_DIR="$PWD/client/assets" GAME_SERVER_ADDR=127.0.0.1:49999 \
+OMOBA_LANGUAGE=en OMOBA_TOUCH_CONTROLS=1 OMOBA_QA_OFFSCREEN=1 \
+OMOBA_QA_WIDTH=791 OMOBA_QA_HEIGHT=360 OMOBA_QA_CLEAN_FRAME=1 \
+OMOBA_GALLERY_QA=1 OMOBA_GALLERY_SHARD=0 cargo run --locked -p client
+test -f "$out/passed.txt" && printf 'Review %s\n' "$out"
+```
+
+Repeat in a fresh directory with `OMOBA_GALLERY_SHARD=1`. The script uses node IDs to locate painted centers, then sends touch down and up on separate frames. It cancels and saves a favorite, reaches the last roster row, opens the collection, chooses a mode, enters a real offline match and checks both score columns. It visits Info, the shop, the menu, optional practice tools and two Settings tabs before returning to the field. The test fails on overlapping Home targets, clipped navigation labels, missing score rows and unreachable footers. Overview is omitted when three 44-unit rows cannot fit.
+
+For separate presentation fixtures keep the same viewport, language, isolated config and offscreen settings. Use a fresh directory per run. Replace the gallery flags with `OMOBA_SHELL_QA=1 OMOBA_READY_CHECK_QA=1` to inspect the ready prompt. For career panels replace `OMOBA_FRONTEND_QA_OUTPUT` with `OMOBA_CAREER_QA_OUTPUT` and omit gallery flags. For party, drafts, votes and results use the [fair play harness](../../client/src/qa/fair_play_qa.rs). Inspect the summary and the rendered frame. These fixtures cannot demonstrate live matchmaking, account writes or server timing.
+
+The 0.50.0 review maps 32 English Bevy frames to stable screen IDs in `sync.py`. Native captures are optional local inputs. A reviewed frame documents a particular state and size. Gesture insets, display cutouts, focus and thumb dragging still need device checks.
+
+Attach `favorite.png` to [Favorite](index.html#favorite), `practice.png` to [Practice](index.html#offline-hero-picker) or [Shard](index.html#shard-picker) and `score.png` to [5v5](index.html#scoreboard) or [3v3](index.html#shard-score). For a portable export copy the files into a separate folder named by route, for example `scoreboard.png`. Short English descriptions are drafted in `copy.json`. Port changes that differ from the game catalogue into `team.gallery.summary.<id>` in the three client dictionaries.
+
+## Files and credits
+
+- `concept.js` and `ui.css` contain the picker, profile portraits, home and score. `panels.js` covers shell and account screens. `match.js` covers party, draft, loading, HUD and results. `flow-map.js` handles replay. `mirror.js` and `mirror.css` provide the navigator, comparison tools and additional styles.
+- `art/` contains stills of the [bundled OMOBA Set 01 models](../../client/assets/avatars/manifest.json) by Wotori under VRM Public License 1.0, rendered with the bundled expressions and a Quaternius CC0 idle pose. The portraits are from [the game's hero picker](https://github.com/o-moba/omoba-bevy/tree/32997d0685ae34ffc7ceaa7b1f8844c078a57f53/client/assets/ui/hero-portraits). Eight reduced profile thumbnails are from Polygonal-Mind's 100Avatars R3, CC0.
+- The four reduced 512-pixel ability atlases retain the [source artwork and generation record](../../client/assets/ui/skills/manifest.json). Verdant art and ability illustrations by Open Moba contributors are used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shared backgrounds, icons and fonts load from the existing client assets. See [licence notices](licenses.txt) and [project licensing](../../LICENSING.md).
+- Interaction references include [compact role filters at 0:50](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=50s) and [hero staging at 2:11](https://www.youtube.com/watch?v=YR_6FNmgMk4&t=131s). The artwork in this prototype comes from the game and the credited libraries.

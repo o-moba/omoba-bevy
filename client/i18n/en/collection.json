@@ -63,5 +63,7 @@
   "collection.face.empty_profile": "Choose a picture on your profile card to show it here.",
   "collection.face.error_file": "Could not open the image. Choose a PNG or JPEG under 16 MB.",
   "collection.face.error_picker": "The image chooser could not open.",
-  "collection.face.error_save": "Could not save the picture settings."
+  "collection.face.error_save": "Could not save the picture settings.",
+  "collection.included_tab": "Included",
+  "collection.studio_tab": "Studio"
 }

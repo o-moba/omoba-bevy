@@ -62,6 +62,11 @@ pub(crate) fn hero_tagline(class: HeroClass) -> &'static str {
     lookup_composed("hero.", class.id(), ".tagline").unwrap_or_else(|| class.tagline())
 }
 
+/// Short gallery copy can be reviewed independently of the shared game catalogue.
+pub(crate) fn gallery_summary(class: HeroClass) -> &'static str {
+    lookup_composed("team.gallery.summary.", class.id(), "").unwrap_or_else(|| hero_tagline(class))
+}
+
 /// An ability's name (`Guard Bash`).
 pub(crate) fn ability_name(ability: &AbilityDefinition) -> &'static str {
     lookup_composed("ability.", ability.id, ".name").unwrap_or(ability.name)

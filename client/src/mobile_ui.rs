@@ -1189,11 +1189,7 @@ fn adapt_phone_layout(
                 node.row_gap = Val::Px(3.0);
             }
             "ShopCards" => {
-                // Keep every item card at 103px and the header/close outside
-                // the scroll area. At 844×390 both rows fit; narrower phones
-                // retain scrolling room when the summary wraps to two lines.
-                node.max_height =
-                    Val::Px((height - if width < 700.0 { 162.0 } else { 144.0 }).max(103.0));
+                node.max_height = Val::Px((height - 70.).max(90.));
                 node.min_height = Val::Px(0.0);
                 node.flex_shrink = 1.0;
                 node.column_gap = Val::Px(6.0);
@@ -1202,6 +1198,11 @@ fn adapt_phone_layout(
                 commands
                     .entity(entity)
                     .insert_if_new(ScrollArea::phone_panel());
+            }
+            "ShopEquipment" => {
+                node.padding = UiRect::all(Val::Px(7.));
+                node.row_gap = Val::Px(7.);
+                node.width = Val::Px((width * 0.28).clamp(167., 260.));
             }
             "ShopFooter" => node.display = Display::None,
             "ShopCloseButton" => {
@@ -1265,8 +1266,9 @@ fn adapt_phone_layout(
             }
             name if name.starts_with("ShopBuy-") => {
                 let (card_width, card_height) = metric::phone_shop_card(width);
-                node.width = Val::Px(card_width);
+                node.width = Val::Percent(card_width);
                 node.height = Val::Px(card_height);
+                node.min_height = node.height;
                 node.padding = UiRect::all(Val::Px(if width < 650.0 { 6.0 } else { 7.0 }));
                 node.row_gap = Val::Px(if width < 650.0 { 2.0 } else { 3.0 });
             }

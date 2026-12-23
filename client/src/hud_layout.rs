@@ -473,6 +473,7 @@ impl HudRegion {
 /// pixels: the window ÷ `UiScale` on desktop, `MobileControls` on phone).
 #[allow(clippy::type_complexity)]
 pub(crate) fn place_hud_regions(
+    screen: Option<Res<State<crate::frontend::AppScreen>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     mobile: Option<Res<MobileControls>>,
@@ -489,7 +490,21 @@ pub(crate) fn place_hud_regions(
         pad,
     );
     for (region, mut node, transform) in &mut nodes {
-        let rect = layout.region(*region);
+        let mut rect = layout.region(*region);
+        // All-chat remains available after a match. Its in-game anchor would
+        // cover the first team’s score on the receipt.
+        if matches!(region, HudRegion::SocialEntry)
+            && layout.form == Form::Phone
+            && screen
+                .as_ref()
+                .is_some_and(|s| *s.get() == crate::frontend::AppScreen::PostMatch)
+            && let Some(phone) = mobile.as_ref()
+        {
+            rect = Rect::from_corners(
+                Vec2::new(phone.safe.left + 14., phone.safe.top + 2.),
+                Vec2::new(phone.safe.left + 58., phone.safe.top + 46.),
+            );
+        }
         let anchor = region.anchor(layout.form);
         let (left, right, top, bottom, width, height, shift) = match anchor {
             Anchor::Box => (

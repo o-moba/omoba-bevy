@@ -100,7 +100,7 @@ fn drive(
         3 => controls.press("HeroSkill-0"),
         4 => capture("skill.png"),
         5 => controls.press("HeroSkill-0"),
-        6 => controls.press("FindMatchButton"),
+        6 => controls.press("SaveFavorite"),
         7 if card.main_class == HeroClass::Mage => controls.press("HomeEditFace"),
         8 => controls.press("FaceLoop-2"),
         9 if mage => capture("expression.png"),

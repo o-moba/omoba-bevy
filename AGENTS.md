@@ -23,3 +23,7 @@ Update the affected row when you add or rename a class, change kit behavior, or 
 ## GitHub releases
 
 Use the [release skill](.agents/skills/omoba-release/SKILL.md) for release preparation, tags, packages and publication. A successful build produces a draft. Verify the player guide, all four downloads, source record and checksums before publishing.
+
+## Player interface
+
+Use the [HTML-first UI skill](.agents/skills/omoba-ui-html-first/SKILL.md) for player interface work and to locate screens or controls. Start with **Screens** and **Flow map** in the [clickable mirror](prototypes/ui-mirror/README.md). Update and exercise the HTML route and its navigation before porting changes to Bevy. Keep the [worklist](prototypes/ui-mirror/TODO.md) current and verify the matching native state before recording parity. Keep private screenshots out of Git.

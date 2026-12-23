@@ -28,6 +28,7 @@
   "home.news.dismiss": "Dismiss",
   "home.quick_hint": "Quick match fills empty seats with bots.\nProgress in every match · rating in PvP.",
   "home.slogan": "Choose a hero. Make your mark.",
+  "home.button.appearance": "Appearance",
   "home.button.avatars": "Avatars",
   "home.button.history": "Match history",
   "home.button.party": "Party & friends",
@@ -52,5 +53,12 @@
   "home.ranked.locked": "Ranked · ?\n{played}/{total} games",
   "home.ranked.explain": "Ranked unlocks at {total} public matches. Finish Casual PvP or vs Bots online. Progress: {played}/{total}.",
   "home.ranked.wait": "Waiting for your profile. Try Ranked again in a moment.",
-  "home.ranked.between_seasons": "Ranked\nBetween seasons"
+  "home.ranked.between_seasons": "Ranked\nBetween seasons",
+  "home.modes.label": "{mode} · {context}",
+  "home.modes.title": "Game mode",
+  "home.modes.classic": "Local · 5v5",
+  "home.modes.bridge": "Local · 3v3",
+  "home.modes.online": "Online · 5v5",
+  "home.modes.local_hint": "Play on this device. No history or rank changes.",
+  "home.modes.coach": "Move with the left stick. Hold Attack to fight."
 }

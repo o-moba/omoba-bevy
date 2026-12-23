@@ -1,0 +1,71 @@
+{
+  "summaries": {
+    "warrior": "Hits hard up close and restores his own health.",
+    "mage": "Bursts down enemies from range and restores mana.",
+    "ranger": "Fires rapid shots from the edge of a fight.",
+    "cleric": "Heals wounded allies and shields the group",
+    "warden": "Clears jungle camps fast and earns extra gold.",
+    "dawnweaver": "Binds enemies, shields allies and fires a beam of light.",
+    "wildspark": "Switches weapons, sets traps and speeds up after takedowns.",
+    "cinderforge": "Forge defenses, raise terrain and lead the charge",
+    "edgeweaver": "Strike directional vitals and parry decisive blows",
+    "stormfist": "Energy fighter with linked dashes and a chain kick",
+    "veilstalker": "Hidden hunter with prepared curses and a retreating finisher",
+    "emberveil": "Returning orb, charm and a sequence of fiery dashes",
+    "orbitwright": "Control the battlefield through one persistent orb",
+    "riftshot": "Accurate shots, detonation marks and a blink",
+    "chainkeeper": "Hook enemies, rescue allies and collect souls",
+    "frostguard": "Protect allies and intercept incoming projectiles",
+    "adventurer": "Stuns an enemy and strikes from behind."
+  },
+  "looks": [
+    {
+      "slug": "agnes",
+      "name": "Agnes",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "anna",
+      "name": "Anna",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "megan-the-fox",
+      "name": "MeganTheFox",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "lady-koi",
+      "name": "LadyKoi",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "good-knight",
+      "name": "GoodKnight",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "crowley",
+      "name": "Crowley",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "cyberpal",
+      "name": "Cyberpal",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    },
+    {
+      "slug": "sport-mecha",
+      "name": "SportMecha",
+      "author": "Polygonal-Mind",
+      "license": "CC0"
+    }
+  ]
+}

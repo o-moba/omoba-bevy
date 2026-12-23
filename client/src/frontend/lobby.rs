@@ -724,7 +724,18 @@ fn spawn_nameplates(
                 } else {
                     220.0
                 };
-                let x = super::party_stage::slot_anchor(index, count).x;
+                let anchor = super::party_stage::slot_anchor(index, count).x;
+                let (x, width) = if phone && count >= 4 {
+                    let slot = (0..count)
+                        .filter(|&i| super::party_stage::slot_anchor(i, count).x < anchor)
+                        .count();
+                    (
+                        (slot as f32 + 0.5) / count as f32,
+                        (450. / count as f32 - 4.).min(106.),
+                    )
+                } else {
+                    (anchor, width)
+                };
                 row.spawn((
                     Node {
                         position_type: PositionType::Absolute,

@@ -856,7 +856,8 @@ fn phone_layout(
             position_type: PositionType::Absolute,
             left: Val::Px(left + margin),
             right: Val::Px(right + margin),
-            top: Val::Px(top + space::S8),
+            top: Val::Px(top + space::S4),
+            bottom: Val::Px(bottom + space::S8 + size::BUTTON_LG_HEIGHT.phone + 2.),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             ..default()
@@ -868,15 +869,18 @@ fn phone_layout(
             .spawn((
                 Node {
                     width: Val::Percent(100.0),
+                    min_height: Val::ZERO,
+                    overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     ..default()
                 },
+                crate::ui::ScrollArea::menu(32.),
                 Name::new("PostMatchBody"),
             ))
             .with_children(|body| parts.banner = spawn_body(body, model, form))
             .id();
-        parts.status = spawn_status_line(column, form, 0.0, 6.0);
+        parts.status = spawn_status_line(column, form, 0.0, 2.0);
     });
     root.spawn((
         Node {
@@ -935,7 +939,7 @@ fn spawn_banner(
 ) -> Entity {
     let (width, height) = match form {
         Form::Desktop => (640.0, 80.0),
-        Form::Phone => (420.0, 48.0),
+        Form::Phone => (420.0, 38.0),
     };
     let title_ink = if outcome == Outcome::Victory {
         color::TEXT_GOLD
@@ -1011,7 +1015,7 @@ fn spawn_summary(body: &mut ChildSpawnerCommands, summary: &str, form: Form) {
     }
     let (width, height, gap, role) = match form {
         Form::Desktop => (Val::Px(800.0), 28.0, space::S16, TextRole::Heading),
-        Form::Phone => (Val::Px(600.0), 20.0, 6.0, TextRole::Label),
+        Form::Phone => (Val::Px(600.0), 18.0, 2.0, TextRole::Label),
     };
     body.spawn((
         Node {
@@ -1521,7 +1525,7 @@ struct LevelFlash {
 
 fn spawn_progress(body: &mut ChildSpawnerCommands, progress: &Cell<ProgressModel>, form: Form) {
     let desktop = form == Form::Desktop;
-    let badge = if desktop { 48.0 } else { 32.0 };
+    let badge = if desktop { 48.0 } else { 26.0 };
     body.spawn((
         Node {
             width: if desktop {
@@ -1530,13 +1534,12 @@ fn spawn_progress(body: &mut ChildSpawnerCommands, progress: &Cell<ProgressModel
                 Val::Percent(100.0)
             },
             max_width: Val::Percent(100.0),
-            // The phone keeps both five-player tables above its fixed56px
-            // actions. A32px level disc plus padding/border needs42px.
-            height: Val::Px(if desktop { 72.0 } else { 42.0 }),
-            margin: UiRect::top(Val::Px(if desktop { space::S12 } else { space::S4 })),
+            // Reserve room for the receipt above the fixed phone actions.
+            height: Val::Px(if desktop { 72.0 } else { 34.0 }),
+            margin: UiRect::top(Val::Px(if desktop { space::S12 } else { 2. })),
             padding: UiRect::axes(
                 Val::Px(if desktop { space::S16 } else { space::S12 }),
-                Val::Px(if desktop { space::S12 } else { space::S4 }),
+                Val::Px(if desktop { space::S12 } else { 2. }),
             ),
             column_gap: Val::Px(space::S16),
             align_items: AlignItems::Center,
@@ -1681,6 +1684,7 @@ fn spawn_status_line(
                     Val::Percent(100.0)
                 },
                 height: Val::Px(20.0),
+                flex_shrink: 0.,
                 margin: UiRect::top(Val::Px(gap)),
                 column_gap: Val::Px(space::S8),
                 justify_content: JustifyContent::Center,
@@ -2505,6 +2509,12 @@ mod tests {
 
     #[test]
     fn phone_full_teams_and_totals_fit_above_result_actions() {
+        for size in [UVec2::new(791, 360), UVec2::new(852, 393)] {
+            assert_result_layout(size);
+        }
+    }
+
+    fn assert_result_layout(size: UVec2) {
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         let mut app = screen_app();
         app.add_plugins((
@@ -2523,7 +2533,7 @@ mod tests {
         .init_resource::<Assets<TextureAtlasLayout>>();
         let mut mobile = MobileControls::default();
         mobile.enabled = true;
-        mobile.viewport = Vec2::new(852.0, 393.0);
+        mobile.viewport = size.as_vec2();
         mobile.safe = crate::mobile_controls::MobileSafeInsets {
             left: 32.0,
             right: 32.0,
@@ -2533,14 +2543,14 @@ mod tests {
         app.insert_resource(mobile);
         let mut window = Window::default();
         window.resolution.set_scale_factor_override(Some(1.0));
-        window.resolution.set(852.0, 393.0);
+        window.resolution.set(size.x as f32, size.y as f32);
         app.world_mut().spawn((window, bevy::window::PrimaryWindow));
         app.world_mut().spawn((
             Camera2d,
             Camera {
                 computed: ComputedCameraValues {
                     target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(852, 393),
+                        physical_size: size,
                         scale_factor: 1.0,
                     }),
                     ..default()
@@ -2583,6 +2593,9 @@ mod tests {
             "{table:?} / {controls:?}"
         );
         let status = rect(&app, status);
+        let strip = named(&mut app, "PostMatchProgress").unwrap();
+        let xp = rect(&app, strip);
+        assert!(table.max.y <= xp.min.y && xp.max.y <= status.min.y);
         assert!(
             status.max.y <= controls.min.y,
             "status {status:?} must stay above actions {controls:?}; table {table:?}"

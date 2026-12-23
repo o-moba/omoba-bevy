@@ -93,6 +93,7 @@ impl Default for HelpAutoShowState {
 
 fn auto_show_help_on_first_match_start(
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
+    mobile: Option<Res<crate::mobile_controls::MobileControls>>,
     flow: Option<Res<crate::match_service::MatchServiceClient>>,
     mut toasts: Option<ResMut<Messages<crate::ui::widgets::surfaces::ToastRequest>>>,
     snapshot: Res<GameStateSnapshot>,
@@ -117,26 +118,28 @@ fn auto_show_help_on_first_match_start(
             .as_ref()
             .is_none_or(|session| session.join_confirmed());
     if running && !state.was_running && state.pending && !crate::sandbox::requested() {
-        if session.as_ref().is_some_and(|s| !s.is_offline())
-            || flow.as_ref().is_some_and(|flow| flow.allocation.is_some())
+        // The simulation is already running. Keep movement and abilities usable.
+        if tips.as_ref().is_none_or(|tips| tips.enabled)
+            && let Some(toasts) = toasts.as_mut()
         {
-            if tips.as_ref().is_none_or(|tips| tips.enabled)
-                && let Some(toasts) = toasts.as_mut()
-            {
-                toasts.write(crate::ui::widgets::surfaces::ToastRequest {
-                    kind: crate::ui::widgets::surfaces::ToastKind::Info,
-                    text: crate::i18n::tr("team.gallery.help").into(),
-                });
-            }
-        } else {
-            visible.0 = tips.as_ref().is_none_or(|tips| tips.enabled);
+            let live = session.as_ref().is_some_and(|s| !s.is_offline())
+                || flow.as_ref().is_some_and(|flow| flow.allocation.is_some());
+            let key = if !live && mobile.is_some_and(|controls| controls.enabled) {
+                "home.modes.coach"
+            } else {
+                "team.gallery.help"
+            };
+            toasts.write(crate::ui::widgets::surfaces::ToastRequest {
+                kind: crate::ui::widgets::surfaces::ToastKind::Coach,
+                text: crate::i18n::tr(key).into(),
+            });
         }
         state.pending = false;
     }
     state.was_running = running;
 }
 
-/// The player asked for the guide (first match, F1, a Help button).
+/// The player asked for the guide through F1 or a Help button.
 #[derive(Resource, Default)]
 pub struct HelpOverlayVisible(pub bool);
 
@@ -1205,14 +1208,29 @@ mod tests {
     }
 
     #[test]
-    fn first_match_help_button_dismisses_and_does_not_reopen_on_rematch() {
+    fn first_match_coaches_once_and_keeps_the_manual_guide_available() {
+        use crate::ui::widgets::surfaces::ToastRequest;
         let mut app = App::new();
+        let mut mobile = crate::mobile_controls::MobileControls::default();
+        mobile.enabled = true;
         app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(mobile)
+            .add_message::<ToastRequest>()
             .insert_resource(GameStateSnapshot {
                 state: GameState::Running,
                 ..default()
             })
             .add_plugins(HelpOverlayPlugin);
+        app.update();
+        assert!(!app.world().resource::<HelpOverlayVisible>().0);
+        let tips = app
+            .world_mut()
+            .resource_mut::<Messages<ToastRequest>>()
+            .drain()
+            .collect::<Vec<_>>();
+        assert_eq!(tips.len(), 1);
+        assert_eq!(tips[0].text, crate::i18n::tr("home.modes.coach"));
+        app.world_mut().resource_mut::<HelpOverlayVisible>().0 = true;
         app.update();
         assert!(app.world().resource::<HelpOverlayVisible>().0);
         let button = app
@@ -1237,6 +1255,7 @@ mod tests {
         app.world_mut().resource_mut::<GameStateSnapshot>().state = GameState::Running;
         app.update();
         assert!(!app.world().resource::<HelpOverlayVisible>().0);
+        assert!(app.world().resource::<Messages<ToastRequest>>().is_empty());
     }
 
     #[test]
@@ -1255,7 +1274,9 @@ mod tests {
         assert!(app.world().resource::<HelpAutoShowState>().pending);
         app.insert_resource(State::new(AppScreen::InMatch));
         app.update();
-        assert!(app.world().resource::<HelpOverlayVisible>().0);
+        assert!(!app.world().resource::<HelpOverlayVisible>().0);
+        assert!(!app.world().resource::<HelpAutoShowState>().pending);
+        app.world_mut().resource_mut::<HelpOverlayVisible>().0 = true;
         app.insert_resource(State::new(AppScreen::PostMatch));
         app.update();
         assert!(!app.world().resource::<HelpOverlayVisible>().0);
@@ -1337,6 +1358,7 @@ mod tests {
         ));
         app.finish();
         app.cleanup();
+        app.world_mut().resource_mut::<HelpOverlayVisible>().0 = true;
         app.update();
         for mut opening in app
             .world_mut()

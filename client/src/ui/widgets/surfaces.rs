@@ -550,6 +550,8 @@ pub(crate) fn reveal_tooltips(
 /// Toast kinds (`toast.md`): accent bar and icon colour.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ToastKind {
+    /// A transient tip belongs to the field. Never cover a modal with it.
+    Coach,
     Info,
     Success,
     Warning,
@@ -559,7 +561,7 @@ pub(crate) enum ToastKind {
 impl ToastKind {
     fn accent(self) -> Color {
         match self {
-            ToastKind::Info => color::STATE_INFO,
+            ToastKind::Info | ToastKind::Coach => color::STATE_INFO,
             ToastKind::Success => color::STATE_SUCCESS,
             ToastKind::Warning => color::STATE_WARNING,
             ToastKind::Danger => color::STATE_DANGER,
@@ -568,7 +570,7 @@ impl ToastKind {
 
     fn icon(self) -> Icon {
         match self {
-            ToastKind::Info => Icon::NavInfo,
+            ToastKind::Info | ToastKind::Coach => Icon::NavInfo,
             ToastKind::Success => Icon::NavCheck,
             ToastKind::Warning => Icon::NavAlertTriangle,
             ToastKind::Danger => Icon::NavWifiOff,
@@ -660,11 +662,14 @@ pub(crate) struct ToastRequest {
 #[derive(Component)]
 pub(crate) struct ToastStack;
 #[derive(Component, Default)]
-pub(crate) struct ToastAge(Duration);
+pub(crate) struct ToastAge(Duration, bool);
 
 /// Spawns requested toasts (newest at the bottom, oldest dropped past three)
 /// and runs their slide-in, hold and exit.
 pub(crate) fn run_toasts(
+    modals: Option<Res<crate::ui::ModalStack>>,
+    career: Option<Res<crate::career::CareerClient>>,
+    screen: Option<Res<State<crate::frontend::AppScreen>>>,
     mut commands: Commands,
     time: Res<Time>,
     form: Option<Res<theme::UiForm>>,
@@ -707,7 +712,10 @@ pub(crate) fn run_toasts(
         for request in fresh {
             commands.entity(stack).with_children(|stack| {
                 stack
-                    .spawn((toast_bundle(), ToastAge::default()))
+                    .spawn((
+                        toast_bundle(),
+                        ToastAge(Duration::ZERO, request.kind == ToastKind::Coach),
+                    ))
                     .with_children(|toast| toast_content(toast, request.kind, request.text));
             });
         }
@@ -716,6 +724,21 @@ pub(crate) fn run_toasts(
     let hold = motion::DURATION_TOAST_HOLD;
     let exit = motion::DURATION_TOAST_OUT;
     for (entity, mut age, mut node, mut visibility) in &mut toasts {
+        if age.1
+            && (career.as_ref().is_some_and(|career| {
+                career
+                    .view
+                    .match_vote
+                    .as_ref()
+                    .is_some_and(|v| v.active.is_some())
+            }) || modals.as_ref().is_some_and(|stack| stack.is_open())
+                || screen
+                    .as_ref()
+                    .is_some_and(|screen| *screen.get() != crate::frontend::AppScreen::InMatch))
+        {
+            commands.entity(entity).despawn();
+            continue;
+        }
         age.0 += time.delta();
         let offset = if age.0 < enter {
             let t = motion::EASING_ENTER.ease(age.0.as_secs_f32() / enter.as_secs_f32());

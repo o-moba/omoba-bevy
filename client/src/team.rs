@@ -53,6 +53,9 @@ enum HeroSelectAction {
     PracticeFilter(Option<Role>),
     PracticeSkin(i8),
     Inspect(usize),
+    ToggleOverview,
+    Page(i8),
+    SaveFavorite,
     Avatar(String),
     Sprite(String),
     LockIn(Team),
@@ -68,6 +71,7 @@ pub(crate) struct PracticePickerState {
     filter: Option<Role>,
     skin_index: usize,
     inspect: Option<usize>,
+    overview: bool,
     skins: Vec<&'static str>,
 }
 
@@ -513,14 +517,14 @@ fn setup_team_select_ui(
     let image = preview.image.clone();
     let compact = is_compact(&windows);
     if practice.active {
-        let labels = if practice.favorite.is_some() {
-            ("team.gallery.favorite", "team.gallery.save")
+        let mode = if practice.favorite.is_some() {
+            practice_picker::Mode::Favorite
         } else if session.is_aram() {
-            ("home.button.aram", "team.join.aram")
+            practice_picker::Mode::Shard
         } else if session.is_offline() {
-            ("team.practice.title", "team.join.practice")
+            practice_picker::Mode::Practice
         } else {
-            ("team.gallery.heroes", "team.join.find_match")
+            practice_picker::Mode::Join
         };
         practice_picker::spawn(
             &mut commands,
@@ -528,8 +532,8 @@ fn setup_team_select_ui(
             &thumbnails,
             image,
             compact,
-            labels,
-            card.as_ref().map(|c| c.main_class),
+            mode,
+            card.as_deref().map(|card| card.main_class),
         );
     } else {
         spawn_team_select_ui(
@@ -1600,6 +1604,7 @@ fn spawn_team_button(row: &mut ChildSpawnerCommands, team: Team, name: &str) {
 /// network send, so a lock-in's join leaves in the same frame.
 fn team_select_ui_system(
     mut card: Option<ResMut<crate::frontend::card::ProfileCard>>,
+    mut roster: Query<(&ComputedNode, &mut ScrollPosition), With<practice_picker::PracticeRoster>>,
     mut commands: Commands,
     client_session: Res<ClientSession>,
     mut selection: ResMut<TeamSelection>,
@@ -1644,11 +1649,38 @@ fn team_select_ui_system(
             HeroSelectAction::PracticeFilter(role) => {
                 if practice.active && practice.filter != *role {
                     practice.filter = *role;
+                    practice.inspect = None;
                 }
             }
             HeroSelectAction::Inspect(index) => {
                 if practice.active {
                     practice.inspect = (practice.inspect != Some(*index)).then_some(*index);
+                }
+            }
+            HeroSelectAction::ToggleOverview => {
+                practice.overview = !practice.overview;
+                practice.inspect = None;
+            }
+            HeroSelectAction::Page(direction) => {
+                if let Ok((node, mut scroll)) = roster.single_mut() {
+                    let page = node.size().y * node.inverse_scale_factor() + practice_picker::GAP;
+                    scroll.y = (scroll.y + page * f32::from(*direction))
+                        .clamp(0., crate::ui::scroll::max_offset(node));
+                }
+            }
+            HeroSelectAction::SaveFavorite => {
+                if let (Some(class), Some(card)) = (practice.favorite, card.as_mut()) {
+                    if class == card.main_class {
+                        return;
+                    }
+                    if card.save_favorite(class).is_ok() {
+                        if let Some(screen) = screen.as_deref_mut() {
+                            screen.set(AppScreen::Home);
+                        }
+                    } else if let Some(notice) = notice.as_deref_mut() {
+                        notice.0 = Some(tr("team.gallery.failure").into());
+                    }
+                    return;
                 }
             }
             HeroSelectAction::PracticeSkin(direction) => {
@@ -1674,17 +1706,8 @@ fn team_select_ui_system(
                 selection_changed |= update_sprite_selection(&mut selection, id);
             }
             HeroSelectAction::LockIn(team) => {
-                if let Some(class) = practice.favorite {
-                    if let Some(card) = card.as_mut() {
-                        if card.save_favorite(class).is_ok() {
-                            if let Some(screen) = screen.as_deref_mut() {
-                                screen.set(AppScreen::Home);
-                            }
-                        } else if let Some(notice) = notice.as_deref_mut() {
-                            notice.0 = Some(tr("team.gallery.failure").into());
-                        }
-                    }
-                    return;
+                if practice.favorite.is_some() {
+                    continue;
                 }
                 let sandbox = crate::sandbox::requested();
                 let offline = client_session.is_offline();

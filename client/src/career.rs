@@ -2358,8 +2358,15 @@ fn history_body(
             .spawn((
                 Node {
                     padding: UiRect::all(Val::Px(8.0)),
+                    border: UiRect::left(Val::Px(3.0)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..row_node()
                 },
+                BorderColor::all(match item.won {
+                    Some(true) => ui::JADE,
+                    Some(false) => ui::DANGER,
+                    None => ui::EDGE,
+                }),
                 BackgroundColor(ui::TILE),
                 Name::new(format!("CareerHistoryRow-{index}")),
             ))
@@ -2786,75 +2793,95 @@ fn render(
                     Name::new("CareerPanel"),
                 ))
                 .with_children(|panel| {
-                    panel.spawn(row_node()).with_children(|p| {
-                        if career.modal == CareerModal::SignIn {
-                            return;
-                        }
-                        for (title, action, name, selected) in [
-                            (
-                                "career.button.profile",
-                                Action::Profile,
-                                "CareerProfileTab",
-                                career.modal == CareerModal::Profile,
-                            ),
-                            (
-                                "career.button.history",
-                                Action::History,
-                                "CareerHistoryTab",
-                                career.modal == CareerModal::History,
-                            ),
-                            (
-                                "career.button.friends",
-                                Action::Friends,
-                                "CareerFriendsTab",
-                                matches!(
-                                    career.modal,
-                                    CareerModal::Friends | CareerModal::FriendProfile
-                                ),
-                            ),
-                        ] {
-                            let style = ButtonStyle {
-                                kind: ButtonKind::Tile,
-                                selected,
-                            };
-                            p.spawn((
-                                Button,
-                                style,
-                                UiAction(action),
-                                TestId::new(name),
+                    if career.modal != CareerModal::SignIn {
+                        panel
+                            .spawn((
                                 Node {
-                                    min_height: Val::Px(44.0),
-                                    padding: UiRect::axes(Val::Px(16.0), Val::Px(8.0)),
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::bottom(Val::Px(2.0)),
-                                    border_radius: BorderRadius::top(Val::Px(6.0)),
-                                    ..default()
+                                    width: Val::Percent(100.0),
+                                    column_gap: Val::Px(if phone { 4.0 } else { 8.0 }),
+                                    row_gap: Val::Px(4.0),
+                                    ..row_node()
                                 },
-                                BackgroundColor(style.idle_color()),
-                                BorderColor::all(if selected { ui::GOLD } else { ui::EDGE }),
+                                Name::new("CareerTabs"),
                             ))
                             .with_children(|p| {
-                                label(p, tr(title), 15.0, ui::IVORY, &label_name(name))
+                                for (title, action, name, selected) in [
+                                    (
+                                        "career.button.profile",
+                                        Action::Profile,
+                                        "CareerProfileTab",
+                                        career.modal == CareerModal::Profile,
+                                    ),
+                                    (
+                                        "career.button.history",
+                                        Action::History,
+                                        "CareerHistoryTab",
+                                        career.modal == CareerModal::History,
+                                    ),
+                                    (
+                                        "career.button.friends",
+                                        Action::Friends,
+                                        "CareerFriendsTab",
+                                        matches!(
+                                            career.modal,
+                                            CareerModal::Friends | CareerModal::FriendProfile
+                                        ),
+                                    ),
+                                ] {
+                                    let style = ButtonStyle {
+                                        kind: ButtonKind::Tile,
+                                        selected,
+                                    };
+                                    p.spawn((
+                                        Button,
+                                        style,
+                                        UiAction(action),
+                                        TestId::new(name),
+                                        Node {
+                                            min_height: Val::Px(44.0),
+                                            padding: UiRect::axes(
+                                                Val::Px(if phone { 10. } else { 16. }),
+                                                Val::Px(8.0),
+                                            ),
+                                            align_items: AlignItems::Center,
+                                            border: UiRect::bottom(Val::Px(2.0)),
+                                            border_radius: BorderRadius::top(Val::Px(6.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(style.idle_color()),
+                                        BorderColor::all(if selected {
+                                            ui::GOLD
+                                        } else {
+                                            ui::EDGE
+                                        }),
+                                    ))
+                                    .with_children(|p| {
+                                        label(p, tr(title), 15.0, ui::IVORY, &label_name(name))
+                                    });
+                                }
+                                if career.view.last_result.is_some() {
+                                    button(
+                                        p,
+                                        tr("career.button.last_match"),
+                                        Action::LastResult,
+                                        "CareerLastResultButton",
+                                    );
+                                }
+                                if career.modal == CareerModal::History {
+                                    button(
+                                        p,
+                                        tr("career.button.refresh"),
+                                        Action::Refresh,
+                                        "CareerHistoryRetry",
+                                    );
+                                }
+                                p.spawn(Node {
+                                    flex_grow: 1.0,
+                                    ..default()
+                                });
+                                button(p, tr("career.button.close"), Action::Close, "CareerClose");
                             });
-                        }
-                        if career.view.last_result.is_some() {
-                            button(
-                                p,
-                                tr("career.button.last_match"),
-                                Action::LastResult,
-                                "CareerLastResultButton",
-                            );
-                        }
-                        if career.modal == CareerModal::History {
-                            button(
-                                p,
-                                tr("career.button.refresh"),
-                                Action::Refresh,
-                                "CareerHistoryRetry",
-                            );
-                        }
-                        button(p, tr("career.button.close"), Action::Close, "CareerClose");
-                    });
+                    }
                     panel
                         .spawn((
                             Node {
