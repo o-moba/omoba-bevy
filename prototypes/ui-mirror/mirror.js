@@ -244,7 +244,10 @@ function navigate(id, fromHome = false, direct = false) {
     state.bag = [0];
     state.gold = 240 - catalog.items[0].cost;
   }
-  if (location.hash !== "#" + id) location.hash = id;
+  if (!replaying) {
+    currentFlow = null;
+    if (location.hash !== screenHash()) location.hash = screenHash();
+  }
   draw(true);
 }
 function draw(reveal = false) {
@@ -262,7 +265,7 @@ function draw(reveal = false) {
   if ($(".comms")) game.querySelector(".field-view").inert = true;
   if (state.notice)
     game.insertAdjacentHTML("beforeend", `<div class="toast" role="status">${esc(state.notice)}</div>`);
-  toolbar();
+  if (!replaying) toolbar();
   scale();
 }
 function toolbar() {
@@ -290,8 +293,9 @@ function toolbar() {
     b.setAttribute("aria-label", label);
   }
   $("#browse").innerHTML = icon("dense") + " Screens <b>" + ids.length + "</b>";
-  $("#caption").innerHTML =
-    `<span><b>${s.title}</b>　${hints[s.view] || "Interactive design example. Use the screen index or arrows to review adjacent states."}</span><div class="stepper">${hit("step/prev", "back", "Previous screen")}<span>${index + 1} / ${ids.length}</span>${hit("step/next", "next", "Next screen")}</div>`;
+  $("#caption").innerHTML = currentFlow
+    ? flowCaption()
+    : `<span><b>${s.title}</b>　${hints[s.view] || "Interactive design example. Use the screen index or arrows to review adjacent states."}</span><div class="stepper">${hit("step/prev", "back", "Previous screen")}<span>${index + 1} / ${ids.length}</span>${hit("step/next", "next", "Next screen")}</div>`;
   $("#mapping").innerHTML =
     `<span class="eyebrow">${s.group}　·　${s.kind === "Gap" ? "Native capture gap" : s.kind === "Mapped" ? "Capture mapped" : "Additional design"}</span><h2>${s.title} <code>#${key}</code></h2>`;
   $("#source-info").innerHTML =
@@ -331,49 +335,51 @@ function toolbar() {
   }
 }
 function inventory() {
-  const query = $("#query").value.trim().toLowerCase();
-  const filtered = ids.filter((id) => {
-    const s = screens[id];
-    return (
-      (scope === "All" || scope === s.kind) &&
-      [id, s.group, s.title, s.source, ...(s.bindings || []), ...Object.keys(s.controls || {})]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
-    );
-  });
+  const query = $("#query").value.trim().toLowerCase().replace(/^#/, "");
+  const showFlows = scope === "Flows";
+  $(".finder-top h2").textContent = showFlows ? "Flow map" : "Screen index";
+  $("#inventory").classList.toggle("flow-list", showFlows);
+  const filtered = ids.filter(
+    (id) => (scope === "All" || scope === screens[id].kind) && screenMatches(id, query),
+  );
   $("#types").innerHTML = Object.entries({
     All: "All",
     Mapped: "Mapped",
     Gap: "Gaps",
     Additional: "Additional",
+    Flows: "Flows",
   })
     .map(([k, v]) =>
       btn(
         "scope/" + k,
         v,
-        v + " " + ids.filter((id) => k === "All" || screens[id].kind === k).length,
+        v +
+          " " +
+          (k === "Flows"
+            ? Object.keys(flows).length
+            : ids.filter((id) => k === "All" || screens[id].kind === k).length),
         k === scope ? "active" : "",
       ),
     )
     .join("");
-  $("#inventory").innerHTML =
-    [...new Set(filtered.map((id) => screens[id].group))]
-      .map(
-        (g) =>
-          `<section><h3>${g}</h3><div>${filtered
-            .filter((id) => screens[id].group === g)
-            .map((id) =>
-              btn(
-                "open/" + id,
-                screens[id].title,
-                `<span>${screens[id].title}</span><code>#${id}</code>`,
-                id === state.page ? "active" : "",
-              ),
-            )
-            .join("")}</div></section>`,
-      )
-      .join("") || "<p>No matching screens. Try another name or category.</p>";
+  $("#inventory").innerHTML = showFlows
+    ? flowMap(query)
+    : [...new Set(filtered.map((id) => screens[id].group))]
+        .map(
+          (g) =>
+            `<section><h3>${g}</h3><div>${filtered
+              .filter((id) => screens[id].group === g)
+              .map((id) =>
+                btn(
+                  "open/" + id,
+                  screens[id].title,
+                  `<span>${screens[id].title}</span><code>#${id}</code>`,
+                  id === state.page ? "active" : "",
+                ),
+              )
+              .join("")}</div></section>`,
+        )
+        .join("") || "<p>No matching screens. Try another name or category.</p>";
 }
 function handleMirror(key, arg) {
   state.notice = "";
@@ -385,9 +391,13 @@ function handleMirror(key, arg) {
   else if (key === "reset") {
     state = initial();
     navigate("favorite", false, true);
-  } else if (key === "browse") {
+  } else if (key === "replay") {
+    const [name, number] = arg.split("@");
+    return replayFlow(name, Number(number));
+  } else if (key === "leaveFlow") leaveFlow();
+  else if (key === "browse" || key === "flowMap") {
     $("#query").value = "";
-    scope = "All";
+    scope = key === "flowMap" ? "Flows" : "All";
     inventory();
     $("#index").showModal();
     $("#query").focus();
@@ -499,15 +509,18 @@ $("#plan").innerHTML = notes
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || $("#index").open) return;
   if (comparison !== "design") act("compare/design");
+  else if (currentFlow && !document.body.classList.contains("expanded")) leaveFlow();
   else if (state.modal || state.skill !== null) act("hide");
   else if (document.body.classList.contains("expanded")) act("expand");
   else act("back");
 });
 function deepLink() {
   const id = location.hash.slice(1);
+  const path = /^flow\/([a-z0-9-]+)\/(\d+)$/.exec(id);
+  if (path && replayFlow(path[1], Number(path[2]))) return;
   navigate(Object.hasOwn(screens, id) ? id : "favorite", false, true);
 }
 window.addEventListener("hashchange", () => {
-  if (location.hash !== "#" + state.page) deepLink();
+  if (location.hash !== screenHash()) deepLink();
 });
 deepLink();

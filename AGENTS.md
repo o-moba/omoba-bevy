@@ -8,6 +8,4 @@ Update the affected row when you add or rename a class, change kit behavior, or 
 
 ## Player interface
 
-Start visual and interaction changes in the [HTML UI mirror](prototypes/ui-mirror/README.md). Update the affected route and [worklist](prototypes/ui-mirror/TODO.md) first, then bring the Bevy screen into line with the reviewed example. Preserve native behavior and safe areas. Compare the affected state at the same viewport and language and record remaining differences before closing its task.
-
-Keep `scripts/ui_screen_map.json`, the design routes and native control names aligned. Run `python3 prototypes/ui-mirror/sync.py` and the [focused checks](prototypes/ui-mirror/README.md#coverage-and-checks). Never commit private captures or use a mock as proof of native parity.
+Use the [HTML-first UI skill](.agents/skills/omoba-ui-html-first/SKILL.md) for player interface work and to locate screens or controls. Start with **Screens** and **Flow map** in the [clickable mirror](prototypes/ui-mirror/README.md). Update and exercise the HTML route and its navigation before porting changes to Bevy. Keep the [worklist](prototypes/ui-mirror/TODO.md) current and verify the matching native state before recording parity. Keep private screenshots out of Git.

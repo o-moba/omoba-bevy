@@ -464,7 +464,9 @@ document.addEventListener("click", (e) => {
   if (b && !b.disabled) {
     const focused = b.matches(":focus-visible"),
       action = b.dataset.do;
+    const fromGame = game.contains(b);
     act(action);
+    if (fromGame) leaveFlow();
     if (focused && action !== "browse")
       document.querySelector('[data-do="' + action + '"]')?.focus({ preventScroll: true });
   } else if (state.skill !== null && game.contains(e.target) && !e.target.closest(".skill-tip"))

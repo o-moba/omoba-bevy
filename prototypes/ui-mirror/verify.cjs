@@ -267,6 +267,38 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     assert.equal((await page.locator(".hero-link").innerText()).toLowerCase(), "ranger");
     await page.keyboard.press("Escape");
     await click("reset");
+    // Step links must reconstruct the path, including choices that change the Back destination.
+    await click("flowMap");
+    const paths = await page.evaluate(() =>
+      Object.entries(flows).map(([id, flow]) => [id, flow.steps.length]),
+    );
+    assert.equal(await page.locator("#inventory .journey").count(), paths.length);
+    await page.fill("#query", "PracticeRoster");
+    await page.locator('#inventory [data-do="replay/practice-score@4"]').click();
+    await visit("scoreboard");
+    assert.ok(page.url().endsWith("#flow/practice-score/4"));
+    await page.reload();
+    assert.equal(await page.locator(".local .player small").textContent(), "Mage");
+    await click("closeScore");
+    await visit("offline-practice");
+    await page.goBack();
+    await visit("scoreboard");
+    await page.locator('#caption [aria-label="Previous flow step"]').click();
+    await visit("offline-practice");
+    await page.locator('#caption [aria-label="Next flow step"]').click();
+    await visit("scoreboard");
+    await click("leaveFlow");
+    assert.ok(page.url().endsWith("#scoreboard"));
+    for (const [id, length] of paths) {
+      await page.evaluate(
+        ([id, length]) => {
+          if (!replayFlow(id, length) || !$("#caption .stepper"))
+            throw new Error(id + " is not playable");
+        },
+        [id, length],
+      );
+    }
+    await click("reset");
     const routes = await page.evaluate(() => Object.keys(screens));
     // Visit each route through the actual navigation, including native gaps.
     for (const id of routes) {
@@ -316,7 +348,9 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     await page.close();
     assert.deepEqual(errors, []);
     console.log(
-      routes.length +
+      paths.length +
+        " flows, " +
+        routes.length +
         " screens, source links, local comparison, tap, shop, chat, party, draft and both team sizes passed.",
     );
   } finally {
