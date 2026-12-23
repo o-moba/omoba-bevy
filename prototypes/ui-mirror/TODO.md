@@ -13,7 +13,7 @@ The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This p
 - [x] **06** Keep first-match tips nonblocking in local phone play. The full guide remains reachable.
 - [x] **07** Separate shop inventory from the product list. Keep damage numbers below the shop. Pin the exit and resume row. Keep the career shortcuts inside the menu.
 - [x] **08** Keep the active Settings tab visible. Scope camera reset and return to the originating menu.
-- [x] **09** Retain lane intent, full-width portrait rows, ready decisions, loading failure controls and long-name fallbacks. Tested with synthetic party and draft state.
+- [x] **09** Retain lane intent, full-width portrait rows, ready decisions, loading failure controls and long-name fallbacks. Measure both teams above the status strip through countdown and loading. The loopback client entered a practice match as Warden and returned as Cleric. Long names and ranked visuals used fixtures.
 - [x] **10** Pin the result actions, highlight history outcomes and account status, and identify locked aura previews. Results and account frames use sample data.
 - [x] **11** Protect modal order and legal text. Give voting actions their own row. Tested with unit checks and a simulated vote.
 - [x] **12** Keep Back outside the tools list. Add touch scrolling to Combat Test. Hide debug controls and block hotkeys under modals.
@@ -21,7 +21,8 @@ The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This p
 ## Outstanding acceptance
 
 - [ ] On a physical Android build, check the system gesture bar, safe areas, swipes, the final portrait, long names, the software keyboard and controller focus. Include Home with a real news banner, update and resume.
-- [ ] Confirm live invitation, readiness, a changed roster, delayed reconnect and saved versus pending results in a suitable test environment. Do not use the fixtures as evidence of a transaction.
+- [x] Check invitations, readiness, draft departure, replacement players, distinct picks and restart recovery in an isolated local lobby with test accounts. These protocol checks run separately from the Bevy client.
+- [ ] Confirm the corresponding player screens with a second device, including delayed reconnect and saved versus pending results. Check the real account flow in an authorized test environment.
 - [ ] Finish the workspace release checks, review packaging and approve the candidate before distribution. A prototype route alone cannot satisfy these checks.
 
 The sections below preserve the original design criteria and measurements for future regression checks.

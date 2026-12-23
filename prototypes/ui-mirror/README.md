@@ -74,6 +74,17 @@ The reference uses stills, a schematic battlefield, short copy and sample accoun
 
 The gallery shares one picker across favorites, local 5v5, Shard Causeway and standard direct 3D entry. The paired avatar library, sandbox and sprite picker keep their own controls. Home has one mode sheet. The client checks availability before Play and keeps mandatory updates, resume and party invitations ahead of ordinary actions.
 
+For a hands-on comparison, open the [phone canvas](index.html#home) and start a desktop debug client at the same logical size. This uses a separate local profile. It leaves input and screen transitions under your control. With no lobby at the loopback address, choose Offline practice on Home.
+
+```sh
+out="$(mktemp -d)"
+OMOBA_CLIENT_CONFIG_DIR="$out/config" GAME_SERVER_ADDR=127.0.0.1:49999 \
+OMOBA_LANGUAGE=en OMOBA_TOUCH_CONTROLS=1 OMOBA_QA_WIDTH=791 OMOBA_QA_HEIGHT=360 \
+cargo run --locked -p client
+```
+
+Both dimensions are optional as a pair. They set the initial window size only for the desktop debug client with the `qa` feature and touch preview enabled. The OS display scale remains in effect. The automated checks below use an independent offscreen surface.
+
 Run this from the repository root with a desktop client built with the default `qa` feature. The smoke test writes a favorite to its own temporary profile. Use a new directory on every run. The region fixture models a returning player. The client connects only to a loopback game address.
 
 ```sh
@@ -91,7 +102,11 @@ Repeat in a fresh directory with `OMOBA_GALLERY_SHARD=1`. The script uses node I
 
 For separate presentation fixtures keep the same viewport, language, isolated config and offscreen settings. Use a fresh directory per run. Replace the gallery flags with `OMOBA_SHELL_QA=1 OMOBA_READY_CHECK_QA=1` to inspect the ready prompt. For career panels replace `OMOBA_FRONTEND_QA_OUTPUT` with `OMOBA_CAREER_QA_OUTPUT` and omit gallery flags. For party, drafts, votes and results use the [fair play harness](../../client/src/qa/fair_play_qa.rs). Inspect the summary and the rendered frame. These fixtures cannot demonstrate live matchmaking, account writes or server timing.
 
-The 0.50.0 review maps 32 English Bevy frames to stable screen IDs in `sync.py`. Native captures are optional local inputs. A reviewed frame documents a particular state and size. Gesture insets, display cutouts, focus and thumb dragging still need device checks.
+For [draft](index.html#draft), [countdown](index.html#prematch-countdown), [loading](index.html#loading-teams) and [first match](index.html#in-match-first) use a local practice server. Start it with `SERVER_ADDR=127.0.0.1:45101 OMOBA_MATCH_MODE=practice` on an unused UDP port. Keep the isolated profile, offscreen target and fresh output folder from the gallery run above. Use `GAME_SERVER_ADDR=127.0.0.1:45101 OMOBA_FRONTEND_QA_FLOW=1 OMOBA_FRONTEND_QA_CLASS_DEFAULTS=1` in place of the gallery flags. Stop only the server you started after the run.
+
+The flow sends synthetic button presses to the client. It verifies the server's hero choice, leaves, then rejoins with another class. For a full phone match, check `qa-flow.json` for `fully_visible_phone_roster_rows` with [5, 5] at both countdown and loading. These counts come from the actual layout after the server snapshot. Review the two frames and check that the last row on each side stays above the status strip. Direct thumb input still requires device testing.
+
+The 0.50.0 review maps 37 English Bevy frames to stable screen IDs in `sync.py`. Native captures are optional local inputs. A reviewed frame documents a particular state and size. Gesture insets, display cutouts, focus and thumb dragging still need device checks.
 
 Attach `favorite.png` to [Favorite](index.html#favorite), `practice.png` to [Practice](index.html#offline-hero-picker) or [Shard](index.html#shard-picker) and `score.png` to [5v5](index.html#scoreboard) or [3v3](index.html#shard-score). For a portable export copy the files into a separate folder named by route, for example `scoreboard.png`. Short English descriptions are drafted in `copy.json`. Port changes that differ from the game catalogue into `team.gallery.summary.<id>` in the three client dictionaries.
 

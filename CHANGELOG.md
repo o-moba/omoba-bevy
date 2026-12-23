@@ -1419,6 +1419,8 @@ All notable changes are recorded here. The canonical version is
 
 - Fit portrait rows to the space available on short landscape screens and
   keep the last hero reachable. Match Score fits both five-player teams.
+- Keep both teams visible through countdown and loading on phones. The
+  match opens directly from the roster without flashing a connection screen.
 - First-match tips leave the field visible on phones. The complete guide
   remains available from the menu.
 - Reset camera settings separately from graphics and return to the menu

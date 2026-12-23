@@ -191,7 +191,7 @@ CONTROLS = [
         "DraftLock": '[data-do="go/draft-locked"]', "DraftCancel": ".frame > header .hit",
     }),
     ("searching searching-real", "frontend/searching", {"SearchingCancel": '.actions [data-do="go/home"]'}),
-    ("loading-teams party-stage-loading", "frontend/loading", {
+    ("loading-shell loading-failed", "frontend/loading", {
         "LoadingTipArea": ".loading-tip", "LoadingTipText": ".loading-tip span",
     }),
     ("home-help hud-help", "help_overlay", {"HelpDismissButton": ".actions .strong"}),
@@ -245,6 +245,11 @@ PARITY = {
     "career-friends-list": TOUCH_BUILD + "career-friends-list.png · Fixture with friends scrolled into view.",
     "career-friend-profile": TOUCH_BUILD + "career-friend-profile.png · Fixture with a sample friend profile.",
     "career-website": TOUCH_BUILD + "career-website.png · Fixture of the account link page. No sign-in attempted.",
+    "hero-select": TOUCH_BUILD + "hero-select.png · Loopback practice. Warden selected with the shipped appearance.",
+    "draft": TOUCH_BUILD + "draft.png · Loopback practice. Warden and Jungle selected before locking in.",
+    "prematch-countdown": TOUCH_BUILD + "prematch-countdown.png · Loopback practice. All ten players fit above the countdown status.",
+    "loading-teams": TOUCH_BUILD + "loading-teams.png · Loopback practice. Both fifth players remain above the readiness indicator.",
+    "in-match-first": TOUCH_BUILD + "in-match-first.png · Loopback practice. A short hint points to the controls guide in the game menu.",
 }
 
 

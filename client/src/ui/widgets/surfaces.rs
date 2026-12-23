@@ -595,23 +595,36 @@ pub(crate) fn toast_panel(
     text: impl UiLabel,
 ) -> Entity {
     parent
-        .spawn(toast_bundle())
-        .with_children(|toast| toast_content(toast, kind, text))
+        .spawn(toast_bundle(false))
+        .with_children(|toast| toast_content(toast, kind, text, false))
         .id()
 }
 
-fn toast_bundle() -> impl Bundle {
+fn toast_bundle(brief: bool) -> impl Bundle {
     (
         Node {
-            min_width: Val::Px(TOAST_MIN_W),
-            max_width: Val::Px(TOAST_MAX_W),
-            padding: UiRect::new(
-                Val::Px(space::S16 + TOAST_ACCENT),
-                Val::Px(space::S16),
-                Val::Px(space::S12),
-                Val::Px(space::S12),
-            ),
-            column_gap: Val::Px(space::S12),
+            // Keep first-match coaching between the phone menu and skills.
+            min_width: if brief {
+                Val::ZERO
+            } else {
+                Val::Px(TOAST_MIN_W)
+            },
+            max_width: if brief {
+                Val::Percent(46.)
+            } else {
+                Val::Px(TOAST_MAX_W)
+            },
+            padding: if brief {
+                UiRect::axes(Val::Px(space::S12), Val::Px(6.))
+            } else {
+                UiRect::new(
+                    Val::Px(space::S16 + TOAST_ACCENT),
+                    Val::Px(space::S16),
+                    Val::Px(space::S12),
+                    Val::Px(space::S12),
+                )
+            },
+            column_gap: Val::Px(if brief { space::S8 } else { space::S12 }),
             align_items: AlignItems::Center,
             border: UiRect::all(Val::Px(border::HAIRLINE)),
             border_radius: BorderRadius::all(Val::Px(radius::MD)),
@@ -624,7 +637,12 @@ fn toast_bundle() -> impl Bundle {
     )
 }
 
-fn toast_content(toast: &mut ChildSpawnerCommands, kind: ToastKind, text: impl UiLabel) {
+fn toast_content(
+    toast: &mut ChildSpawnerCommands,
+    kind: ToastKind,
+    text: impl UiLabel,
+    brief: bool,
+) {
     toast.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -640,7 +658,11 @@ fn toast_content(toast: &mut ChildSpawnerCommands, kind: ToastKind, text: impl U
     toast.spawn((
         text.into_text(),
         Name::new("UiToastText"),
-        theme::styled_text(TextStyle::keep_case(TextRole::Body)),
+        theme::styled_text(TextStyle::keep_case(if brief {
+            TextRole::Caption
+        } else {
+            TextRole::Body
+        })),
         TextColor(color::TEXT_PRIMARY),
         Node {
             max_width: Val::Px(
@@ -710,13 +732,14 @@ pub(crate) fn run_toasts(
             commands.entity(entity).despawn();
         }
         for request in fresh {
+            let brief = request.kind == ToastKind::Coach && form == Form::Phone;
             commands.entity(stack).with_children(|stack| {
                 stack
                     .spawn((
-                        toast_bundle(),
+                        toast_bundle(brief),
                         ToastAge(Duration::ZERO, request.kind == ToastKind::Coach),
                     ))
-                    .with_children(|toast| toast_content(toast, request.kind, request.text));
+                    .with_children(|toast| toast_content(toast, request.kind, request.text, brief));
             });
         }
     }

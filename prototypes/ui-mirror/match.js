@@ -118,20 +118,29 @@ function loading() {
   if (id === "loading-shell" || failed) {
     frame(
       "Entering the Verdant",
-      `<div class="center-stage">${badge("Battlefield")}<h2>${failed ? "Connection problem" : "Connecting…"}</h2>${progress(failed ? 26 : 58)}<p>${failed ? "A player could not load. Return to the draft or retry." : "Preparing built-in hero materials."}</p>${actions(link(failed ? "draft" : "home", "Cancel"), link(failed ? "loading-shell" : "loading-teams", failed ? "Retry" : "View teams", true))}</div>`,
+      `<div class="center-stage loading-shell"><h2>${failed ? "Connection problem" : "Connecting…"}</h2>${progress(failed ? 26 : 58)}<p>${failed ? "A player could not load. Return to the draft or retry." : "Preparing built-in hero materials."}</p><div class="loading-tip">${hit("tip/prev", "back", "Previous tip")}<span>${tips[state.tip]}</span>${hit("tip/next", "next", "Next tip")}</div>${actions(link(failed ? "draft" : "home", "Cancel"), link(failed ? "loading-shell" : "loading-teams", failed ? "Retry" : "View teams", true))}</div>`,
     );
     return;
   }
   const teams = [lineup(), match[1].map((row) => row[1])]
-    .map(
-      (team, i) =>
-        `<div class="roster-strip ${i ? "enemy" : ""}">${team.map((h, j) => `<div>${portrait(h, 43)}<b>${heroes[h].name}</b><small>${i ? match[1][j][0] : teammates[j]}</small></div>`).join("")}</div>`,
-    )
+    .map((team, side) => {
+      const seats = team.map((h, j) => {
+        const name = side ? match[1][j][0] : teammates[j];
+        const me = !side && j === 0;
+        const ready = countdown || j !== team.length - 1;
+        return `<div class="load-player ${me ? "mine" : ""}">
+          ${portrait(h, 30)}
+          <div><b>${name}${me ? " · You" : ""}</b><small>${heroes[h].name} · ${roles[heroes[h].role]}</small></div>
+          <span class="${ready ? "ready" : ""}">${ready ? "Ready" : "Loading"}</span>
+        </div>`;
+      });
+      return `<section class="load-side"><strong>${side ? "Opponents" : "Your team"} · ${team.length}</strong>${seats.join("")}</section>`;
+    })
     .join("");
   frame(
     countdown ? "Team ready" : "Entering the Verdant",
-    `<div class="loadout">${teams}<div class="loading-tip">${hit("tip/prev", "back", "Previous tip")}<span>${tips[state.tip]}</span>${hit("tip/next", "next", "Next tip")}${link(countdown ? (party ? "party-stage-loading" : "loading-teams") : "in-match-first", countdown ? "Start loading" : "Enter match", true)}</div></div>`,
-    (party ? "Party · " : "") + (countdown ? "Starts in 3s" : "8 / 10 ready · Loading models"),
+    `<div class="loadout"><div class="load-teams">${teams}</div><div class="loading-summary"><b>${countdown ? 10 : 8} / 10 players ready</b><span>${countdown ? "Your battlefield and heroes are ready." : "Loading hero models…"}</span>${link(countdown ? (party ? "party-stage-loading" : "loading-teams") : "in-match-first", countdown ? "Start loading" : "Enter match", true)}</div></div>`,
+    (party ? "Party · " : "") + (countdown ? "Starts in 3s" : "Waiting for all players"),
   );
 }
 const targets = {
@@ -209,7 +218,7 @@ function battle() {
  <div class="utility-casts">${actionButton("go/" + (id === "offline-target" ? "shop" : state.online ? "shop-away" : "offline-target"), id === "offline-target" ? "At base" : "Recall")}${hit("go/target-neutral", "target", "Neutral target")}${hit("go/hud-help", "info", "Controls guide")}</div>
  ${skills}${btn("go/target-hero", "Attack hero", icon("attack") + "ATK", "attack")}
  ${btn("go/target-structure", "Target structure", "Tower", "tower-btn")}${btn("go/target-minion", "Target minion", "Minion", "minion-btn")}
- ${first ? '<div class="objective">Destroy the enemy base</div>' : ""}
+ ${first ? '<div class="objective practice-coach">Game menu · Controls guide</div>' : ""}
  ${id === "offline-practice" ? '<div class="objective practice-coach">Move with the left stick · Hold Attack to fight</div>' : ""}
  ${id === "skill-description" ? `<aside class="skill-card"><header><h3>${h.skills[skill][0]}</h3>${hit("go/" + state.hud, "x", "Close ability")}</header><p>${h.skills[skill][1]}</p></aside>` : ""}
  </div>`;

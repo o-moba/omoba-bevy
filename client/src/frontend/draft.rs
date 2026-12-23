@@ -763,37 +763,44 @@ pub(super) fn avatar_name(slug: Option<&str>) -> String {
     crate::passport::avatar_display_name(slug)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum LoadingRow {
+    Desktop,
+    Phone,
+    Short,
+}
+
 pub(super) fn roster_row(
     parent: &mut ChildSpawnerCommands,
     player: &DraftPlayer,
     your_id: u64,
     thumbnails: &AvatarThumbnails,
     assets: &AssetServer,
-    loading: bool,
-    compact: bool,
+    size: LoadingRow,
 ) {
     let mine = player.player_id == your_id;
+    let compact = size != LoadingRow::Desktop;
+    let (minimum, portrait_size, name_size, class_size) = match size {
+        LoadingRow::Desktop => (72., 40., 13., 12.),
+        LoadingRow::Phone => (34., 30., 13., 12.),
+        LoadingRow::Short => (28., 24., 11., 10.),
+    };
     parent
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                min_height: Val::Px(if compact && loading {
-                    40.
-                } else if compact {
-                    44.0
-                } else {
-                    72.0
-                }),
-                flex_shrink: 0.0,
+                // The two phone columns share their measured vertical space.
+                // Only a genuinely shorter screen falls back to scrolling.
+                min_height: Val::Px(minimum),
+                flex_basis: if compact { Val::Px(40.) } else { Val::Auto },
+                flex_shrink: if compact { 1. } else { 0. },
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(if compact && loading {
-                    1.
-                } else if compact {
-                    3.0
+                padding: if compact {
+                    UiRect::horizontal(Val::Px(4.))
                 } else {
-                    6.0
-                })),
+                    UiRect::all(Val::Px(6.))
+                },
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
@@ -833,8 +840,8 @@ pub(super) fn roster_row(
                 row.spawn((
                     ImageNode::new(image),
                     Node {
-                        width: Val::Px(if compact { 34. } else { 40. }),
-                        height: Val::Px(if compact { 34. } else { 40. }),
+                        width: Val::Px(portrait_size),
+                        height: Val::Px(portrait_size),
                         flex_shrink: 0.0,
                         ..default()
                     },
@@ -845,7 +852,7 @@ pub(super) fn roster_row(
                 flex_grow: 1.0,
                 min_width: Val::Px(0.0),
                 overflow: Overflow::clip(),
-                row_gap: Val::Px(2.0),
+                row_gap: Val::Px(if compact { 0. } else { 2. }),
                 ..default()
             })
             .with_children(|text| {
@@ -860,7 +867,7 @@ pub(super) fn roster_row(
                     }
                 );
                 text.spawn((
-                    widgets::label(&identity, 13.0, theme::IVORY),
+                    widgets::label(&identity, name_size, theme::IVORY),
                     widgets::FittedLabel,
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
                 ));
@@ -873,7 +880,7 @@ pub(super) fn roster_row(
                                 ("role", &data::role(player.role)),
                             ],
                         ),
-                        12.0,
+                        class_size,
                         theme::GOLD,
                     ),
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
@@ -888,19 +895,13 @@ pub(super) fn roster_row(
                 ));
             });
             row.spawn(widgets::label(
-                if loading {
-                    if player.loaded {
-                        tr("draft.roster.ready")
-                    } else {
-                        tr("draft.roster.loading")
-                    }
-                } else if player.locked {
-                    tr("draft.roster.locked")
+                if player.loaded {
+                    tr("draft.roster.ready")
                 } else {
-                    tr("draft.roster.picking")
+                    tr("draft.roster.loading")
                 },
                 10.0,
-                if player.loaded || (!loading && player.locked) {
+                if player.loaded {
                     crate::ui::theme::JADE
                 } else {
                     theme::MUTED

@@ -338,6 +338,7 @@ input {
 .lock-row,
 .compose,
 .loading-tip,
+.loading-summary,
 .product,
 .mate {
   display: flex;
@@ -532,7 +533,7 @@ input {
 .metric small,
 .member small,
 .mates small,
-.roster-strip small,
+.load-player small,
 .product small {
   display: block;
   color: var(--secondary);
@@ -813,7 +814,6 @@ input {
   min-height: 0;
 }
 .seats,
-.roster-strip,
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -949,25 +949,74 @@ input {
   height: 100%;
   gap: 10px;
 }
-.roster-strip {
+.load-teams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.load-side {
+  display: grid;
+  grid-template-rows: 18px repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  min-height: 0;
+}
+.load-side > strong {
+  color: var(--gold);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.load-player {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid #31564f;
+  background: #071e1ce8;
+  font-size: 13px;
+  line-height: 1.15;
+}
+.load-player.mine {
+  background: #145045;
+  border-color: var(--gold);
+}
+.load-player small,
+.load-player b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.load-player small {
+  font-size: 12px;
+  color: var(--gold);
+}
+.load-player > span:last-child {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: #b7c9c4;
+}
+.load-player > span.ready {
+  color: var(--jade);
+}
+.center-stage.loading-shell {
+  max-width: 530px;
+  gap: 9px;
+}
+.loading-summary b {
+  padding-left: 8px;
+  color: var(--gold);
+}
+.loading-summary span {
+  color: var(--jade);
   flex: 1;
 }
-.roster-strip > div {
-  text-align: center;
-  background: linear-gradient(#124137f2, #051a19dd);
-  border-radius: 5px;
-  border-top: 1px solid var(--jade);
-  padding: 6px;
-}
-.roster-strip b {
-  display: block;
-  font-size: 12px;
-}
-.roster-strip.enemy > div {
-  border-color: #80a4cc;
-  background: linear-gradient(#1c3c57ef, #071521df);
-}
+.loading-summary,
 .loading-tip {
+  flex-shrink: 0;
   background: #061513d9;
   border-radius: 5px;
 }
@@ -1561,7 +1610,16 @@ input {
 }
 
 /* A short first-match hint leaves controls and the arena available. */
-.practice-coach { pointer-events: none; width: max-content; max-width: 49%; padding: 6px 12px; font-size: 12px; text-align: center; }
+.practice-coach {
+  top: 52px;
+  pointer-events: none;
+  width: max-content;
+  max-width: 46%;
+  padding: 6px 12px;
+  border-left: 3px solid var(--jade);
+  font-size: 12px;
+  text-align: center;
+}
 
 .match-history > :nth-child(odd) {
   border-left: 3px solid #58dfb2;

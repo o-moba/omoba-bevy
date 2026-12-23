@@ -124,14 +124,24 @@ fn auto_show_help_on_first_match_start(
         {
             let live = session.as_ref().is_some_and(|s| !s.is_offline())
                 || flow.as_ref().is_some_and(|flow| flow.allocation.is_some());
-            let key = if !live && mobile.is_some_and(|controls| controls.enabled) {
-                "home.modes.coach"
+            let text = if mobile.is_some_and(|controls| controls.enabled) {
+                if live {
+                    crate::i18n::trf(
+                        "team.gallery.guide_path",
+                        &[
+                            ("menu", &crate::i18n::tr("pause.title")),
+                            ("guide", &crate::i18n::tr("pause.button.help")),
+                        ],
+                    )
+                } else {
+                    crate::i18n::tr("home.modes.coach").to_owned()
+                }
             } else {
-                "team.gallery.help"
+                crate::i18n::tr("team.gallery.help").to_owned()
             };
             toasts.write(crate::ui::widgets::surfaces::ToastRequest {
                 kind: crate::ui::widgets::surfaces::ToastKind::Coach,
-                text: crate::i18n::tr(key).into(),
+                text,
             });
         }
         state.pending = false;

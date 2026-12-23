@@ -244,8 +244,19 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     await click("go/party-stage-draft");
     await click("inspect/mage");
     await click("go/draft-locked");
-    await click("go/party-stage-countdown");
-    await click("go/party-stage-loading");
+    for (const phase of ["party-stage-countdown", "party-stage-loading"]) {
+      await click("go/" + phase);
+      const visible = await page.evaluate(() => {
+        const bottom = document.querySelector(".loading-summary").getBoundingClientRect().top;
+        return [...document.querySelectorAll(".load-side")].map(side =>
+          [...side.querySelectorAll(".load-player")].filter(player => {
+            const r = player.getBoundingClientRect();
+            return r.height > 0 && r.bottom <= bottom && player.scrollHeight <= player.clientHeight + 1;
+          }).length
+        );
+      });
+      assert.deepEqual(visible, [5, 5], phase);
+    }
     await click("go/in-match-first");
     await click("go/chat");
     await page.fill("#chat", "<image>");
@@ -278,6 +289,15 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     assert.ok(await page.locator("#baseline").isVisible());
     await click("clear");
     assert.ok(await page.locator("#baseline").isHidden());
+    await page.goto(pathToFileURL(resolve(file)).href + "#loading-shell");
+    await page.locator('[data-do="tip/next"]').waitFor({ state: "visible" });
+    await visit("loading-shell");
+    const tip = page.locator(".loading-tip span");
+    const firstTip = await tip.textContent();
+    await click("tip/next");
+    assert.notEqual(await tip.textContent(), firstTip);
+    await click("tip/prev");
+    assert.equal(await tip.textContent(), firstTip);
     await click("reset");
     await click("expand");
     await page.locator('button[data-do="hero/ranger"]').tap();

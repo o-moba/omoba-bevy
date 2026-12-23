@@ -58,9 +58,17 @@ impl Plugin for FrontendFlowQaPlugin {
             verify_class_defaults: std::env::var("OMOBA_FRONTEND_QA_CLASS_DEFAULTS").as_deref()
                 == Ok("1"),
             verified_class_avatars: Vec::new(),
+            measured_loading_rows: [None; 2],
         })
         .insert_resource(bevy::winit::WinitSettings::continuous())
-        .add_systems(Update, drive_flow);
+        .add_systems(Update, drive_flow)
+        .add_systems(
+            PostUpdate,
+            (observe_phone_roster, capture_loading)
+                .chain()
+                .after(bevy::ui::UiSystems::Layout)
+                .after(bevy::transform::TransformSystems::Propagate),
+        );
     }
 }
 
@@ -100,6 +108,7 @@ struct FlowQa {
     finished: bool,
     verify_class_defaults: bool,
     verified_class_avatars: Vec<(&'static str, &'static str)>,
+    measured_loading_rows: [Option<[usize; 2]>; 2],
 }
 
 impl FlowQa {
@@ -153,6 +162,10 @@ impl FlowQa {
             "rejoined_after_leave": self.rejoined_after_leave,
             "verified_class_avatars": self.verified_class_avatars,
             "coordinated_peer_run": std::env::var("OMOBA_FRONTEND_QA_PEER").as_deref() == Ok("1"),
+            "fully_visible_phone_roster_rows": {
+                "countdown": self.measured_loading_rows[0],
+                "loading": self.measured_loading_rows[1],
+            },
             "prematch_captures": (["04-team-draft.png", "05-team-countdown.png", "06-team-loading.png"].map(|name| serde_json::json!({"file":name,"exists":self.directory.join(name).is_file()}))),
             "in_match_capture": passed.then(|| "07-in-match.png".to_owned()),
             "manual_input_verified": false,
@@ -168,6 +181,142 @@ impl FlowQa {
             exit.write(AppExit::error());
         }
     }
+}
+
+// Sample each phase once, after the UI has consumed the same network snapshot.
+// Disk writes are asynchronous, so testing for a file on every Update would
+// issue multiple captures and let a later frame overwrite the roster.
+fn capture_loading(
+    mut commands: Commands,
+    qa: Res<FlowQa>,
+    screen: Res<State<AppScreen>>,
+    snapshot: Res<crate::net::GameStateSnapshot>,
+    surface: Option<Res<super::offscreen::Surface>>,
+    mut issued: Local<[bool; 2]>,
+) {
+    if qa.finished
+        || *screen.get() != AppScreen::Loading
+        || !matches!(qa.step, FlowStep::AwaitMatch | FlowStep::AwaitSecondMatch)
+    {
+        return;
+    }
+    use shared::prematch::PrematchPhase;
+    let (index, file) = match snapshot.prematch.as_ref().map(|p| p.phase) {
+        Some(PrematchPhase::Countdown) => (0, "05-team-countdown.png"),
+        Some(PrematchPhase::Loading) => (1, "06-team-loading.png"),
+        _ => return,
+    };
+    if !issued[index] {
+        issued[index] = true;
+        let target = surface.as_ref().map(|s| &s.image);
+        commands
+            .spawn(super::offscreen::screenshot(target))
+            .observe(save_to_disk(qa.directory.join(file)));
+    }
+}
+
+// A completed match still passes when the final players are clipped. Check the
+// rendered row rectangles against their scrolling parent and the status strip.
+fn observe_phone_roster(
+    mut qa: ResMut<FlowQa>,
+    screen: Res<State<AppScreen>>,
+    snapshot: Res<crate::net::GameStateSnapshot>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    nodes: Query<(&Name, &ComputedNode, &UiGlobalTransform, Option<&Children>)>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if qa.finished || *screen.get() != AppScreen::Loading {
+        return;
+    }
+    let Some(prematch) = snapshot.prematch.as_ref() else {
+        return;
+    };
+    use shared::prematch::PrematchPhase;
+    let phase = match prematch.phase {
+        PrematchPhase::Countdown => 0,
+        PrematchPhase::Loading => 1,
+        PrematchPhase::Draft => return,
+    };
+    if !windows.single().is_ok_and(|w| w.height() < 500.) || prematch.players.is_empty() {
+        return;
+    }
+    let Some(me) = prematch
+        .players
+        .iter()
+        .find(|p| p.player_id == snapshot.your_id)
+    else {
+        return;
+    };
+    let allies = prematch
+        .players
+        .iter()
+        .filter(|p| p.team == me.team)
+        .count();
+    let expected = [allies, prematch.players.len() - allies];
+    let bounds = |node: &ComputedNode, pos: &UiGlobalTransform| {
+        Rect::from_center_size(pos.translation, node.size())
+    };
+    let find = |key: &str| nodes.iter().find(|(name, _, _, _)| name.as_str() == key);
+    let Some((_, footer, transform, _)) = find("LoadingFooter") else {
+        qa.finish("failed", Some("Missing loading status strip"), &mut exit);
+        return;
+    };
+    let footer_top = bounds(footer, transform).min.y;
+    let mut counts = [0; 2];
+    for (index, name) in ["LoadingAllies", "LoadingOpponents"].iter().enumerate() {
+        if expected[index] == 0 {
+            continue;
+        }
+        let Some((_, panel, pos, Some(children))) = find(name) else {
+            qa.finish("failed", Some(&format!("Missing {name} rows")), &mut exit);
+            return;
+        };
+        let area = bounds(panel, pos);
+        let mut edge = area.min.y;
+        let mut slots = Vec::new();
+        for child in children.iter() {
+            let Ok((name, node, pos, _)) = nodes.get(child) else {
+                continue;
+            };
+            if name.as_str().starts_with("DraftPlayer-") {
+                slots.push(bounds(node, pos));
+            }
+        }
+        // Very short windows intentionally retain the scrollable fallback.
+        let count = slots.len();
+        if count != expected[index] {
+            qa.finish(
+                "failed",
+                Some(&format!(
+                    "{name} has {count} rows, expected {}",
+                    expected[index]
+                )),
+                &mut exit,
+            );
+            return;
+        }
+        if area.height() * panel.inverse_scale_factor() + 1. < (30 * count - 2) as f32 {
+            return;
+        }
+        for row in slots {
+            if row.height() <= 0.
+                || row.min.y < edge - 1.
+                || row.max.y > footer_top + 1.
+                || !area.inflate(1.).contains(row.min)
+                || !area.inflate(1.).contains(row.max)
+            {
+                qa.finish(
+                    "failed",
+                    Some(&format!("Clipped {name} row {row:?}, previous edge {edge}, panel {area:?}, footer {footer_top}")),
+                    &mut exit,
+                );
+                return;
+            }
+            edge = row.max.y;
+            counts[index] += 1;
+        }
+    }
+    qa.measured_loading_rows[phase] = Some(counts);
 }
 
 /// Presses the button with this name, if it is on screen.
@@ -258,19 +407,6 @@ fn drive_flow(
             }
         } else {
             *draft_since = None;
-        }
-        if current == AppScreen::Loading {
-            if let Some(prematch) = snapshot.prematch.as_ref() {
-                let filename = match prematch.phase {
-                    shared::prematch::PrematchPhase::Countdown => "05-team-countdown.png",
-                    shared::prematch::PrematchPhase::Loading => "06-team-loading.png",
-                    _ => "04-team-draft.png",
-                };
-                let path = qa.directory.join(filename);
-                if !path.exists() {
-                    commands.spawn(screenshot()).observe(save_to_disk(path));
-                }
-            }
         }
     }
     match qa.step {
@@ -486,6 +622,7 @@ mod tests {
             finished: false,
             verify_class_defaults: false,
             verified_class_avatars: Vec::new(),
+            measured_loading_rows: [None; 2],
         };
         qa.record(AppScreen::Home);
         qa.record(AppScreen::Home);
