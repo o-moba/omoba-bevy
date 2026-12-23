@@ -182,6 +182,8 @@ function navigate(id, fromHome = false, direct = false) {
   });
   comparison = "design";
   if (id === "mode-select") state.modal = "modes";
+  if (id === "connection-states") state.mode = "practice";
+  if (id === "update-required") state.mode = "casual";
   if (id === "favorite")
     state.pick = fromHome ? state.favorite : state.favorite === "warrior" ? "mage" : state.favorite;
   else if (pickerIds.includes(id)) {

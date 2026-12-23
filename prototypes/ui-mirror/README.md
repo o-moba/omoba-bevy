@@ -25,6 +25,8 @@ python3 prototypes/ui-mirror/sync.py --find PracticeRoster
 | [Practice](index.html#offline-hero-picker) | Switch to the overview, select the last hero, press the side Play button | All 17 portraits fit in the overview. The labelled layout shows eight complete cards. |
 | [Appearance](index.html#collection) | Try the portrait, hero, Studio, weapon and face tabs | A profile portrait never changes the playable class. |
 | [Home](index.html#home) | Choose a mode above Play, or open the profile, party, help and menu | Shard Causeway uses the full hero roster for a 3v3 match. Ranked leads to a draft with taken choices. |
+| [Invitation](index.html#flow/invite-accept/1) | Accept the invitation and continue to the draft | The invitation sits above a two-column navigation grid. The four shortcuts remain usable. |
+| [Required update](index.html#flow/required-update-practice/1) | Choose Offline practice, select a hero and play | The online queue is unavailable. Local play remains accessible beside the update prompt. |
 | [Party](index.html#party-stage-three) | Fill the party, enter the draft, lock, advance the countdown and load | The mock advances on tap so each intermediate state can be inspected. |
 | [Match](index.html#offline-practice) | Tap the ribbon, skills, shop, chat and menu | Compare [5v5](index.html#scoreboard) and [3v3](index.html#shard-score). Inspect gold without hiding the last row. |
 | [History](index.html#career-history) | Open a match, inspect both teams and return to profile | A result does not require a live account. |
@@ -51,6 +53,8 @@ python3 scripts/capture_ui_audit.py --check
 python3 prototypes/ui-mirror/sync.py
 python3 scripts/test_ui_mirror.py
 ```
+
+The browser verifier measures Home with each notice visible. Run `cargo test -p client phone_notices` for the matching native layout checks at 791 × 360. The tests replace and dismiss notices in the same Bevy app to check the return to the standard menu.
 
 Edit [flows.json](flows.json) when a navigation path changes. Keep the flow ID stable. The first step contains only its entry route. Each subsequent step starts with the expected route followed by the `data-do` actions to reach that state from the previous step. For instance, `["scoreboard", "go/scoreboard"]` opens the score, and `["offline-practice", "closeScore"]` checks its return path. The same route may occur more than once. Use one-based `labels` to name meaningful changes within it. Refresh the generated browser data after edits.
 

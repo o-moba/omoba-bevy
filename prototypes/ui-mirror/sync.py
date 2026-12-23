@@ -166,6 +166,28 @@ CONTROLS = [
         "HomeHistory": '[data-do="go/career-history"]', "HomeParty": '[data-do="go/party-lobby"]',
         "HomeSettings": '[data-do="go/game-menu"]',
     }),
+    ("lobby-news update-available update-required connection-states invitation protection-prompt resume-match",
+     "frontend/home", {
+        "HomeNavigation": ".side nav", "HomeFavorite": ".hero-link", "HomePlayColumn": ".play",
+    }),
+    ("lobby-news", "frontend/home/announcements", {
+        "HomeNews": ".home-notice", "HomeDismissNews": ".home-notice button",
+    }),
+    ("invitation", "frontend/home", {
+        "HomePartyInvite": ".home-notice", "HomeAcceptInvite": ".home-notice .strong",
+        "HomeDeclineInvite": '.home-notice [data-do="go/home"]',
+    }),
+    ("update-available", "frontend/home", {
+        "HomeUpdateGet": ".home-notice .strong", "HomeUpdateLater": '.home-notice [data-do="go/home"]',
+    }),
+    ("update-required", "frontend/home", {
+        "HomeUpdateRequired": ".home-notice", "HomeUpdate": ".play .primary",
+    }),
+    ("protection-prompt", "frontend/home", {
+        "HomeProtect": ".home-notice .strong", "HomeProtectLater": '.home-notice [data-do="go/home"]',
+    }),
+    ("connection-states", "frontend/home", {"HomeDirectoryRetry": ".home-notice button"}),
+    ("resume-match", "frontend/home", {"HomePlay": ".play .primary"}),
     ("mode-select", "frontend/home", {
         "HomeModeClose": '.mode-list [data-do="hide"]',
         "HomeOfflinePractice": '[data-do="mode/practice"]',

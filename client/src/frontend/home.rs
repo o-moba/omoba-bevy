@@ -1212,7 +1212,7 @@ fn spawn_home(
                     if let Some((latest, link)) = &required {
                         spawn_update_required(column, latest.as_deref(), *link, false, unit);
                     } else {
-                        spawn_compatibility_detail(column, &session, false, unit);
+                        spawn_compatibility_detail(column, &session, false, platform.is_mobile(), fit);
                     }
                 }
             });
@@ -1454,7 +1454,7 @@ fn spawn_home(
                     if let Some((latest, link)) = &required {
                         spawn_update_required(notice, latest.as_deref(), *link, true, unit);
                     } else {
-                        spawn_compatibility_detail(notice, &session, true, unit);
+                        spawn_compatibility_detail(notice, &session, true, platform.is_mobile(), fit);
                     }
                 });
             } else if let Some((party_id, from)) = &party_line.invite {
@@ -2329,19 +2329,20 @@ fn spawn_compatibility_detail(
     parent: &mut ChildSpawnerCommands,
     session: &ClientSession,
     phone: bool,
-    unit: f32,
+    mobile: bool,
+    fit: f32,
 ) {
     parent.spawn((
         widgets::label(
             crate::net::link_status(session)
                 .detail()
                 .unwrap_or_default(),
-            if phone { 12.0 * unit } else { 13.0 },
+            if phone { 12.0 } else { 13.0 },
             color::TEXT_DANGER,
         ),
         Node {
             width: Val::Percent(100.0),
-            padding: UiRect::all(Val::Px(if phone { 8.0 } else { 4.0 } * unit)),
+            padding: UiRect::all(Val::Px(if phone { 8.0 } else { 4.0 })),
             ..default()
         },
         BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
@@ -2352,7 +2353,11 @@ fn spawn_compatibility_detail(
             parent,
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Px(if phone { 44.0 * unit } else { 36.0 }),
+                height: Val::Px(home_control_size(
+                    if phone { 44.0 } else { 36.0 },
+                    mobile,
+                    fit,
+                )),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 ..default()
@@ -2499,6 +2504,9 @@ fn spawn_choice_banner(
                 });
         });
 }
+
+#[cfg(test)]
+mod phone_notices;
 
 #[cfg(test)]
 mod tests {
@@ -3298,7 +3306,7 @@ mod tests {
 
     /// The Home app the LR-14 tests build: the screen, its actions and its
     /// rebuild, with the update state `update`.
-    fn update_home(update: crate::update::ClientUpdate, session: ClientSession) -> App {
+    pub(super) fn update_home(update: crate::update::ClientUpdate, session: ClientSession) -> App {
         use crate::i18n::I18nPlugin;
         use crate::ui::test_id::harness;
         let mut app = harness::kit_app();

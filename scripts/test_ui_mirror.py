@@ -23,6 +23,21 @@ class UiMirrorTest(unittest.TestCase):
         self.assertIn("closeScore / #offline-practice", result.stdout)
         self.assertNotIn("#shard-score", result.stdout)
 
+    def test_home_notices_connect_to_native_controls_and_replay_paths(self):
+        for route, control, flow, action in [
+            ("invitation", "HomeAcceptInvite", "invite-accept", "go/party-stage-three"),
+            ("update-required", "HomeUpdate", "required-update-practice", "mode/practice"),
+        ]:
+            with self.subTest(route=route):
+                result = subprocess.run(
+                    [sys.executable, str(MIRROR / "sync.py"), "--find", f"#{route}"],
+                    check=True, capture_output=True, text=True,
+                )
+                self.assertIn("HomeNavigation", result.stdout)
+                self.assertIn(control, result.stdout)
+                self.assertIn(f"#flow/{flow}/1", result.stdout)
+                self.assertIn(action, result.stdout)
+
     def test_offline_review_contains_all_local_files(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "review.html"

@@ -83,53 +83,60 @@ function start() {
   game.innerHTML = '<div class="scene vista"><div class="art"></div></div>';
   message(...details[id], null);
 }
+function homeNotice(id) {
+  const slots = {
+    "lobby-news": [
+      "News",
+      "Regional maintenance is scheduled after the current round.",
+      link("home", "Dismiss"),
+    ],
+    invitation: [
+      "Zephyr invites you to a party",
+      "",
+      link("party-stage-three", "Accept", true) + link("home", "Decline"),
+    ],
+    "update-available": [
+      "Update available · v0.51.0",
+      "",
+      actionButton("note/Store destination preview", "Download", true) + link("home", "Later"),
+    ],
+    "protection-prompt": [
+      "Save a recovery code to protect your progress.",
+      "",
+      link("career-protect", "Protect", true) + link("home", "Not now"),
+    ],
+    "update-required": ["Update required", "Choose a local mode to practise offline, or update to play online.", ""],
+    "connection-states": ["Connection lost", "You can still play offline.", link("home", "Retry")],
+  };
+  const play = game.querySelector(".play");
+  if (id === "resume-match") {
+    play.innerHTML = btn("go/reconnect", "Resume match", icon("play") + "Resume match", "primary");
+    return;
+  }
+  const [title, detail, controls] = slots[id];
+  const scene = game.querySelector(".home");
+  scene.classList.add("has-notice");
+  scene.insertAdjacentHTML("beforeend", `<aside class="home-notice">
+    <strong>${title}</strong>${detail ? `<span>${detail}</span>` : ""}
+    ${controls ? actions(controls) : ""}
+  </aside>`);
+  if (id === "update-required")
+    play.querySelector(".primary").outerHTML = btn(
+      "note/Store destination preview", "Download update", "Download update", "primary",
+    );
+}
 function notice() {
   const id = state.page;
   const inMatch = ["reconnect", "sculpture", "vote-remake", "vote-surrender"].includes(id);
   if (inMatch) battle();
   else home();
+  if (!inMatch && id !== "server-entry") return homeNotice(id);
   const vote = id === "vote-remake";
   const details = {
-    "lobby-news": [
-      "Arena news",
-      "New events and maintenance notices appear here for the selected region.",
-      link("home", "Dismiss", true),
-    ],
-    "connection-states": [
-      "Connection lost",
-      "Your profile is safe on this device. Retry the connection or play a local practice match.",
-      link("offline-home", "Play offline") + link("home", "Reconnect", true),
-    ],
-    "resume-match": [
-      "Match in progress",
-      "Your team is still in the arena. Resume the match or wait for it to finish.",
-      link("home", "Wait here") + link("reconnect", "Resume match", true),
-    ],
-    "update-available": [
-      "Update available",
-      "A newer version is available. You can finish this session first.",
-      link("home", "Later") + actionButton("note/Store destination preview", "Download update", true),
-    ],
-    "update-required": [
-      "Update required",
-      "Online play needs the latest client. You can still use the local practice roster.",
-      link("offline-home", "Offline practice") +
-        actionButton("note/Store destination preview", "Download update", true),
-    ],
     "server-entry": [
       "Server address",
       '<label>Server<input class="field" type="text" autocomplete="off" value="localhost" aria-label="Example server"></label>',
       link("home", "Cancel") + link("home", "Use preview", true),
-    ],
-    invitation: [
-      "Party invitation",
-      "Zephyr invites you to play. Two seats are taken.",
-      link("home", "Decline") + link("party-stage-three", "Accept", true),
-    ],
-    "protection-prompt": [
-      "Keep your progress",
-      "Protect this profile before reinstalling or changing devices.",
-      link("home", "Not now") + link("career-protect", "Protect", true),
     ],
     reconnect: [
       "Reconnecting…",

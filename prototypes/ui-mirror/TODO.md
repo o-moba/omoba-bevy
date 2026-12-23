@@ -9,7 +9,7 @@ The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This p
 - [x] **01** Share measured portrait layout across Heroes and Avatars. Eight labelled portraits fit. Overview fits 17. Filtered and partial rows span the roster.
 - [x] **02** Show two team columns, five or three rows each. Open Info and return to the field.
 - [x] **03–04** Share the live stage, four skills, role filters, overview and compact favorite control. Cancel leaves the saved choice alone. Saving preserves custom profile art.
-- [x] **05** Place four navigation actions on the left, hero actions below the model, mode and Play at the right. Test the visible labels, painted hit areas, mode sheet and collection.
+- [x] **05** Place four navigation actions on the left, hero actions below the model, mode and Play at the right. Test the visible labels, painted hit areas, mode sheet and collection. Keep all four shortcuts usable when an invitation, update, recovery prompt, maintenance message or news appears. Check Retry after scaling and enter practice during a required update.
 - [x] **06** Keep first-match tips nonblocking in local phone play. The full guide remains reachable.
 - [x] **07** Separate shop inventory from the product list. Keep damage numbers below the shop. Pin the exit and resume row. Keep the career shortcuts inside the menu.
 - [x] **08** Keep the active Settings tab visible. Scope camera reset and return to the originating menu.
@@ -39,7 +39,7 @@ The sections below preserve the original design criteria and measurements for fu
 | 01 | [Practice roster](index.html#offline-hero-picker) · [Appearance](index.html#collection) | `PracticeRoster` · `CollectionGrid` |
 | 02 | [5v5](index.html#scoreboard) · [3v3](index.html#shard-score) · [Phone overlay](index.html#phone-target-scoreboard) | `ScoreboardGreenRows` · `ScoreboardBlueRows` · `ScoreboardCloseButton` |
 | 03–04 | [Favorite](index.html#favorite) · [Join](index.html#hero-select) | `PracticeStage` · `PracticePreview` · `FindMatchButton` |
-| 05 | [Home](index.html#home) · [Card](index.html#profile-card) · [Face](index.html#face) · [Weapons](index.html#weapons) | `HomePlay` · `HomeCollection` · `AvatarDetailPanel` |
+| 05 | [Home](index.html#home) · [Updates](index.html#flow/required-update-practice/1) · [Invitation](index.html#flow/invite-accept/1) · [Card](index.html#profile-card) · [Face](index.html#face) · [Weapons](index.html#weapons) | `HomePlay` · `HomeCollection` · `AvatarDetailPanel` |
 | 06–07 | [Guide](index.html#hud-help) · [HUD](index.html#offline-practice) · [Shop](index.html#shop) | `HelpDismissButton` · `MatchScoreButton` · `GoldShopButton` |
 
 ## P0 · Geometry and legibility · 1–2 developer days

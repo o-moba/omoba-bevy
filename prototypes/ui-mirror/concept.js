@@ -307,7 +307,7 @@ function home() {
     <img class="main-hero" src="${assets["m_" + id]}" alt="${h.name}">
     ${btn("myHeroes", "Change favorite hero", icon("star", true) + h.name + icon("next"), "hero-link")}
     ${btn("go/face","Edit face",icon("face"),"home-face")}
-    <div class="utility"><i></i> ${state.page.startsWith("offline-") ? "Offline" : "Online"} ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/game-menu", "menu", "Game menu")}</div>
+    <div class="utility"><i></i> ${state.page.startsWith("offline-") || state.page === "connection-states" ? "Offline" : state.page === "update-required" ? "Update" : "Online"} ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/game-menu", "menu", "Game menu")}</div>
     ${state.page === "gamepad" ? '<div class="pad-hint">Ⓐ Select　Ⓑ Back　Ⓨ Heroes</div>' : ""}
     ${state.page === "offline-return-home" ? '<div class="pad-hint">Practice ended · Left the arena</div>' : ""}
     <section class="play">
@@ -346,6 +346,9 @@ const info = {
     "Gold earned this round, excluding starting gold. Clear one lane to unlock the enemy base.",
   ],
 };
+function restrictedMode(id) {
+  return ["update-required", "connection-states"].includes(state.page) && !["practice", "shard"].includes(id);
+}
 function overlay() {
   const modesList = state.modal === "modes";
   const [heading, body] = modesList
@@ -358,7 +361,7 @@ function overlay() {
               name,
               `<strong>${name}</strong><span>${note}</span>${id === state.mode ? icon("check") : ""}`,
               "option",
-              "",
+              restrictedMode(id) ? "disabled" : "",
             ),
           )
           .join(""),
@@ -425,6 +428,9 @@ function act(action) {
     return draw();
   }
   if (key === "mode") {
+    if (restrictedMode(arg)) return;
+    if (state.page === "update-required")
+      return navigate(arg === "shard" ? "shard-picker" : "offline-hero-picker", true);
     state.mode = arg;
     state.modal = null;
     if (state.page === "mode-select") return navigate("home");

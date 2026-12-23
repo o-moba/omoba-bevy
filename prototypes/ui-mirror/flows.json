@@ -32,6 +32,22 @@
       ["home", "profile"]
     ]
   },
+  "invite-accept": {
+    "title": "Accept a party invitation from Home",
+    "steps": [
+      ["invitation"],
+      ["party-stage-three", "go/party-stage-three"],
+      ["party-stage-draft", "go/party-stage-draft"]
+    ]
+  },
+  "required-update-practice": {
+    "title": "Play offline while an update is required",
+    "steps": [
+      ["update-required"],
+      ["offline-hero-picker", "modal/modes", "mode/practice"],
+      ["offline-practice", "confirm"]
+    ]
+  },
   "practice-score": {
     "title": "Practice and check both teams",
     "steps": [

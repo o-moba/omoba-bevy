@@ -177,6 +177,31 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
       ok($(".home-build"), "build label missing after closing modes");
       act("go/career-history");
       ok(!$(".home-build"), "Home label visible through History");
+      for (const route of ["invitation", "lobby-news", "update-available", "update-required", "protection-prompt", "connection-states"]) {
+        act("open/" + route);
+        ok(!$(".veil"), route + " must keep Home interactive");
+        const banner = rect(".home-notice");
+        ok(banner.top >= rect(".identity").bottom && banner.bottom <= rect(".side nav").top, route + " banner overlaps");
+        const buttons = [...document.querySelectorAll(".home button")];
+        ok(document.querySelectorAll(".side nav button").length === 4, route + " missing link");
+        for (const [i, el] of buttons.entries()) {
+          const r = rect(el);
+          ok(inside(el, "#game") && size(el).every(v => v >= 43.9), route + " small or clipped " + el.ariaLabel);
+          ok(el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1, route + " clipped " + el.ariaLabel);
+          for (const other of buttons.slice(0, i)) {
+            const o = rect(other);
+            ok(r.left >= o.right || o.left >= r.right || r.top >= o.bottom || o.top >= r.bottom,
+              route + " overlaps " + other.ariaLabel);
+          }
+        }
+      }
+      act("open/resume-match");
+      ok(!$(".mode") && !!$('.play [data-do="go/reconnect"]'), "Resume must replace the mode and Play");
+      act("open/update-required");
+      act("modal/modes");
+      ok(document.querySelectorAll(".mode-list .option:disabled").length === 3, "Online modes available during mandatory update");
+      act("mode/practice");
+      ok(state.page === "offline-hero-picker", "Local play blocked by update");
       act("open/collection");
       cards();
       ok(tiles() === 8, "all eight portraits must fit");
