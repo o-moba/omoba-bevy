@@ -27,6 +27,7 @@ impl Gesture {
                 if self.tap.is_some_and(|(point, time)| {
                     now - time < 0.4 && point.distance(position) < 30.0
                 }) {
+                    preview.inspected = true;
                     preview.greet((now * 1_000_000.0) as u64);
                     self.tap = None;
                 } else {
@@ -90,6 +91,7 @@ pub(super) fn interact(
                         gesture.dragged |= start.distance(event.position) >= 10.0;
                         preview.yaw += (event.position.x - previous.x) * 0.012;
                         preview.auto_spin = false;
+                        preview.inspected |= gesture.dragged;
                         gesture.held = Some((Some(id), start, event.position, began));
                     }
                 }
@@ -115,6 +117,7 @@ pub(super) fn interact(
                     gesture.dragged |= start.distance(position) >= 10.0;
                     preview.yaw += (position.x - previous.x) * 0.012;
                     preview.auto_spin = false;
+                    preview.inspected |= gesture.dragged;
                     gesture.held = Some((None, start, position, began));
                 }
             }

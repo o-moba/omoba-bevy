@@ -23,7 +23,7 @@ pub(crate) mod plate {
     pub const BUFF_CHIPS: Vec2 = Vec2::new(344.0, 52.0);
     pub const BRUSH_CHIP: Vec2 = Vec2::new(144.0, 24.0);
     pub const SCORE_STRIP_DESKTOP: Vec2 = Vec2::new(176.0, 40.0);
-    pub const SCORE_STRIP_PHONE: Vec2 = Vec2::new(160.0, 24.0);
+    pub const SCORE_STRIP_PHONE: Vec2 = Vec2::new(160.0, 34.0);
     pub const FEEDBACK_DESKTOP: Vec2 = Vec2::new(344.0, 52.0);
     pub const FEEDBACK_PHONE: Vec2 = Vec2::new(220.0, 40.0);
     pub const UPGRADE_CHIP: Vec2 = Vec2::new(148.0, 24.0);
@@ -805,7 +805,7 @@ mod tests {
         assert!(menu.min.x >= layout.minimap.max.x);
         assert!(chat.min.x > layout.quick_buy.max.x);
         assert!(menu.min.y >= layout.allies.max.y);
-        assert_eq!(layout.score_strip.height(), 24.0);
+        assert_eq!(layout.score_strip.height(), plate::SCORE_STRIP_PHONE.y);
         assert_eq!(layout.region(HudRegion::ScoreStrip).height(), 44.0);
         assert!(layout.score_strip.min.x > mobile.viewport.x * 0.65);
         for target in layout.enemy_portrait_slots() {
@@ -987,7 +987,7 @@ mod tests {
         assert_eq!(at(l.target_frame), (350.0, 4.0, 144.0, 40.0));
         assert_eq!(at(l.brush_chip), (350.0, 92.0, 144.0, 24.0));
         assert_eq!(at(l.action_feedback), (312.0, 120.0, 220.0, 40.0));
-        assert_eq!(at(l.score_strip), (627.0, 4.0, 160.0, 24.0));
+        assert_eq!(at(l.score_strip), (581.0, 4.0, 206.0, 34.0));
         assert_eq!(at(l.icon_buttons), (181.0, 88.0, 88.0, 44.0));
         assert_eq!(at(l.skill_card), (282.0, 64.0, 280.0, 148.0));
         // Quick-buy ends above the protected passage (y 242), also at the

@@ -42,7 +42,11 @@ fn drive(
     mut qa: ResMut<GalleryQa>,
     mut commands: Commands,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut touch: MessageWriter<TouchInput>,
+    (mut touch, mut presses, platform): (
+        MessageWriter<TouchInput>,
+        crate::qa::TestIdPresses,
+        Res<crate::ui::UiPlatform>,
+    ),
     card: Res<ProfileCard>,
     screen: Res<State<AppScreen>>,
     surface: Option<Res<offscreen::Surface>>,
@@ -54,7 +58,10 @@ fn drive(
     pause: Res<crate::pause_menu::PauseMenuState>,
     tab: Res<crate::pause_menu::SelectedSettingsTab>,
     nodes: Query<(crate::qa::QaName, &ComputedNode, &UiGlobalTransform)>,
-    labels: Query<(&Name, &Text)>,
+    (labels, player): (
+        Query<(&Name, &Text)>,
+        Query<Entity, With<crate::player::Player>>,
+    ),
 ) {
     if qa.start.elapsed() > Duration::from_secs(120) {
         error!(
@@ -88,6 +95,7 @@ fn drive(
     // Hit the painted center on two different frames. A synthetic action by ID
     // would also fire for a clipped tile or a button behind another control.
     let frame = qa.frames;
+    let adaptive = std::env::var("OMOBA_GALLERY_ART").as_deref() == Ok("1");
     let mut tap = |wanted: &str| {
         let Ok((window, win)) = windows.single() else {
             return false;
@@ -103,6 +111,10 @@ fn drive(
             win.size().cmpge(position).all() && position.cmpge(Vec2::ZERO).all(),
             "Offscreen target {wanted}"
         );
+        // A desktop uses the standard QA action dispatcher after the same bounds check.
+        if !platform.is_mobile() {
+            return presses.press(wanted);
+        }
         let down = frame == 9;
         touch.write(TouchInput {
             window,
@@ -117,6 +129,18 @@ fn drive(
         });
         !down
     };
+    // Show a live lane in the art comparison. Only the isolated offline
+    // session receives a regular click-to-move destination.
+    if adaptive
+        && step == 35
+        && frame == 9
+        && !score.open
+        && let Ok(hero) = player.single()
+    {
+        commands
+            .entity(hero)
+            .insert(crate::player::MovementTarget { target: Vec3::ZERO });
+    }
     let mut capture = |tag: &str| {
         let path = qa.directory.join(format!("{tag}.png"));
         if qa.frames >= 36 && !qa.requested {
@@ -127,6 +151,14 @@ fn drive(
                     && (id.as_str().starts_with("ClassButton-")
                         || id.as_str().starts_with("Practice")
                         || id.as_str().starts_with("Home")
+                        || matches!(
+                            id.as_str(),
+                            "PhoneScoreRibbon"
+                                | "MatchScoreStrip"
+                                | "MatchClockText"
+                                | "MatchKdaText"
+                                | "MatchScoreButton"
+                        )
                         || id.as_str().starts_with("Scoreboard")
                         || id.as_str().starts_with("Shop")
                         || id.as_str() == "CareerEntryActions"
@@ -237,6 +269,13 @@ fn drive(
                     occupied.push((id, r));
                 }
             }
+            if tag == "field" && platform.is_mobile() {
+                let ribbon = bounds("PhoneScoreRibbon");
+                assert!(contains(bounds("MatchScoreStrip"), ribbon));
+                for part in ["MatchClockText", "MatchKdaText"] {
+                    assert!(contains(ribbon, bounds(part)));
+                }
+            }
             if tag == "shop" {
                 assert!(bounds("ShopCards").max.x <= bounds("ShopEquipment").min.x);
                 assert!(contains(bounds("ShopPanel"), bounds("ShopInventory")));
@@ -262,7 +301,7 @@ fn drive(
                     back.height() >= 43. && back.min.y >= bounds("PauseMenuPracticeSection").max.y
                 );
             }
-            if tag == "score" {
+            if matches!(tag, "score" | "info") {
                 assert!(
                     !nodes
                         .iter()
@@ -272,6 +311,10 @@ fn drive(
                 assert!(contains(bounds("ScoreboardRoot"), panel));
                 for id in ["ScoreboardGreenRows", "ScoreboardBlueRows"] {
                     let rows = bounds(id);
+                    if tag == "info" {
+                        let note = bounds("ScoreboardDetail");
+                        assert!(contains(panel, note) && note.max.y <= rows.min.y);
+                    }
                     assert!(contains(panel, rows));
                     assert_eq!(
                         boxes
@@ -296,6 +339,7 @@ fn drive(
         2 => capture("saved"),
         3 => tap("ClassButton-mage"),
         4 => capture("favorite"),
+        5..=17 if adaptive => true,
         5 => tap("HeroSkill-0"),
         6 => capture("ability"),
         7 => tap("PracticeRole-Support"),
@@ -314,6 +358,7 @@ fn drive(
         }
         18 => tap("ClassButton-mage"),
         19 => tap("SaveFavorite"),
+        20..=25 if adaptive && *screen.get() == AppScreen::Home => true,
         20 if *screen.get() == AppScreen::Home && card.main_class == HeroClass::Mage => {
             tap("HomeCollection")
         }
@@ -342,7 +387,17 @@ fn drive(
         32 => tap("ScoreboardInfoButton"),
         33 => capture("info"),
         34 => tap("ScoreboardCloseButton"),
-        35 if !score.open => capture("field"),
+        // Use match time so device frame rate does not determine the location.
+        35 if !score.open
+            && (!adaptive
+                || game
+                    .scoreboard
+                    .as_ref()
+                    .is_some_and(|b| b.elapsed_secs >= 19)) =>
+        {
+            capture("field")
+        }
+        36..=50 if adaptive => true,
         36 => tap("GoldShopButton"),
         37 if shop.open => capture("shop"),
         38 => tap("ShopCloseButton"),

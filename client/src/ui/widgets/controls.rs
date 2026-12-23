@@ -156,24 +156,40 @@ pub(crate) fn compact_hud_icon_button<T: UiActionT>(
     ));
     button.insert(BackgroundColor(Color::NONE));
     button.with_children(|target| {
-        target
-            .spawn((
-                Node {
-                    width: Val::Px(24.0),
-                    height: Val::Px(24.0),
-                    flex_shrink: 0.0,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                BackgroundColor(theme::perceptual(color::SURFACE_GLASS)),
-                BorderColor::all(color::GOLD_600),
-                Pickable::IGNORE,
-                Name::new("CompactHudIconFace"),
-            ))
-            .with_child(icon_node(icon, 14.0, color::TEXT_GOLD));
+        use crate::ui::terrace::{self, Glyph, PAPER};
+        match icon {
+            Icon::NavMenu | Icon::NavSettings => terrace::disc(target, Glyph::Menu, 34., PAPER),
+            Icon::NavSmile => terrace::disc(target, Glyph::Face, 34., PAPER),
+            Icon::NavMessageCircle => {
+                target.spawn((
+                    Node {
+                        width: Val::Px(35.),
+                        height: Val::Px(35.),
+                        ..default()
+                    },
+                    terrace::Art::combat(5),
+                    Pickable::IGNORE,
+                ));
+            }
+            _ => {
+                target
+                    .spawn((
+                        Node {
+                            width: Val::Px(34.),
+                            height: Val::Px(34.),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.)),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(terrace::INK),
+                        BorderColor::all(terrace::GOLD),
+                        Pickable::IGNORE,
+                    ))
+                    .with_child(icon_node(icon, 17., PAPER));
+            }
+        }
     });
     button.id()
 }
@@ -1272,7 +1288,7 @@ mod tests {
         let face_node = app.world().get::<Node>(face).unwrap();
         assert_eq!(
             (face_node.width, face_node.height),
-            (Val::Px(24.0), Val::Px(24.0))
+            (Val::Px(34.0), Val::Px(34.0))
         );
         app.world_mut()
             .write_message(crate::ui::SyntheticPress(button));

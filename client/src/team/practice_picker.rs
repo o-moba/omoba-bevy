@@ -2,18 +2,19 @@
 // i18n-strict
 
 use super::{
-    AvatarThumbnails, HeroSelectAction, HeroSelectBackButton, HeroSelectNotice,
-    PracticePickerState, Team, TeamSelectRoot, TeamSelection, class_keys,
+    HeroSelectAction, HeroSelectBackButton, HeroSelectNotice, PracticePickerState, Team,
+    TeamSelectRoot, TeamSelection, class_keys,
 };
 use bevy::{prelude::*, text::LineBreak, window::PrimaryWindow};
 use shared::{HeroClass, prematch::Role};
 
 use crate::frontend::AppScreen;
 use crate::frontend::preview::{InteractivePreview, MousePreviewOnly};
+use crate::frontend::stage_art;
 use crate::i18n::{Locale, Localized, data, locale_changed, tr};
 use crate::mobile_controls::MobileControls;
-use crate::ui::kit_assets::{CoverImage, Icon};
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::kit_assets::Icon;
+use crate::ui::terrace::{self, Art, GOLD, Glyph, INK, MINT, PAPER};
 use crate::ui::theme::{self, ButtonKind, Form, TextStyle};
 use crate::ui::tokens::TextRole;
 use crate::ui::widgets::{self, ButtonStyle, KitParts, KitSkin};
@@ -37,7 +38,7 @@ pub(super) enum Mode {
 impl Mode {
     fn title(self) -> &'static str {
         match self {
-            Self::Favorite => "team.gallery.favorite",
+            Self::Favorite => "team.gallery.heroes",
             Self::Practice => "team.practice.title",
             Self::Shard => "home.button.aram",
             Self::Join => "team.title",
@@ -64,7 +65,7 @@ pub(super) struct PracticeSkinControl;
 #[derive(Component)]
 pub(crate) struct PracticePreview;
 #[derive(Component)]
-pub(super) struct CaptionOf(HeroClass);
+pub(super) struct PortraitOf(HeroClass);
 #[derive(Component)]
 pub(super) struct SkillSlot(usize);
 
@@ -85,6 +86,7 @@ pub(super) enum Part {
     Backdrop,
     Stage,
     Preview,
+    Illustration,
     Skills,
     SkinRow,
     Details,
@@ -105,6 +107,7 @@ struct PracticeLayout {
     padding: UiRect,
     stage_width: f32,
     preview_height: f32,
+    art_height: f32,
     height: f32,
     scene: Vec2,
     offset: Vec2,
@@ -137,17 +140,14 @@ impl PracticeLayout {
         let preview_height = ((height - 56.) / 0.87)
             .min((stage_width - HIT - 4.) / PREVIEW_ASPECT)
             .max(1.);
-        // The painted platform sits at (640, 500) on the 1280 x 720 stage.
-        // Align it to the shared camera's ground plane, even with a notch.
         let ground = top + height
             - 52.
             - preview_height * (1. - crate::frontend::preview::PREVIEW_GROUND_ANCHOR);
-        let scene = Vec2::new(size.y * 16. / 9., size.y);
-        let anchor = 0.5 + (140. / 720.) * crate::ui::tokens::motion::LIVING_SCALE_PLATE;
-        let offset = Vec2::new(
-            size.x - right - center - (stage_width + HIT + 4.) * 0.5 - scene.x * 0.5,
-            ground - scene.y * anchor,
-        );
+        let art_height = (ground - top - 2.).min(stage_width * 1.04);
+        let scene_height = size.y.max(ground / 0.763);
+        let scene = Vec2::new(scene_height * 1860. / 845., scene_height);
+        let anchor_x = size.x - right - center - (stage_width + HIT + 4.) * 0.5;
+        let offset = Vec2::new(anchor_x - scene.x * 0.5, ground - scene.y * 0.763);
         Self {
             padding: UiRect {
                 left: Val::Px(left + center),
@@ -157,6 +157,7 @@ impl PracticeLayout {
             },
             stage_width,
             preview_height,
+            art_height,
             height,
             scene,
             offset,
@@ -167,7 +168,6 @@ impl PracticeLayout {
 pub(super) fn spawn(
     commands: &mut Commands,
     initial: HeroClass,
-    thumbnails: &AvatarThumbnails,
     image: Handle<Image>,
     compact: bool,
     mode: Mode,
@@ -187,7 +187,7 @@ pub(super) fn spawn(
                 column_gap: Val::Px(12.),
                 ..default()
             },
-            BackgroundColor(theme::BACKDROP),
+            BackgroundColor(INK),
             ZIndex(theme::SCREEN_Z),
             bevy::state::state_scoped::DespawnOnExit(AppScreen::HeroSelect),
             TeamSelectRoot,
@@ -195,45 +195,19 @@ pub(super) fn spawn(
             TestId::new("PracticePickerRoot"),
         ))
         .with_children(|root| {
-            let scene = living_background::spawn(
-                root,
-                LivingScene::Stage,
-                LivingBands {
-                    header: None,
-                    footer: None,
-                },
-                Form::of(compact),
-            );
-            root.commands().entity(scene).insert(Part::Backdrop);
-            let shade = Color::srgb(0.018, 0.083, 0.078);
-            let veil = Node {
-                position_type: PositionType::Absolute,
-                left: Val::ZERO,
-                right: Val::ZERO,
-                top: Val::ZERO,
-                bottom: Val::ZERO,
-                ..default()
-            };
             root.spawn((
-                veil.clone(),
-                BackgroundGradient::from(LinearGradient::to_right(vec![
-                    ColorStop::percent(shade, 0.),
-                    ColorStop::percent(shade.with_alpha(0.995), 48.),
-                    ColorStop::percent(shade.with_alpha(0.96), 57.),
-                    ColorStop::percent(shade.with_alpha(0.34), 69.),
-                    ColorStop::percent(shade.with_alpha(0.16), 80.),
-                    ColorStop::percent(shade.with_alpha(0.86), 100.),
-                ])),
+                terrace::fill(),
+                Art::layer("terrace.webp"),
+                Part::Backdrop,
                 Pickable::IGNORE,
             ));
+            terrace::layer(root, "gallery.png");
             root.spawn((
-                veil,
-                BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::percent(shade.with_alpha(0.38), 0.),
-                    ColorStop::percent(Color::NONE, 42.),
-                    ColorStop::percent(Color::NONE, 66.),
-                    ColorStop::percent(shade.with_alpha(0.96), 80.),
-                    ColorStop::percent(shade, 96.),
+                terrace::fill(),
+                BackgroundGradient::from(LinearGradient::to_right(vec![
+                    ColorStop::percent(INK.with_alpha(0.), 39.),
+                    ColorStop::percent(INK.with_alpha(0.54), 56.),
+                    ColorStop::percent(INK.with_alpha(0.), 66.),
                 ])),
                 Pickable::IGNORE,
             ));
@@ -242,13 +216,13 @@ pub(super) fn spawn(
                 flex_grow: 1.,
                 flex_basis: Val::ZERO,
                 min_width: Val::ZERO,
-                padding: UiRect::horizontal(Val::Px(9.)),
+                padding: UiRect::right(Val::Px(6.)),
                 border_radius: BorderRadius::all(Val::Px(10.)),
                 ..default()
             },))
                 .with_children(|picker| {
                     spawn_header(picker, mode);
-                    spawn_roster(picker, initial, thumbnails, compact, favorite);
+                    spawn_roster(picker, initial, compact, favorite);
                     spawn_footer(picker);
                 });
             spawn_stage(root, initial, image, layout, compact, mode);
@@ -262,6 +236,48 @@ fn icon_action(
     id: &'static str,
     key: &'static str,
 ) -> Entity {
+    if matches!(
+        icon,
+        Icon::NavChevronLeft | Icon::NavChevronRight | Icon::NavEye | Icon::NavStar | Icon::NavPlay
+    ) {
+        let glyph = match icon {
+            Icon::NavChevronRight => Glyph::Next,
+            Icon::NavChevronLeft => Glyph::Back,
+            Icon::NavEye => Glyph::Dense,
+            Icon::NavStar => Glyph::Star,
+            _ => Glyph::Swords,
+        };
+        return parent
+            .spawn((
+                terrace::button(
+                    Node {
+                        width: Val::Px(HIT),
+                        height: Val::Px(HIT),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    action,
+                    id,
+                ),
+                ButtonStyle::new(ButtonKind::Tile),
+                KitSkin::Tertiary,
+                AccessibleLabel(tr(key).into()),
+            ))
+            .with_children(|b| {
+                terrace::disc(
+                    b,
+                    glyph,
+                    if matches!(icon, Icon::NavStar | Icon::NavPlay) {
+                        44.
+                    } else {
+                        35.
+                    },
+                    GOLD,
+                )
+            })
+            .id();
+    }
     let id = widgets::controls::sized_icon_button(
         parent,
         icon,
@@ -301,9 +317,9 @@ fn spawn_header(parent: &mut ChildSpawnerCommands, mode: Mode) {
             Localized::new(mode.title()).into_text(),
             theme::styled_text(
                 TextStyle::keep_case(TextRole::Heading)
-                    .sized(crate::ui::tokens::Metric::new(26., 19.)),
+                    .sized(crate::ui::tokens::Metric::new(30., 24.)),
             ),
-            TextColor(theme::IVORY),
+            TextColor(PAPER),
             Node {
                 min_width: Val::ZERO,
                 flex_grow: 1.,
@@ -331,7 +347,6 @@ fn spawn_header(parent: &mut ChildSpawnerCommands, mode: Mode) {
 fn spawn_roster(
     picker: &mut ChildSpawnerCommands,
     initial: HeroClass,
-    thumbnails: &AvatarThumbnails,
     compact: bool,
     favorite: Option<HeroClass>,
 ) {
@@ -403,7 +418,6 @@ fn spawn_roster(
                     class,
                     initial == class,
                     favorite == Some(class),
-                    thumbnails.0.get(class.default_avatar_slug()).cloned(),
                     compact,
                 );
             }
@@ -526,7 +540,6 @@ fn spawn_card(
     class: HeroClass,
     selected: bool,
     favorite: bool,
-    portrait: Option<Handle<Image>>,
     compact: bool,
 ) {
     roster
@@ -540,15 +553,14 @@ fn spawn_card(
                     flex_shrink: 0.0,
                     flex_direction: FlexDirection::Column,
                     overflow: Overflow::clip(),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                    justify_content: JustifyContent::FlexEnd,
                     ..default()
                 },
                 ButtonKind::Tile,
                 HeroSelectAction::Class(class),
                 TestId::new(format!("ClassButton-{}", class.id())),
             ),
-            KitSkin::Native,
+            KitSkin::Tertiary,
             KitParts::default(),
             FocusEntry::Preserve,
             PracticeHeroCard(class),
@@ -559,47 +571,69 @@ fn spawn_card(
             selected,
         })
         .with_children(|card| {
-            let mark = selection_mark(card, selected);
-            card.commands().entity(mark).insert(Part::Mark(class));
-            if favorite {
-                card.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(2.),
-                        left: Val::Px(2.),
-                        padding: UiRect::all(Val::Px(2.)),
-                        ..default()
-                    },
-                    ZIndex(1),
-                    BackgroundColor(theme::PANEL_OPAQUE),
-                    Pickable::IGNORE,
-                ))
-                .with_child(widgets::icon_node(Icon::NavStar, 14., theme::GOLD));
-            }
-            let art = Node {
-                width: Val::Percent(100.0),
-                flex_grow: 1.,
-                flex_basis: Val::ZERO,
-                min_height: Val::ZERO,
-                align_items: AlignItems::Center,
+            card.spawn((
+                terrace::fill(),
+                Art::portrait(class, selected),
+                PortraitOf(class),
+                Pickable::IGNORE,
+            ));
+            // Preserve the aspect of the model even in a short or filtered
+            // row. The frame fills its slot while the sides of the art crop.
+            card.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(2.),
+                    right: Val::Px(2.),
+                    top: Val::Px(2.),
+                    bottom: Val::Px(2.),
+                    overflow: Overflow::clip(),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_child((
+                Node {
+                    height: Val::Percent(100.),
+                    aspect_ratio: Some(2.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                Art::figure(class),
+                Pickable::IGNORE,
+            ));
+            let ribbon = |right: bool| Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(1.),
+                left: if right { Val::Auto } else { Val::Px(4.) },
+                right: if right { Val::Px(4.) } else { Val::Auto },
+                width: Val::Px(17.),
+                height: Val::Px(21.),
                 justify_content: JustifyContent::Center,
-                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::bottom(Val::Px(5.)),
                 ..default()
             };
-            if let Some(portrait) = portrait {
+            card.spawn((
+                Node {
+                    display: display(selected),
+                    ..ribbon(true)
+                },
+                Part::Mark(class),
+                ZIndex(1),
+                BackgroundColor(MINT),
+                Pickable::IGNORE,
+            ))
+            .with_child(terrace::icon(Glyph::Check, 13., INK));
+            if favorite {
                 card.spawn((
-                    art,
-                    ImageNode::new(portrait),
-                    CoverImage { anchor_y: 0.34 },
+                    ribbon(false),
+                    ZIndex(1),
+                    BackgroundColor(GOLD),
                     Pickable::IGNORE,
-                ));
-            } else {
-                card.spawn((art, BackgroundColor(theme::PANEL_OPAQUE), Pickable::IGNORE))
-                    .with_child(widgets::icon_node(
-                        widgets::game::class_icon(class),
-                        32.0,
-                        theme::MUTED,
-                    ));
+                ))
+                .with_child(terrace::icon(Glyph::Star, 13., INK));
             }
             card.spawn((
                 Node {
@@ -612,14 +646,16 @@ fn spawn_card(
                 },
                 Part::Caption(class),
                 Pickable::IGNORE,
-                CaptionOf(class),
                 BackgroundColor(Color::NONE),
             ))
             .with_child((
                 Localized::new(class_keys(class).0).into_text(),
-                theme::styled_text(TextStyle::keep_case(TextRole::Caption)),
+                theme::styled_text(
+                    TextStyle::keep_case(TextRole::Label)
+                        .sized(crate::ui::tokens::Metric::new(14., 12.)),
+                ),
                 TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                TextColor(theme::IVORY),
+                TextColor(PAPER),
                 Pickable::IGNORE,
             ));
         });
@@ -664,16 +700,24 @@ fn spawn_stage(
                     preview_node(layout.preview_height),
                     ImageNode::new(image),
                     PracticePreview,
+                    stage_art::StageModel,
                     InteractivePreview,
                     Part::Preview,
                     TestId::new("PracticePreview"),
                     Pickable::IGNORE,
                 ));
+                frame
+                    .spawn((
+                        illustration_box(layout),
+                        Part::Illustration,
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(stage_art::poster);
             });
         stage
             .spawn((
                 Node {
-                    height: Val::Px(68.),
+                    height: Val::Px(if compact { 68. } else { 88. }),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(2.),
                     padding: UiRect::horizontal(Val::Px(6.)),
@@ -692,9 +736,9 @@ fn spawn_stage(
                         Text::new(data::hero_name(class)),
                         theme::styled_text(
                             TextStyle::keep_case(TextRole::Heading)
-                                .sized(crate::ui::tokens::Metric::new(24., 20.)),
+                                .sized(crate::ui::tokens::Metric::new(28., 22.)),
                         ),
-                        TextColor(theme::IVORY),
+                        TextColor(PAPER),
                         PracticeLabel::Hero,
                         TestId::new("PracticeHeroName"),
                     ));
@@ -708,8 +752,8 @@ fn spawn_stage(
                 });
                 copy.spawn((
                     Text::new(data::gallery_summary(class)),
-                    theme::text(12.),
-                    TextColor(theme::IVORY),
+                    theme::text(13.),
+                    TextColor(PAPER),
                     PracticeLabel::Style,
                 ));
             });
@@ -806,7 +850,7 @@ fn spawn_stage(
             BorderColor::all(theme::EDGE),
             Text::new(""),
             theme::text(13.),
-            TextColor(theme::IVORY),
+            TextColor(PAPER),
             PracticeLabel::Details,
             Part::Details,
             TestId::new("HeroSkillDetail"),
@@ -907,7 +951,7 @@ fn spawn_skin_row(frame: &mut ChildSpawnerCommands, compact: bool, slug: &str) {
                 copy.spawn((
                     Text::new(skin_name(Some(slug))),
                     theme::styled_text(TextStyle::keep_case(TextRole::Label)),
-                    TextColor(theme::IVORY),
+                    TextColor(PAPER),
                     TextLayout::justify(Justify::Center),
                     PracticeLabel::Skin,
                     TestId::new("PracticeSkinName"),
@@ -984,7 +1028,7 @@ pub(super) fn sync_selection(
     state: Res<PracticePickerState>,
     locale: Option<Res<Locale>>,
     profile: Option<Res<crate::frontend::card::ProfileCard>>,
-    mut captions: Query<(&CaptionOf, &mut BackgroundColor)>,
+    mut portraits: Query<(&PortraitOf, &mut Art)>,
     mut last_filter: Local<Option<Role>>,
     mut roster: Query<&mut ScrollPosition, With<PracticeRoster>>,
     mut cards: Query<(&PracticeHeroCard, &mut Node, &mut ButtonStyle)>,
@@ -1025,15 +1069,8 @@ pub(super) fn sync_selection(
         }
         ButtonStyle::set_selected(&mut style, card.0 == class);
     }
-    for (caption, mut bg) in &mut captions {
-        let color = if caption.0 == class {
-            Color::srgb(0.36, 0.27, 0.14)
-        } else {
-            Color::NONE
-        };
-        if bg.0 != color {
-            bg.0 = color;
-        }
+    for (hero, mut art) in &mut portraits {
+        art.set_if_neq(Art::portrait(hero.0, hero.0 == class));
     }
     for (tab, mut style) in &mut tabs {
         ButtonStyle::set_selected(&mut style, tab.0 == state.filter);
@@ -1099,6 +1136,20 @@ pub(super) fn sync_selection(
     }
 }
 
+fn illustration_box(layout: PracticeLayout) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        bottom: Val::Px(
+            layout.preview_height * (1. - crate::frontend::preview::PREVIEW_GROUND_ANCHOR)
+                - layout.art_height * 0.025,
+        ),
+        width: Val::Px(layout.art_height),
+        height: Val::Px(layout.art_height),
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+
 fn preview_node(height: f32) -> Node {
     Node {
         width: Val::Px(height * PREVIEW_ASPECT),
@@ -1149,8 +1200,18 @@ pub(super) fn layout(
             Part::Preview if node.height != Val::Px(plan.preview_height) => {
                 *node = preview_node(plan.preview_height)
             }
+            Part::Illustration => {
+                node.set_if_neq(illustration_box(plan));
+            }
             Part::Skills => {
-                let h = Val::Px((plan.height - 72.).clamp(5. * HIT + 1., 286.));
+                let h = Val::Px((plan.height - 72.).clamp(
+                    5. * HIT + 1.,
+                    if size.y < 600. {
+                        286.
+                    } else {
+                        plan.height * 0.72
+                    },
+                ));
                 if node.height != h {
                     node.height = h;
                 }
@@ -1241,7 +1302,9 @@ pub(super) fn reveal_pick(
     } else if compact {
         92.
     } else {
-        112.
+        // A tall stage has room for four rows. Choose the width before
+        // balancing, so a 4:3 tablet can display the complete named roster.
+        ((size.x - 4. * GAP) / 5.).clamp(94., 112.)
     };
     let plan = PortraitGrid::new(size.x, GAP, min, count, if dense { 6 } else { usize::MAX });
     let per_page = if dense {
@@ -1250,6 +1313,8 @@ pub(super) fn reveal_pick(
         1
     } else if compact {
         2
+    } else if plan.rows == 4 && size.y >= 424. {
+        4
     } else {
         ((size.y + GAP) / 134.).round().max(2.) as usize
     };
@@ -1366,7 +1431,6 @@ mod tests {
                     spawn(
                         &mut commands,
                         TeamSelection::default().hero_class,
-                        &AvatarThumbnails::default(),
                         Handle::default(),
                         height < 600.0,
                         Mode::Practice,
@@ -1410,7 +1474,6 @@ mod tests {
                     spawn(
                         &mut commands,
                         selection.hero_class,
-                        &AvatarThumbnails::default(),
                         Handle::default(),
                         true,
                         Mode::Practice,

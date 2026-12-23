@@ -14,6 +14,7 @@ pub(crate) mod living_background;
 pub(crate) mod modal;
 pub(crate) mod portrait_grid;
 pub(crate) mod scroll;
+pub(crate) mod terrace;
 pub(crate) mod test_id;
 pub(crate) mod theme;
 pub(crate) mod tokens;
@@ -168,6 +169,8 @@ impl Plugin for UiKitPlugin {
                     widgets::paint_focus_ring,
                     widgets::paint_preview_rings,
                     kit_assets::resolve_kit_images,
+                    terrace::resolve,
+                    terrace::feedback,
                 )
                     .chain()
                     .in_set(UiSet::Paint),

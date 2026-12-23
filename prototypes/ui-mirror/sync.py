@@ -240,16 +240,24 @@ CONTROLS = [
 # Add a short verification record after comparing a native build with the HTML.
 # Example format per screen ID: build, viewport, evidence path and remaining differences.
 TOUCH_BUILD = "Bevy 0.50.0 · macOS touch 791×360 EN · "
+ART_BUILD = (
+    "Bevy 0.50.0 art preview · EN · Android 2374×1080 device, "
+    "macOS 791×360 and 1024×768 touch profiles, 1280×720 desktop · "
+)
+ART_FRAMES = {
+    "home": ART_BUILD + "home.png · Stock Warrior illustration. Mode and Play clear the stage. Status is live.",
+    "mode-select": TOUCH_BUILD + "mode-select.png · Local and unavailable choices use the actual connection.",
+    "favorite": ART_BUILD + "favorite.png · Mage, side star and four skills. Phone fits eight names or 17 faces. Taller profiles fit all 17 names.",
+    "offline-hero-picker": ART_BUILD + "offline-hero-picker.png · The practice action replaces the star. Starts a local 5v5.",
+    "hud": ART_BUILD + "hud.png · Live lane and actors. Touch and desktop controls differ. The HTML encounter is illustrative.",
+    "offline-practice": ART_BUILD + "offline-practice.png · Live practice with ten players and functional match controls.",
+    "scoreboard": ART_BUILD + "scoreboard.png · Both teams fit with Info open or closed. Player data varies by session.",
+}
 PARITY = {
-    "home": TOUCH_BUILD + "home.png · Every entry stays inside Home. The client also shows live connection status.",
-    "mode-select": TOUCH_BUILD + "mode-select.png · A single active mode and Play. Availability follows the current connection.",
-    "favorite": TOUCH_BUILD + "favorite.png · Eight labels, four ability targets and a side star. Overview shows 17 faces.",
-    "offline-hero-picker": TOUCH_BUILD + "offline-hero-picker.png · Mage selected. Play starts local 5v5.",
+    **ART_FRAMES,
     "shard-picker": TOUCH_BUILD + "shard-picker.png · The same gallery starts local 3v3.",
-    "scoreboard": TOUCH_BUILD + "scoreboard.png · Two teams of five inside 703 × 320. Live bot names and gold differ.",
     "shard-score": TOUCH_BUILD + "shard-score.png · Three 44-unit rows per team. Live HUD behind the score.",
     "collection": TOUCH_BUILD + "collection.png · Eight entries fit. Studio, Face and Weapons have separate tabs.",
-    "offline-practice": TOUCH_BUILD + "offline-practice.png · Local match with ten players. First-use guidance leaves input available.",
     "shard-hud": TOUCH_BUILD + "shard-hud.png · Local match with six players and bridge controls.",
     "shop": TOUCH_BUILD + "shop.png · Wallet and inventory stay in view alongside a scrolling product list.",
     "offline-game-menu": TOUCH_BUILD + "offline-game-menu.png · Shortcuts, career, leave and resume fit. Tools depend on permissions.",
@@ -333,10 +341,10 @@ def screen_index():
     for key, record in PARITY.items():
         require(key in screens and record.strip(), f"Missing comparison details for {key}")
         screens[key]["parity"] = record
-    for entry in screens.values():
-        if entry["view"] in {"home", "picker", "battle"}:
+    for key, entry in screens.items():
+        if key not in ART_FRAMES and entry["view"] in {"home", "picker", "battle"}:
             previous = " Previous reference · " + entry["parity"] if "parity" in entry else ""
-            entry["parity"] = "Art direction · HTML only. Bevy port and visual comparison pending." + previous
+            entry["parity"] = "Art preview · This state still needs its own visual comparison." + previous
     return screens
 
 

@@ -64,6 +64,7 @@ pub struct AvatarPreview {
     pub slug: Option<String>,
     /// Turntable angle in radians.
     pub yaw: f32,
+    pub(super) inspected: bool,
     pub auto_spin: bool,
     /// Clips discovered on the current model, in a stable order.
     pub clips: Vec<PreviewClip>,
@@ -103,6 +104,7 @@ impl AvatarPreview {
     /// Shows `slug` standing still and facing the camera.
     pub fn show_portrait(&mut self, slug: &str) {
         self.show(slug);
+        self.inspected = false;
         self.auto_spin = false;
         // Roster models are authored facing -Z; the preview camera sits on +Z.
         self.yaw = std::f32::consts::PI;
@@ -186,6 +188,7 @@ impl FromWorld for AvatarPreview {
             image,
             slug: None,
             yaw: std::f32::consts::PI,
+            inspected: false,
             auto_spin: false,
             clips: Vec::new(),
             selected: 0,
@@ -222,6 +225,7 @@ impl Plugin for AvatarPreviewPlugin {
                     tag_preview_layers,
                     bind_preview_animations,
                     super::preview_interaction::interact,
+                    super::stage_art::sync_stage_art,
                     apply_clip_selection,
                     spin_preview,
                     toggle_preview_camera,

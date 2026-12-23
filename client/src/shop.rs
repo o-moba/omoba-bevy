@@ -277,8 +277,8 @@ fn compact_shop_face(name: impl Into<String>) -> impl Bundle {
             border_radius: BorderRadius::all(Val::Px(4.0)),
             ..default()
         },
-        BackgroundColor(ui::perceptual(color::SURFACE_GLASS)),
-        BorderColor::all(color::BORDER_SUBTLE),
+        BackgroundColor(crate::ui::terrace::INK.with_alpha(0.95)),
+        BorderColor::all(crate::ui::terrace::GOLD.with_alpha(0.68)),
         Pickable::IGNORE,
         Name::new(name.into()),
     )
@@ -418,7 +418,11 @@ fn setup_quick_buy(
                 target
                     .spawn(compact_shop_face("PhoneGoldFace"))
                     .with_children(|face| {
-                        face.spawn(icon_node(Icon::HudGold, 14.0, color::GOLD_400));
+                        face.spawn(crate::ui::terrace::icon(
+                            crate::ui::terrace::Glyph::Coin,
+                            15.,
+                            crate::ui::terrace::GOLD,
+                        ));
                         face.spawn((
                             Text::new("0"),
                             ui::styled_text(

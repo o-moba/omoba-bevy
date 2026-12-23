@@ -29,6 +29,7 @@ pub mod postmatch;
 pub mod preview;
 mod preview_interaction;
 pub mod searching;
+pub(crate) mod stage_art;
 pub mod widgets;
 
 use bevy::prelude::*;

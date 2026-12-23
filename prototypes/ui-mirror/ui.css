@@ -939,6 +939,17 @@ body.expanded {
 .team.blue {
   --team: var(--blue);
 }
+.score-note {
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 16px;
+  color: #ffdc97;
+  background: #061d1dcc;
+  border-radius: 4px;
+}
+.score-note + .teams .score-row {
+  height: 38px;
+}
 .score-head,
 .score-row {
   display: grid;

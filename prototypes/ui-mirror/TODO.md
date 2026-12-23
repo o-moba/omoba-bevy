@@ -2,17 +2,19 @@
 
 Start with the [English HTML mirror](index.html). For each task, change the example, review the interaction, port it to the linked Rust code and compare a matching phone capture before closing it. See the [workflow and coverage rules](README.md). The estimates below are planning ranges for one developer. They exclude release certification and changes to the renderer.
 
-The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This pass targets 0.50.0 on the 0.49.1 mainline. The review used the macOS client with touch input at 791 × 360, English. The Android audit predates the changes.
+The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This pass targets 0.50.0 on the 0.49.1 mainline. The initial review used the macOS client with touch input at 791 × 360 in English.
 
-## Art direction review · HTML only
+## Art direction · HTML and native preview
 
-This proposal follows the 0.50.0 implementation below. Its Bevy port is pending visual review.
+The focused English Bevy route covers Home, Heroes, the practice picker, score, Info and a live lane. Viewports on macOS are 791 × 360 and 1024 × 768 with touch controls and 1280 × 720 with desktop controls. The tablet is simulated.
 
 - [x] [Home](index.html#home) · Keep the platform clear. Group the four destinations, preserve profile and appearance actions, and reserve a separate slot for notices.
 - [x] [Heroes](index.html#favorite) · Fit eight named cards or seventeen portraits. Keep the favorite star outside the ability rail and compare Warrior and Mage with the in-game poses.
 - [x] [HUD](index.html#hud) · Separate information from combat inputs, keep base costs tied to the roster and check notices against the touch bounds.
-- [ ] Review the two illustrated poses and the model alternative. Decide which presentation to carry into the game.
-- [ ] After approval, adapt the stage, glyphs, focus states and spacing in Bevy. Use real terrain, game models, safe areas, mana costs, cooldowns and match data. Check the result on hardware.
+- [x] Show illustrated Warrior and Mage in the default appearance. Keep the interactive model for inspection and custom looks.
+- [x] Port the stage, action glyphs, control styles and HUD to Bevy. Preserve live terrain, targeting and match data. Check the short row, role filters and all 17 named heroes on larger layouts.
+- [x] Run the local debug APK on an Android phone at 2374 × 1080. Verify the gesture bar clearance, both roster densities, a swipe to Adventurer, favorite save and restore, starting practice, joystick, spell cooldown, all ten players with Info open and closed, and return to Home.
+- [ ] Check a physical tablet, controller navigation, concurrent thumb input and a full network match before release.
 
 ## Earlier native implementation and review
 
@@ -30,7 +32,7 @@ This proposal follows the 0.50.0 implementation below. Its Bevy port is pending 
 
 ## Outstanding acceptance
 
-- [ ] On a physical Android build, check the system gesture bar, safe areas, swipes, the final portrait, long names, the software keyboard and controller focus. Include Home with a real news banner, update and resume.
+- [ ] On Android, check other cutouts and safe areas, long names, the software keyboard and controller focus. Include Home with a real news banner, update and resume.
 - [x] Check invitations, readiness, draft departure, replacement players, distinct picks and restart recovery in an isolated local lobby with test accounts. These protocol checks run separately from the Bevy client.
 - [ ] Confirm the corresponding player screens with a second device, including delayed reconnect and saved versus pending results. Check the real account flow in an authorized test environment.
 - [ ] Finish the workspace release checks, review packaging and approve the candidate before distribution. A prototype route alone cannot satisfy these checks.

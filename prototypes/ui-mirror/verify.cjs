@@ -299,7 +299,17 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
     await click("go/scoreboard");
     assert.equal(await page.locator(".score-row").count(), 10);
     await click("modal/gold");
-    await click("hide");
+    assert.ok(await page.evaluate(() => {
+      const rect = (el) => el.getBoundingClientRect();
+      const hint = rect(document.querySelector(".score-note"));
+      const board = rect(document.querySelector(".board"));
+      const game = rect(document.querySelector("#game"));
+      return board.top >= game.top && board.bottom <= game.bottom &&
+        [...document.querySelectorAll(".score-row")].every((r) =>
+          rect(r).top >= hint.bottom && rect(r).bottom <= board.bottom);
+    }), "Gold info must leave all ten players visible");
+    await click("modal/gold");
+    assert.equal(await page.locator(".score-note").count(), 0);
     await click("closeScore");
     await visit("offline-practice");
     await click("go/shop");

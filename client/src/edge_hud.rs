@@ -204,14 +204,16 @@ const PROTECTED_ALPHA: f32 = 0.55;
 
 /// A shallow painted ribbon; the transparent 44px button behind it still
 /// opens the scoreboard without requiring a precise tap on small numbers.
-fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
+fn spawn_score_button(parent: &mut ChildSpawnerCommands, form: Form) {
+    use crate::ui::terrace::{self, GOLD, Glyph, MINT, PAPER};
+    let phone = form == Form::Phone;
     parent
         .spawn((
             crate::ui::widgets::button_bundle(
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Px(44.0),
-                    align_items: AlignItems::FlexStart,
+                    height: Val::Px(if phone { 44. } else { 40. }),
+                    align_items: AlignItems::Center,
                     ..default()
                 },
                 ButtonKind::Tile,
@@ -228,21 +230,28 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                 .spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(crate::hud_layout::plate::SCORE_STRIP_PHONE.y),
-                        padding: UiRect::horizontal(Val::Px(6.0)),
-                        column_gap: Val::Px(6.0),
+                        height: Val::Px(if phone {
+                            crate::hud_layout::plate::SCORE_STRIP_PHONE.y
+                        } else {
+                            40.
+                        }),
+                        padding: UiRect::horizontal(Val::Px(11.0)),
+                        column_gap: Val::Px(3.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(border::HAIRLINE)),
+
                         border_radius: BorderRadius::all(Val::Px(4.0)),
                         ..default()
                     },
-                    BackgroundColor(ui::perceptual(color::SURFACE_GLASS)),
-                    BorderColor::all(ui::perceptual(color::BORDER_HAIRLINE)),
                     Pickable::IGNORE,
-                    Name::new("PhoneScoreRibbon"),
+                    Name::new(if phone {
+                        "PhoneScoreRibbon"
+                    } else {
+                        "DesktopScoreRibbon"
+                    }),
                 ))
                 .with_children(|ribbon| {
+                    terrace::layer(ribbon, "mode.png");
                     ribbon
                         .spawn(Node {
                             column_gap: Val::Px(3.0),
@@ -251,15 +260,19 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         })
                         .with_children(|scores| {
                             for (label, ink) in [
-                                (Some(ScoreLabel::Green), color::TEAM_GREEN),
+                                (Some(ScoreLabel::Green), MINT),
                                 (None, color::TEXT_MUTED),
-                                (Some(ScoreLabel::Blue), color::TEAM_BLUE),
+                                (Some(ScoreLabel::Blue), Color::srgb(0.42, 0.79, 1.)),
                             ] {
+                                if label.is_none() {
+                                    scores.spawn(terrace::icon(Glyph::Swords, 14., GOLD));
+                                    continue;
+                                }
                                 let mut text = scores.spawn((
-                                    Text::new(if label.is_some() { "—" } else { ":" }),
+                                    Text::new("—"),
                                     ui::styled_text(
                                         TextStyle::new(TextRole::NumberSm)
-                                            .sized(crate::ui::tokens::Metric::new(11.0, 11.0)),
+                                            .sized(crate::ui::tokens::Metric::new(16., 16.)),
                                     ),
                                     TextColor(ink),
                                     TextLayout::no_wrap(),
@@ -274,10 +287,10 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         MatchClockLabel,
                         Name::new("MatchClockText"),
                         ui::styled_text(
-                            TextStyle::new(TextRole::Eyebrow)
-                                .sized(crate::ui::tokens::Metric::new(10.0, 10.0)),
+                            TextStyle::new(TextRole::NumberSm)
+                                .sized(crate::ui::tokens::Metric::new(13., 13.)),
                         ),
-                        TextColor(color::TEXT_MUTED),
+                        TextColor(PAPER),
                         TextLayout::no_wrap(),
                     ));
                     ribbon.spawn((
@@ -286,11 +299,12 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         Name::new("MatchKdaText"),
                         ui::styled_text(
                             TextStyle::new(TextRole::NumberSm)
-                                .sized(crate::ui::tokens::Metric::new(11.0, 11.0)),
+                                .sized(crate::ui::tokens::Metric::new(13., 13.)),
                         ),
-                        TextColor(color::TEXT_PRIMARY),
+                        TextColor(PAPER),
                         TextLayout::no_wrap(),
                     ));
+                    ribbon.spawn(terrace::icon(Glyph::Score, 13., GOLD));
                 });
         });
 }
@@ -308,90 +322,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
             ZIndex(14),
             Name::new("MatchScoreStrip"),
         ))
-        .with_children(|strip| {
-            if form == Form::Phone {
-                spawn_phone_score_button(strip);
-                return;
-            }
-            strip
-                .spawn(crate::ui::widgets::plate_button(
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        padding: UiRect::horizontal(Val::Px(space::S8 + border::FRAME)),
-                        column_gap: Val::Px(space::S8),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    EdgeAction::Score,
-                    "MatchScoreButton",
-                    KitParts::default(),
-                ))
-                .with_children(|button| {
-                    button
-                        .spawn(Node {
-                            column_gap: Val::Px(space::S4),
-                            align_items: AlignItems::Center,
-                            flex_shrink: 0.0,
-                            ..default()
-                        })
-                        .with_children(|scores| {
-                            for (label, ink) in [
-                                (Some(ScoreLabel::Green), color::TEAM_GREEN),
-                                (None, color::TEXT_MUTED),
-                                (Some(ScoreLabel::Blue), color::TEAM_BLUE),
-                            ] {
-                                let mut text = scores.spawn((
-                                    Text::new(if label.is_some() { "—" } else { ":" }),
-                                    ui::role_text(if form == Form::Phone {
-                                        TextRole::NumberSm
-                                    } else {
-                                        TextRole::NumberLg
-                                    }),
-                                    TextColor(ink),
-                                    TextLayout::no_wrap(),
-                                ));
-                                if let Some(label) = label {
-                                    text.insert(label);
-                                }
-                            }
-                        });
-                    button.spawn((
-                        Node {
-                            width: Val::Px(border::HAIRLINE),
-                            height: Val::Px(space::S24),
-                            ..default()
-                        },
-                        BackgroundColor(color::BORDER_SUBTLE),
-                    ));
-                    button
-                        .spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            flex_grow: 1.0,
-                            ..default()
-                        })
-                        .with_children(|column| {
-                            column.spawn((
-                                Text::new("—:—"),
-                                MatchClockLabel,
-                                Name::new("MatchClockText"),
-                                ui::role_text(TextRole::Eyebrow),
-                                TextColor(color::TEXT_MUTED),
-                                TextLayout::no_wrap(),
-                            ));
-                            column.spawn((
-                                Text::new("—/—/—"),
-                                ui::role_text(TextRole::NumberSm),
-                                TextColor(color::TEXT_PRIMARY),
-                                TextLayout::no_wrap(),
-                                KdaLabel,
-                                Name::new("MatchKdaText"),
-                            ));
-                        });
-                });
-        });
+        .with_children(|strip| spawn_score_button(strip, form));
     commands
         .spawn((
             Node {
@@ -406,7 +337,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
             let menu = if form == Form::Phone {
                 controls::compact_hud_icon_button(
                     root,
-                    Icon::NavSettings,
+                    Icon::NavMenu,
                     EdgeAction::Menu,
                     "MatchMenuButton",
                 )
@@ -470,7 +401,12 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                         row_gap: Val::Px(5.0),
                         ..ui::panel_node()
                     },
-                    KitImage::frame(crate::ui::kit_assets::Frame::Panel),
+                    // Native hairline and radius stay inside the safe area at
+                    // fractional and high display densities.
+                    BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                        ColorStop::percent(Color::srgba(0.063, 0.18, 0.169, 0.96), 0.),
+                        ColorStop::percent(Color::srgba(0.027, 0.094, 0.09, 0.98), 100.),
+                    ])),
                     BorderColor::all(ui::EDGE),
                     ZIndex(1),
                     Name::new("ScoreboardPanel"),
@@ -485,27 +421,34 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                             ..default()
                         },))
                         .with_children(|row| {
-                            row.spawn((
-                                Localized::new("edge.scoreboard.title").into_text(),
-                                ui::styled_text(TextStyle::keep_case(TextRole::Heading)),
-                                TextLayout::no_wrap(),
-                                TextColor(ui::IVORY),
-                            ));
-                            let info = controls::sized_icon_button(
-                                row,
-                                Icon::NavInfo,
-                                Form::Phone,
-                                ButtonKind::Secondary,
-                                EdgeAction::Info,
-                                "ScoreboardInfoButton",
-                            );
-                            row.commands()
-                                .entity(info)
-                                .insert(AccessibleLabel(tr("edge.scoreboard.info").into()));
-                            row.spawn(Node {
+                            let flank = |align| Node {
                                 flex_grow: 1.,
+                                flex_basis: Val::ZERO,
+                                align_items: AlignItems::Center,
+                                justify_content: align,
+                                column_gap: Val::Px(8.),
                                 ..default()
-                            });
+                            };
+                            row.spawn(flank(JustifyContent::FlexStart))
+                                .with_children(|row| {
+                                    row.spawn((
+                                        Localized::new("edge.scoreboard.title").into_text(),
+                                        ui::styled_text(TextStyle::keep_case(TextRole::Heading)),
+                                        TextLayout::no_wrap(),
+                                        TextColor(ui::IVORY),
+                                    ));
+                                    let info = controls::sized_icon_button(
+                                        row,
+                                        Icon::NavInfo,
+                                        Form::Phone,
+                                        ButtonKind::Secondary,
+                                        EdgeAction::Info,
+                                        "ScoreboardInfoButton",
+                                    );
+                                    row.commands()
+                                        .entity(info)
+                                        .insert(AccessibleLabel(tr("edge.scoreboard.info").into()));
+                                });
                             row.spawn(Node {
                                 column_gap: Val::Px(12.0),
                                 align_items: AlignItems::Center,
@@ -527,18 +470,41 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                     ));
                                 }
                             });
-                            row.spawn((
-                                Button,
-                                button_node(82.0),
-                                BackgroundColor(ui::TILE),
-                                BorderColor::all(ui::EDGE),
-                                UiAction(EdgeAction::Close),
-                                TestId::new("ScoreboardCloseButton"),
-                            ))
-                            .with_children(|p| {
-                                text(p, Localized::new("edge.scoreboard.close"), 14.0, ui::IVORY)
-                            });
+                            row.spawn(flank(JustifyContent::FlexEnd))
+                                .with_children(|row| {
+                                    row.spawn((
+                                        Button,
+                                        button_node(82.0),
+                                        BackgroundColor(ui::TILE),
+                                        BorderColor::all(ui::EDGE),
+                                        UiAction(EdgeAction::Close),
+                                        TestId::new("ScoreboardCloseButton"),
+                                    ))
+                                    .with_children(|p| {
+                                        text(
+                                            p,
+                                            Localized::new("edge.scoreboard.close"),
+                                            14.0,
+                                            ui::IVORY,
+                                        )
+                                    });
+                                });
                         });
+                    panel.spawn((
+                        Node {
+                            display: Display::None,
+                            flex_shrink: 0.,
+                            padding: UiRect::axes(Val::Px(8.), Val::Px(4.)),
+                            border_radius: BorderRadius::all(Val::Px(4.)),
+                            ..default()
+                        },
+                        BackgroundColor(ui::PANEL_OPAQUE),
+                        Text::new(""),
+                        ui::text(13.0),
+                        TextColor(ui::GOLD),
+                        ScoreDetail,
+                        Name::new("ScoreboardDetail"),
+                    ));
                     panel
                         .spawn((Node {
                             column_gap: Val::Px(10.0),
@@ -580,27 +546,6 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                     });
                             }
                         });
-                    panel.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            display: Display::None,
-                            top: Val::Px(53.),
-                            left: Val::Px(8.),
-                            right: Val::Px(8.),
-                            padding: UiRect::all(Val::Px(12.)),
-                            border: UiRect::all(Val::Px(1.)),
-                            border_radius: BorderRadius::all(Val::Px(8.)),
-                            ..default()
-                        },
-                        ZIndex(2),
-                        BackgroundColor(ui::PANEL_OPAQUE),
-                        BorderColor::all(ui::GOLD),
-                        Text::new(""),
-                        ui::text(13.0),
-                        TextColor(ui::IVORY),
-                        ScoreDetail,
-                        Name::new("ScoreboardDetail"),
-                    ));
                 });
         });
 }
@@ -1672,6 +1617,7 @@ fn layout(
     scale: Option<Res<UiScale>>,
     game: Res<GameStateSnapshot>,
     state: Res<ScoreboardState>,
+    detail: Query<&ComputedNode, With<ScoreDetail>>,
     mut nodes: Query<(Option<&Name>, Option<&TestId>, &mut Node)>,
 ) {
     let Ok(window) = windows.single() else {
@@ -1704,7 +1650,19 @@ fn layout(
                 .count();
             green.max(board.players.len() - green)
         });
-    let board = ScoreLayout::new(height, phone, count);
+    // Buffs and translated copy can add lines. Reserve the measured
+    // text block and its gap before fitting the two teams.
+    let info_height = if state.open && state.show_info {
+        detail
+            .single()
+            .map_or(0., |node| node.size().y * node.inverse_scale_factor())
+            .ceil()
+            .max(24.)
+            + 5.
+    } else {
+        0.
+    };
+    let board = ScoreLayout::new(height - info_height, phone, count);
     let target_column_width = if mobile.enabled {
         (crate::hud_layout::HudLayout::phone(&mobile)
             .target_frame
@@ -1801,7 +1759,7 @@ mod tests {
         let ribbon = named(&mut app, "PhoneScoreRibbon");
         assert_eq!(
             app.world().get::<Node>(ribbon).unwrap().height,
-            Val::Px(24.0)
+            Val::Px(crate::hud_layout::plate::SCORE_STRIP_PHONE.y)
         );
         let score = named(&mut app, "MatchScoreButton");
         assert_eq!(

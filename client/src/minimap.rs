@@ -285,13 +285,13 @@ fn setup_minimap_ui(mut commands: Commands, mut state: ResMut<MinimapUiState>) {
                 height: Val::Px(MINIMAP_SIZE),
                 padding: UiRect::all(Val::Px(9.0)),
                 border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(10.0)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 ..default()
             },
             BackgroundColor(ui_theme::perceptual(
                 crate::ui::tokens::color::SURFACE_GLASS,
             )),
-            BorderColor::all(crate::ui::tokens::color::GOLD_500),
+            BorderColor::all(crate::ui::terrace::GOLD),
             ZIndex(8),
             MinimapRoot,
             UiTransform::from_scale(Vec2::splat(DESKTOP_MINIMAP_SIZE / MINIMAP_SIZE)),
@@ -308,7 +308,7 @@ fn setup_minimap_ui(mut commands: Commands, mut state: ResMut<MinimapUiState>) {
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
-                BorderColor::all(crate::ui::tokens::color::GOLD_700),
+                BorderColor::all(crate::ui::terrace::GOLD),
                 ZIndex(6),
                 Pickable::IGNORE,
                 MinimapInnerRim,

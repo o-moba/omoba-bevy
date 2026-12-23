@@ -529,7 +529,6 @@ fn setup_team_select_ui(
         practice_picker::spawn(
             &mut commands,
             initial,
-            &thumbnails,
             image,
             compact,
             mode,

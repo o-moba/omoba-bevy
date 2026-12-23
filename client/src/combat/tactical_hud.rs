@@ -20,7 +20,7 @@ pub(super) struct AlliedPortrait(u64);
 #[derive(Default, Resource)]
 pub(crate) struct TacticalHud {
     occupied: Vec<Rect>,
-    plates: HashMap<Entity, [Entity; 4]>,
+    plates: HashMap<Entity, [Entity; 5]>,
     allies: Option<Entity>,
     feed_root: Option<Entity>,
     allies_key: String,
@@ -154,8 +154,8 @@ fn portrait(
 }
 
 const PLATE_SIZE: Vec2 = Vec2::new(104.0, 36.0);
-const SELF_HP: Color = Color::srgb(1.0, 0.85, 0.2);
-const ALLY_HP: Color = Color::srgb(0.2, 0.9, 0.56);
+const SELF_HP: Color = Color::srgb(0.2, 0.97, 0.76);
+const ALLY_HP: Color = Color::srgb(0.42, 0.8, 1.);
 const ENEMY_HP: Color = Color::srgb(1.0, 0.26, 0.24);
 const MANA: Color = Color::srgb(0.12, 0.55, 1.0);
 
@@ -223,12 +223,12 @@ fn overhead_fill_node(fraction: f32) -> Node {
     }
 }
 
-fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 4] {
+fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 5] {
     let root = commands
         .spawn((
             overhead_plate_node(),
-            BackgroundColor(Color::srgba(0.015, 0.03, 0.05, 0.88)),
-            ZIndex(10),
+            Pickable::IGNORE,
+            ZIndex(7),
             Name::new("HeroOverheadPlate"),
         ))
         .id();
@@ -236,9 +236,16 @@ fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 4] {
     let text = commands
         .spawn((
             label(String::new(), 11.0, Color::WHITE),
-            TextLayout::no_wrap(),
+            TextLayout::new(Justify::Center, bevy::text::LineBreak::NoWrap),
+            TextShadow {
+                offset: Vec2::new(1., 1.),
+                color: crate::ui::terrace::INK,
+            },
+            BackgroundColor(crate::ui::terrace::INK.with_alpha(0.66)),
+            Pickable::IGNORE,
             Node {
                 position_type: PositionType::Absolute,
+                border_radius: BorderRadius::top(Val::Px(5.)),
                 left: Val::Px(2.0),
                 top: Val::Px(2.0),
                 width: Val::Px(100.0),
@@ -247,6 +254,35 @@ fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 4] {
                 ..default()
             },
             ChildOf(root),
+        ))
+        .id();
+    let level = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(-5.),
+                top: Val::Px(14.),
+                width: Val::Px(20.),
+                height: Val::Px(20.),
+                border: UiRect::all(Val::Px(1.)),
+                border_radius: BorderRadius::MAX,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BorderColor::all(crate::ui::terrace::GOLD),
+            BackgroundColor(crate::ui::terrace::INK),
+            ZIndex(2),
+            Pickable::IGNORE,
+            ChildOf(root),
+        ))
+        .id();
+    let number = commands
+        .spawn((
+            label(String::new(), 11., crate::ui::terrace::PAPER),
+            TextLayout::no_wrap(),
+            ChildOf(level),
+            Pickable::IGNORE,
         ))
         .id();
     let fills = [
@@ -264,20 +300,44 @@ fn spawn_overhead_plate(commands: &mut Commands) -> [Entity; 4] {
                     height: Val::Px(height),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.08, 0.1, 0.14)),
+                BackgroundColor(crate::ui::terrace::INK),
+                Outline {
+                    width: Val::Px(1.),
+                    offset: Val::ZERO,
+                    color: crate::ui::terrace::INK,
+                },
+                Pickable::IGNORE,
                 Name::new(name),
                 ChildOf(root),
             ))
             .id();
+        if name == "HeroOverheadHp" {
+            for tick in 1..8 {
+                commands.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(tick as f32 * 12.5),
+                        height: Val::Percent(100.),
+                        width: Val::Px(1.),
+                        ..default()
+                    },
+                    BackgroundColor(crate::ui::terrace::INK.with_alpha(0.36)),
+                    Pickable::IGNORE,
+                    ChildOf(track),
+                    ZIndex(1),
+                ));
+            }
+        }
         commands
             .spawn((
                 overhead_fill_node(1.0),
+                Pickable::IGNORE,
                 BackgroundColor(color),
                 ChildOf(track),
             ))
             .id()
     });
-    [root, text, fills[0], fills[1]]
+    [root, text, fills[0], fills[1], number]
 }
 
 /// Screen-pixel-sized plates remain readable at every camera distance.
@@ -326,6 +386,14 @@ pub(super) fn update_overhead(
     projected.clear();
     if let Some(mobile) = mobile.as_deref().filter(|_| enabled) {
         let layout = HudLayout::phone(mobile);
+        // A projected name must never obscure navigation, map pings or purchases.
+        state.occupied.extend([
+            layout.minimap,
+            layout.icon_buttons,
+            layout.allies,
+            layout.quick_buy,
+            layout.region(HudRegion::ScoreStrip),
+        ]);
         for (&region, node) in &regions {
             if node.display != Display::None
                 && matches!(region, HudRegion::TargetFrame | HudRegion::BrushChip)
@@ -381,7 +449,15 @@ pub(super) fn update_overhead(
             });
         // The theme selects a script-specific font. Never replace that font
         // with Bevy's default when refreshing a name or level.
-        let text = Text::new(format!("{}  {}", progress.map_or(1, |p| p.level), name));
+        let text = Text::new(name);
+        let number = progress.map_or(1, |p| p.level).to_string();
+        if let Ok(mut level) = labels.get_mut(ids[4]) {
+            if level.0 != number {
+                level.0 = number;
+            }
+        } else {
+            commands.entity(ids[4]).insert(Text::new(number));
+        }
         if let Ok(mut current) = labels.get_mut(ids[1]) {
             if current.0 != text.0 {
                 *current = text;
@@ -403,6 +479,15 @@ pub(super) fn update_overhead(
     for &(anchor, _, root) in projected.iter() {
         let plate = state.place_plate(anchor, viewport);
         commands.entity(root).insert(Node {
+            // Suppress a remote label if the only free slot would point at
+            // another hero on the opposite side of the minimap.
+            display: if plate.max.y > viewport.y
+                || (plate.max.y - anchor.y).abs() > PLATE_SIZE.y * 2.5
+            {
+                Display::None
+            } else {
+                Display::Flex
+            },
             left: Val::Px(plate.min.x),
             top: Val::Px(plate.min.y),
             ..overhead_plate_node()
@@ -502,7 +587,7 @@ pub(super) fn update_tactical_hud(
                 .id();
             let cell = layout.ally_cell_width;
             let phone = layout.form == crate::ui::theme::Form::Phone;
-            let portrait_side = (cell - 2.0).min(if phone { 22.0 } else { 32.0 });
+            let portrait_side = (cell - 2.0).min(if phone { 29.0 } else { 32.0 });
             for (p, hp) in allies {
                 let col = commands
                     .spawn((
@@ -769,8 +854,9 @@ mod tests {
         for _ in 0..3 {
             app.update();
             let world = app.world();
-            let [_, name, hp, mana] = world.resource::<TacticalHud>().plates[&enemy];
-            assert_eq!(world.get::<Text>(name).unwrap().0, "1  Соль");
+            let [_, name, hp, mana, level] = world.resource::<TacticalHud>().plates[&enemy];
+            assert_eq!(world.get::<Text>(name).unwrap().0, "Соль");
+            assert_eq!(world.get::<Text>(level).unwrap().0, "1");
             assert_eq!(
                 world.get::<TextFont>(name).unwrap().font,
                 inter.clone().into()

@@ -286,6 +286,7 @@ function score() {
       <div class="score-title"><h1>Match score</h1>${hit("modal/gold", "info", "About gold")}${state.page === "phone-target-scoreboard" ? badge("Target · Ranger") : ""}
         <div class="killscore"><strong>2</strong><span>:</span><strong>1</strong></div>
         ${hit("closeScore", "x", "Close score")}</div>
+      ${state.modal === "gold" ? `<aside class="score-note" role="status">Gold ↑  ·  ${info.gold[1]}</aside>` : ""}
       <section class="teams">${teams}</section>
     </article></div>`;
 }
@@ -373,6 +374,7 @@ function restrictedMode(id) {
   return ["update-required", "connection-states"].includes(state.page) && !["practice", "shard"].includes(id);
 }
 function overlay() {
+  if (state.modal === "gold") return;
   const modesList = state.modal === "modes";
   const [heading, body] = modesList
     ? [
@@ -447,7 +449,7 @@ function act(action) {
     return draw();
   }
   if (key === "modal") {
-    state.modal = arg;
+    state.modal = arg === "gold" && state.modal === arg ? null : arg;
     return draw();
   }
   if (key === "mode") {

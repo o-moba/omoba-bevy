@@ -6,12 +6,26 @@ This is the working design for a landscape phone. The static HTML runs independe
 
 ## Art direction review
 
-Open [Home](index.html#home), [Heroes](index.html#favorite) or [HUD](index.html#hud). The three tabs use the existing actions and route IDs. This pass changes the HTML only. The 0.50.0 Bevy captures are earlier reference frames.
+Open [Home](index.html#home), [Heroes](index.html#favorite) or [HUD](index.html#hud). The three tabs use the existing actions and route IDs. These views have native counterparts in the 0.50.0 art preview. The mirror shows the landscape phone design. Bevy also lays out the controls for wider windows and taller tablets.
 
 - On Home, choose **Heroes**, select Mage and tap the small star. The profile portrait, favorite hero and appearance are separate choices. Try **Play** to carry the hero into practice.
 - **Game models** toggles between a proposed illustration and the existing model pose. The toggle is available for Warrior and Mage. The other fifteen heroes use their existing poses. It never changes the selection, wields a weapon or equips a skin.
 - In Heroes, check both grid densities, a role filter and the last row. Inspect a spell, switch roles, then return to your pick. The roster uses the same models in both illustration modes.
 - The HUD opens on a staged lane encounter. Tap the joystick, targets, spells, shop, score and menu. Dash and Haste show brief local feedback. Spell costs use the first rank from the shared catalogue. The scene, aiming, health, ranks and timing are illustrative. No simulation is running.
+
+### Updating the shared art
+
+Change and click through the HTML first. After review, regenerate the art layers from the repository root with the same Playwright and Chromium used for verification.
+
+```sh
+node prototypes/ui-mirror/bake-skin.cjs
+```
+
+Set `CHROMIUM_PATH` if using a system browser. Commit the corresponding changes under `client/assets/ui/terrace`. The exporter copies the three stage illustrations and isolates individual CSS and SVG elements. Images contain no labels, hit areas or live data. The order of heroes and glyphs must agree with `client/src/ui/terrace.rs`. The frame and figure use separate layers so a short row can fill the width without stretching the character.
+
+- Home and Heroes use the Warrior and Mage illustrations in the default appearance. Inspecting them reveals the live model. The other heroes and customized appearances use live models. See `frontend/stage_art.rs` and `team/practice_picker.rs` in `client/src`.
+- The touch HUD uses the current terrain, actors, scores, cooldowns and camera. Desktop retains its own input controls. The HTML lane is a composition guide.
+- Run the existing gallery harness at 791 × 360 for the full interaction path. Add `OMOBA_GALLERY_ART=1` for focused Home, Heroes, practice and score captures. Use `OMOBA_TOUCH_CONTROLS=1` for phone or tablet and `0` for desktop. The focused harness walks to the middle lane in its isolated practice match. It uses the game clock for the field capture. A simulated viewport cannot verify physical touch, gesture areas or controller focus.
 
 An export can include **Before** stills from a previous HTML revision, independently of **Bevy** and **Overlay**. Use separate directories of files named by route, for example `home.png`, `favorite.png` and `hud.png`. Select **HTML** to resume. The bundled screenshots can show a different player, build or match time.
 
@@ -125,7 +139,7 @@ For [draft](index.html#draft), [countdown](index.html#prematch-countdown), [load
 
 The flow sends synthetic button presses to the client. It verifies the server's hero choice, leaves, then rejoins with another class. For a full phone match, check `qa-flow.json` for `fully_visible_phone_roster_rows` with [5, 5] at both countdown and loading. These counts come from the actual layout after the server snapshot. Review the two frames and check that the last row on each side stays above the status strip. Direct thumb input still requires device testing.
 
-The 0.50.0 review maps 37 English Bevy frames to stable screen IDs in `sync.py`. Native captures are optional local inputs. A reviewed frame documents a particular state and size. Gesture insets, display cutouts, focus and thumb dragging still need device checks.
+The 0.50.0 review maps English Bevy frames to stable screen IDs in `sync.py`. Native captures are optional local inputs. A reviewed frame documents a particular state and size. The art preview was also exercised on a physical Android phone at 2374 × 1080 in English, including gallery swipes, joystick, a spell cast and the score detail toggle. Other display cutouts, simultaneous thumb input and a physical tablet remain to be checked.
 
 Attach `favorite.png` to [Favorite](index.html#favorite), `practice.png` to [Practice](index.html#offline-hero-picker) or [Shard](index.html#shard-picker) and `score.png` to [5v5](index.html#scoreboard) or [3v3](index.html#shard-score). For a portable export copy the files into a separate folder named by route, for example `scoreboard.png`. Short English descriptions are drafted in `copy.json`. Port changes that differ from the game catalogue into `team.gallery.summary.<id>` in the three client dictionaries.
 
