@@ -43,15 +43,18 @@ pub struct MatchConfig {
 
 pub const DEFAULT_TEAM_SIZE: u32 = 5;
 
-/// Five seconds for the first two minutes, then +1.5 seconds per minute,
-/// capped at 35 seconds. Snapshot and death deadlines share simulation time.
+/// Five seconds until minute two, then +1.5 s/min through minute ten.
+/// Late deaths add four seconds per minute up to 105 s at minute 32.
+/// The same match clock applies to both teams, including bots.
 pub fn respawn_duration(elapsed_secs: f32) -> std::time::Duration {
     let elapsed = if elapsed_secs.is_finite() {
         elapsed_secs.max(0.0)
     } else {
         0.0
     };
-    std::time::Duration::from_secs_f32((5.0 + (elapsed - 120.0).max(0.0) / 40.0).min(35.0))
+    let early = (elapsed - 120.0).clamp(0.0, 480.0) / 40.0;
+    let late = (elapsed - 600.0).max(0.0) / 15.0;
+    std::time::Duration::from_secs_f32((5.0 + early + late).min(105.0))
 }
 
 pub const MIN_TEAM_SIZE: u32 = 1;
@@ -312,5 +315,35 @@ mod tests {
         assert_eq!(rules.mode_id(), "practice");
         assert_eq!(MatchRules::dev().mode_id(), "dev");
         assert_eq!(MatchRules::release(1).mode_id(), "release");
+    }
+}
+
+#[cfg(test)]
+mod respawn_tests {
+    use super::respawn_duration;
+
+    #[test]
+    fn late_deaths_open_longer_push_windows_and_stop_at_105_seconds() {
+        for (clock, delay) in [
+            (f32::NAN, 5.0),
+            (f32::INFINITY, 5.0),
+            (-1.0, 5.0),
+            (120.0, 5.0),
+            (300.0, 9.5),
+            (600.0, 17.0),
+            (900.0, 37.0),
+            (1200.0, 57.0),
+            (1245.0, 60.0),
+            (1800.0, 97.0),
+            (1920.0, 105.0),
+            (2700.0, 105.0),
+            (86400.0, 105.0),
+        ] {
+            assert_eq!(
+                respawn_duration(clock).as_secs_f32(),
+                delay,
+                "clock {clock}"
+            );
+        }
     }
 }

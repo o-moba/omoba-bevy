@@ -543,7 +543,7 @@ Adventurer has four close-range skills: Deadly Blow, Bluff, Backstab and Lethal 
 
 Quick taps assist projectile aim toward nearby visible opponents; drag aiming remains manual. Long-range targeting adds minimap intersection crosses, and nearby hostile towers show their attack area. Bots require living allied minion cover before entering it. Four river butterfly locations supplement the forest pickups; confirmed pickup and trap-trigger events have distinct sounds.
 
-The compact score includes authoritative match time. Death timers start at 5 seconds, begin growing after minute 2 and cap at 35 seconds. The 16-item shop uses component credit, three price tiers and critical/lifesteal build paths. Hero kills award 500g, reduced for repeated defeats, with a bounded 100g assist pool. Postmatch shows both rosters, KDA and earned income. [Economy model and balance](economy.md) records assumptions and timing.
+The compact score includes authoritative match time. Death timers stay at 5 seconds through minute 2, reach 17 seconds at minute 10, then grow by 4 seconds per minute to a maximum of 105 seconds at minute 32. Both teams follow the same curve. The delay is fixed at death. The 16-item shop uses component credit, three price tiers and critical/lifesteal build paths. Hero kills award 500g, reduced for repeated defeats, with a bounded 100g assist pool. Postmatch shows both rosters, KDA and earned income. [Economy model and balance](economy.md) records assumptions and timing.
 
 Allocated running matches retain disconnected heroes, default to bot control and accept authenticated teammate votes for idle/bot policy. A saved resume hint allows reopening the same match after restarting the app; the server validates the session and match identity. Phone draft selection uses tabs and per-character rotation. FPS visibility is saved separately from its limit; diagnostics distinguish measured app cadence and native display-link cadence. Physical iPhone performance remains to be measured.
 
@@ -1390,7 +1390,7 @@ follows.
 ## Every match ends (LR-11, unreleased)
 
 - A match worker whose humans all left (Leave, crash or lost connection) keeps their heroes under bot control for the 180 s reclaim window plus 30 s. If nobody comes back, the round settles as **Interrupted** (unrated, no winner, no XP, stored once) and the worker retires and frees its port.
-- Any running match ends at a hard cap, `OMOBA_MATCH_MAX_DURATION_SECS` (default 2700 s = 45 minutes), also as **Interrupted**. Connected players get the terminal receipt and the result screen shows «Match interrupted». A standalone server starts a fresh round instead.
+- An attended match runs until a base falls, a team surrenders or an eligible remake succeeds. There is no default time limit. Operators can explicitly set `OMOBA_MATCH_MAX_DURATION_SECS` for a bounded rehearsal. Expiry interrupts that round with no winner or XP.
 - The server logs `MATCH_METRIC event=abandoned_reaped` and `event=duration_capped`.
 - A lobby that binds beyond loopback refuses to start while `OMOBA_MATCH_PUBLIC_HOST` is unset or loopback, because players would be sent to their own machine (LR-01).
 - Code: `server/src/match_lifecycle.rs`, `server/src/match_pool.rs` (`public_worker_host`). See [the session note](progress/2026-10-24-lr-11.md).
@@ -1407,7 +1407,7 @@ follows.
 
 ## Honest state after leaving a running match (LR-13, unreleased)
 
-- A player who left a running match (Leave, crash or lost connection) and presses **Play** sees «You are still in a match · it ends in N min at the latest» with **Resume match**, instead of a "Match found · connecting…" spinner that never connected. N is the duration cap, or the abandoned-match reaping while no human is connected.
+- A player who left a running match (Leave, crash or lost connection) and presses **Play** sees «You are still in a match · it ends in N min at the latest» with **Resume match**, instead of a "Match found · connecting…" spinner that never connected. The countdown appears only for an abandoned match or an explicit operator deadline. Otherwise the player can resume without a countdown.
 - **Resume** returns to the same hero in that match. Waiting on the screen also works: once the match ends, the search queues a new match by itself. **Cancel** returns Home.
 - The lobby never adds a second queue entry for a profile that still holds a running seat, and a played match that ended frees the seat without an error code.
 - Copy in en, ru and zh-Hans (`client/i18n/*/rejoin.json`).

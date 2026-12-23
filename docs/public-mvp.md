@@ -106,10 +106,11 @@ port number. `GAME_SERVER_ADDR=play.example.com:4000 ./client` connects a native
 client. Keep private state directories inaccessible to other users.
 
 The lobby refuses to start when it or its workers bind beyond loopback while
-`OMOBA_MATCH_PUBLIC_HOST` is unset or loopback. `OMOBA_MATCH_MAX_DURATION_SECS`
-(default 2700, 45 minutes) caps every running match; a capped match, or one that no
-human has attended for the 180 s reclaim window plus 30 s, settles as interrupted
-and unrated, and its worker exits.
+`OMOBA_MATCH_PUBLIC_HOST` is unset or loopback. Attended games have no time limit by default.
+For a bounded rehearsal, set `OMOBA_MATCH_MAX_DURATION_SECS` to 1–86400 seconds.
+A match that hits an explicit limit or has no active participant for the
+180-second reclaim window plus 30 seconds ends as interrupted and unrated.
+Its worker exits after settlement.
 
 The packaged `launch-lobby.sh` validates required deployment values; review them
 before launching. `OMOBA_MATCH_EXECUTABLE` can override the worker binary; by

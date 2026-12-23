@@ -89,7 +89,10 @@ for item_id, item in items.items():
 output = {
     'assumptions': {'starting_gold': starting, 'passive_gold_per_second': passive, 'lane_wave_gold_pool': wave_gold, 'wave_interval_seconds': wave_interval, 'first_wave_clear_seconds': 60, 'jungle_gold': 0, 'purchase_scope': 'One target item and its recipe only, no unrelated purchases. A killed or absent hero may miss waves; travel to shop adds time.'},
     'milestones': milestones,
-    'respawn_seconds_by_minute': {str(minute): min(35, 5 + max(0, minute * 60 - 120) / 40) for minute in [0, 2, 5, 10, 15, 20, 22, 30]},
+    'respawn_seconds_by_minute': {
+        str(m): min(105, 5 + 1.5 * max(0, min(m, 10) - 2) + 4 * max(0, m - 10))
+        for m in [0, 2, 5, 10, 15, 20, 22, 30, 32, 45]
+    },
     'practice_recommended_plans': builds,
 }
 text = json.dumps(output, indent=2) + '\n'

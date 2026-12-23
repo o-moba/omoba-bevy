@@ -1281,3 +1281,38 @@ fn smoke_elite_outplays_recruit() {
         tally.decisive()
     );
 }
+
+/// Exercise real base destruction without the difficulty matrix's score
+/// adjudication. The one-hour limit bounds this experiment only.
+#[test]
+#[ignore = "simulates 24 complete 5v5 games"]
+fn elite_rounds_finish_by_base_destruction() {
+    let profile = Profiles::standard().get(BotDifficulty::Elite);
+    let config = Config {
+        cap_secs: 3600.0,
+        ..Config::default()
+    };
+    let mut durations = Vec::new();
+    // Bound the number of simulations in memory at once.
+    for first in (1..=24).step_by(6) {
+        std::thread::scope(|scope| {
+            let games: Vec<_> = (first..first + 6)
+                .map(|seed| {
+                    scope.spawn(move || {
+                        let result = play(seed, [BotDifficulty::Elite; 2], [profile; 2], config);
+                        assert!(
+                            result.victory,
+                            "seed {seed} did not destroy a base within an hour"
+                        );
+                        result.secs
+                    })
+                })
+                .collect();
+            for game in games {
+                durations.push(game.join().unwrap());
+            }
+        });
+    }
+    durations.sort_by(f32::total_cmp);
+    println!("Natural victories in seconds: {durations:.0?}");
+}

@@ -129,8 +129,8 @@ pub(crate) struct ServerRuntime {
     /// Worker only: since when a running match has had no human on a
     /// network endpoint (`match_lifecycle.rs`).
     pub(crate) unattended_since: Option<Instant>,
-    /// The hard cap on a running match (`OMOBA_MATCH_MAX_DURATION_SECS`).
-    pub(crate) max_match_duration: Duration,
+    /// Optional operator limit on a running match (`OMOBA_MATCH_MAX_DURATION_SECS`).
+    pub(crate) max_match_duration: Option<Duration>,
     pub(crate) metrics_players: HashMap<u64, (u32, bool)>,
     pub(crate) metrics_objectives: HashSet<u64>,
 }
@@ -242,7 +242,7 @@ impl ServerRuntime {
             match_started_at: None,
             empty_since: None,
             unattended_since: None,
-            max_match_duration: crate::match_lifecycle::DEFAULT_MATCH_MAX_DURATION,
+            max_match_duration: None,
             metrics_players: HashMap::new(),
             metrics_objectives: HashSet::new(),
         }
@@ -371,11 +371,15 @@ pub(crate) fn run() -> io::Result<()> {
             .as_deref(),
     )
     .map_err(io::Error::other)?;
-    println!(
-        "Match duration cap: {} s ({})",
-        max_match_duration.as_secs(),
-        crate::match_lifecycle::MATCH_MAX_DURATION_ENV
-    );
+    if let Some(limit) = max_match_duration {
+        println!(
+            "Match duration cap: {} s ({})",
+            limit.as_secs(),
+            crate::match_lifecycle::MATCH_MAX_DURATION_ENV
+        );
+    } else {
+        println!("Match duration cap: disabled");
+    }
 
     let chat = shared::moderation::chat_from_env(
         std::env::var(shared::moderation::CHAT_ENV).ok().as_deref(),
