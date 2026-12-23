@@ -1,0 +1,310 @@
+"""Build the offline index from the native UI map and validate the design inventory."""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SOURCE = ROOT / "client/src"
+
+# Each entry is rendered explicitly. No catch-all for a new native frame.
+GROUPS = {
+    "Start & home": {
+        "start": "boot region legal legal-doc region-restart",
+        "home": "home home-help-closed offline-home offline-return-home gamepad",
+        "notice": "connection-states resume-match update-available update-required "
+                  "server-entry invitation protection-prompt",
+        "guide": "home-help hud-help",
+    },
+    "Heroes & appearance": {
+        "picker": "favorite offline-hero-picker shard-picker hero-select hud-entry hero-select-rejection",
+        "appearance": "collection collection-included avatar-studio face weapons avatar-motion",
+        "account": "ekza-account wallet",
+        "aura": "supporter-solar supporter-lunar supporter-verdant",
+        "card": "profile-card",
+    },
+    "Party & queue": {
+        "party": "party-lobby party-stage-solo party-stage-three party-stage-five "
+                 "party-stage-rotated party-stage-social-scroll party-lobby-members",
+        "queue": "searching searching-real",
+        "draft": "draft party-stage-draft ranked-draft draft-avatars draft-weapons draft-locked draft-error",
+        "loading": "loading-shell prematch-countdown loading-teams party-stage-countdown "
+                   "party-stage-loading loading-failed",
+    },
+    "On the field": {
+        "battle": "in-match-first hud offline-practice offline-target offline-reentered-wildspark "
+                  "hud-shop-closed scoreboard-closed target-hero target-minion target-structure "
+                  "target-neutral hud-lane-fight skill-description respawn-defeat shard-hud",
+        "score": "scoreboard phone-target-scoreboard shard-score",
+        "shop": "shop shop-purchase shop-away",
+        "social": "chat reaction-wheel reaction-bubble offline-local-chat",
+        "notice": "reconnect sculpture vote-remake vote-surrender",
+    },
+    "Results & career": {
+        "result": "post-match result post-match-real defeat interrupted",
+        "career": "career-profile career-friends-code career-friends-list career-friend-profile "
+                  "career-history career-result career-result-bottom career-website career-devices "
+                  "career-protect recovery-codes recovery-entry leaderboard",
+    },
+    "Menu & controls": {
+        "menu": "game-menu offline-game-menu match-menu offline-practice-controls",
+        "settings": "settings-sound settings-graphics settings-camera settings-hud "
+                    "settings-language settings-about",
+        "debug": "debug-tools debug-console debug-hud combat-test",
+    },
+}
+
+# Additional design states outside the current capture contract.
+EXTRAS = {
+    "boot": ("Preparing the arena", "frontend/boot"),
+    "legal": ("Before you play", "legal"),
+    "legal-doc": ("Document links", "legal"),
+    "region": ("Account region", "account_region"),
+    "region-restart": ("Switch account region", "account_region"),
+    "resume-match": ("Resume a match", "frontend/home"),
+    "update-available": ("Optional update", "update"),
+    "update-required": ("Required update", "update"),
+    "server-entry": ("Server address", "mobile_ui"),
+    "invitation": ("Incoming party invite", "frontend/home"),
+    "protection-prompt": ("Protect progress prompt", "career_protection"),
+    "favorite": ("Favorite hero", "team/practice_picker"),
+    "shard-picker": ("Shard Causeway · pick", "team"),
+    "collection-included": ("Included heroes", "frontend/collection"),
+    "avatar-motion": ("Avatar animation preview", "frontend/collection"),
+    "face": ("Hero face", "frontend/collection/face"),
+    "weapons": ("Equipped weapons", "frontend/collection"),
+    "ekza-account": ("Connect Ekza", "ekza_account"),
+    "wallet": ("Optional wallet", "ekza_account"),
+    "ranked-draft": ("Ranked draft", "frontend/draft/ranked"),
+    "draft-avatars": ("Draft · avatars", "frontend/draft"),
+    "draft-weapons": ("Draft · weapons", "frontend/draft"),
+    "draft-locked": ("Draft · locked", "frontend/draft"),
+    "draft-error": ("Draft · roster changed", "frontend/draft"),
+    "loading-failed": ("Connection problem", "frontend/loading"),
+    "shard-hud": ("Shard Causeway · HUD", "match_hud"),
+    "shard-score": ("Shard Causeway · score", "edge_hud"),
+    "shop-away": ("Shop · outside sanctuary", "shop"),
+    "reconnect": ("Match recovery", "net/recovery_ui"),
+    "sculpture": ("Community sculpture", "sponsorship/info"),
+    "vote-remake": ("Remake vote", "pause_menu/match_votes/prompt"),
+    "vote-surrender": ("Surrender vote", "pause_menu/match_votes/prompt"),
+    "defeat": ("Defeat & rematch", "frontend/postmatch"),
+    "interrupted": ("Interrupted match", "frontend/postmatch"),
+    "recovery-codes": ("Recovery codes", "career_protection"),
+    "recovery-entry": ("Recover account", "career_protection"),
+    "leaderboard": ("Rating & leaderboard", "frontend/home"),
+    "match-menu": ("Online match menu", "pause_menu"),
+    "settings-camera": ("Settings · camera", "pause_menu"),
+    "settings-hud": ("Settings · HUD layout", "pause_menu"),
+    "settings-about": ("Settings · about", "pause_menu"),
+    "debug-console": ("Debug console", "debug/console"),
+    "debug-hud": ("Debug HUD", "debug/hud"),
+}
+
+# Pair native variants with examples. Fail on an unreviewed new tab or modal.
+ENUMS = {
+    ("frontend/mod", "AppScreen"): {
+        "Home": "home", "Lobby": "party-lobby", "Card": "profile-card",
+        "Collection": "collection", "HeroSelect": "hero-select", "Searching": "searching",
+        "Draft": "draft", "Loading": "loading-shell", "InMatch": "hud", "PostMatch": "result",
+    },
+    ("ui/modal", "ModalId"): {
+        "Pause": "game-menu", "Career": "career-profile", "Shop": "shop",
+        "Supporter": "supporter-solar", "Sculpture": "sculpture", "Scoreboard": "scoreboard",
+        "ServerEntry": "server-entry", "Help": "home-help", "Legal": "legal", "Boot": "boot",
+    },
+    ("pause_menu", "SettingsTab"): {
+        name: "settings-" + name.lower()
+        for name in ("Sound", "Graphics", "Camera", "Hud", "Language", "About")
+    },
+    ("career", "CareerModal"): {
+        "Closed": "home", "Profile": "career-profile", "History": "career-history",
+        "Result": "career-result", "Friends": "career-friends-list",
+        "FriendProfile": "career-friend-profile", "WebLink": "career-website",
+        "Devices": "career-devices", "Protect": "career-protect",
+    },
+    ("frontend/collection", "CollectionFilter"): {
+        "All": "collection", "Included": "collection-included", "Studio": "avatar-studio",
+        "Weapons": "weapons", "Face": "face",
+    },
+    ("frontend/draft", "PickerTab"): {
+        "Avatars": "draft-avatars", "Classes": "draft", "Weapons": "draft-weapons",
+    },
+}
+
+TITLES = {
+    "settings-language": "Settings · language",
+    "debug-tools": "Debug tools",
+    "respawn-defeat": "Respawn countdown",
+    "hero-select-rejection": "Hero select · join rejected",
+    "phone-target-scoreboard": "Phone · target & score",
+    "post-match-real": "Saved match result",
+    "searching-real": "Queue with players",
+    "party-lobby-members": "Party invitations",
+    "avatar-studio": "Studio catalogue",
+    "result": "Victory",
+}
+TASKS = {
+    "picker": "01 · 03 · 04", "score": "02", "home": "05", "appearance": "05",
+    "card": "05", "guide": "06", "shop": "07", "menu": "07", "battle": "07",
+    "social": "07", "settings": "08", "party": "09", "queue": "09",
+    "draft": "09", "loading": "09", "result": "10", "career": "10",
+    "aura": "10", "account": "10", "start": "11", "notice": "11", "debug": "12",
+}
+
+
+# Selector to native node/test identifier, scoped to one Rust module.
+# Shared shells inherit names only where the same widget is mounted.
+CONTROLS = [
+    ("home offline-home offline-return-home gamepad home-help-closed", "frontend/home", {
+        "HomePlay": '[data-do="launch"]', "HomeCollection": '[data-do="collection"]',
+        "HomeHistory": '[data-do="go/career-history"]', "HomeParty": '[data-do="go/party-lobby"]',
+        "HomeSettings": '[data-do="go/game-menu"]',
+    }),
+    ("offline-hero-picker favorite", "team/practice_picker", {
+        "PracticePickerRoot": ".hero-view", "PracticeRoster": ".roster",
+        "PracticeStage": ".hero-pane", "PracticePreview": ".preview-figure",
+        "PracticeHeroName": ".hero-line h2", "PracticeHeroRole": ".role",
+    }),
+    ("offline-hero-picker", "team/practice_picker", {"FindMatchButton": ".start-play"}),
+    ("collection", "frontend/collection", {
+        "CollectionBack": ".row-title .hit", "CollectionGrid": ".roster",
+        "AvatarDetailPanel": ".hero-pane",
+    }),
+    ("profile-card", "frontend/card", {"CardBack": ".frame > header .hit"}),
+    ("party-lobby", "frontend/lobby", {"LobbyBack": ".frame > header .hit"}),
+    ("draft party-stage-draft ranked-draft", "frontend/draft", {
+        "DraftLock": '[data-do="go/draft-locked"]', "DraftCancel": ".frame > header .hit",
+    }),
+    ("searching searching-real", "frontend/searching", {"SearchingCancel": '.actions [data-do="go/home"]'}),
+    ("loading-teams party-stage-loading", "frontend/loading", {
+        "LoadingTipArea": ".loading-tip", "LoadingTipText": ".loading-tip span",
+    }),
+    ("home-help hud-help", "help_overlay", {"HelpDismissButton": ".actions .strong"}),
+    ("hud offline-practice shard-hud", "edge_hud", {"MatchScoreButton": ".score-ribbon"}),
+    ("hud offline-practice shard-hud", "shop", {"GoldShopButton": ".hud-map .choice"}),
+    ("shop shop-purchase shop-away", "shop", {"ShopCloseButton": ".frame > header .hit"}),
+    ("scoreboard phone-target-scoreboard shard-score", "edge_hud", {
+        "ScoreboardCloseButton": '[data-do="closeScore"]',
+        "ScoreboardGreenRows": ".team.green", "ScoreboardBlueRows": ".team.blue",
+    }),
+    ("chat offline-local-chat", "social", {"SocialPhoneComposer": ".comms"}),
+    ("result defeat post-match post-match-real interrupted", "frontend/postmatch", {
+        "PostMatchBackToMenu": '[data-do="go/home"]',
+    }),
+]
+
+# Add a short verification record after comparing a native build with the HTML.
+# Example format per screen ID: build, viewport, evidence path and remaining differences.
+PARITY = {}
+
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def screen_index():
+    native = read(ROOT / "scripts/ui_screen_map.json")
+    entries = {}
+    for kind in ("screens", "gaps"):
+        for row in native[kind]:
+            key = row["id"]
+            require(key not in entries, f"Duplicate native ID {key}")
+            entries[key] = {k: row[k] for k in ("title", "source", "run", "frame", "profiles", "route", "app_screen") if k in row}
+            entries[key]["kind"] = "Mapped" if kind == "screens" else "Gap"
+    for key, (title, module) in EXTRAS.items():
+        require(key not in entries, f"{key} is now mapped. Remove its extra entry.")
+        entries[key] = dict(title=title, source=f"client/src/{module}.rs", kind="Additional")
+
+    screens = {}
+    for group, views in GROUPS.items():
+        for view, keys in views.items():
+            for key in keys.split():
+                require(key in entries and key not in screens, f"Unknown or duplicate view {key}")
+                entry = entries[key]
+                require((ROOT / entry["source"]).is_file(), f"Missing Rust source for {key}")
+                entry["title"] = TITLES.get(key, entry["title"])
+                screens[key] = dict(group=group, view=view, task=TASKS[view], **entry)
+    require(entries.keys() == screens.keys(), f"Missing HTML views {entries.keys() - screens.keys()}")
+    for (module, enum), routes in ENUMS.items():
+        source = (SOURCE / f"{module}.rs").read_text()
+        body = re.search(rf"enum\s+{enum}\s*{{([^}}]*)}}", source)
+        require(body, f"Cannot find {enum} in {module}")
+        variants = set(re.findall(r"^\s*(\w+)\s*,", body.group(1), re.M))
+        require(variants == routes.keys(), f"Review {enum} variants {variants ^ routes.keys()}")
+        for name, key in routes.items():
+            require(key in screens, f"{enum}::{name} has no HTML route")
+            screens[key].setdefault("bindings", []).append(f"{enum}::{name}")
+    for keys, module, controls in CONTROLS:
+        path = f"client/src/{module}.rs"
+        source = (ROOT / path).read_text()
+        for key in keys.split():
+            for name, selector in controls.items():
+                require(f'"{name}"' in source, f"Review {name} in {path} for #{key}")
+                screens[key].setdefault("controls", {})[name] = [selector, path]
+    for key, record in PARITY.items():
+        require(key in screens and record.strip(), f"Missing comparison details for {key}")
+        screens[key]["parity"] = record
+    return screens
+
+
+def catalog():
+    copy = read(HERE / "copy.json")
+    data = ROOT / "shared/assets/catalog"
+    classes = read(data / "heroes.json")["classes"]
+    sheets = read(ROOT / "client/assets/ui/skills/manifest.json")["atlases"]
+    names = read(ROOT / "client/i18n/en/hero.json")
+    abilities = read(ROOT / "client/i18n/en/ability.json")
+    heroes = {}
+    for hero in classes:
+        key = hero["id"]
+        for prefix in ("m", "p"):
+            require((HERE / f"art/{prefix}_{key}.webp").is_file(), f"Add artwork for {key}")
+        sheet = next(a for a in sheets if key in a["classes"])
+        skills = hero.get("skills") or [a["id"] for a in hero["abilities"]]
+        heroes[key] = dict(
+            role=hero["role"], name=names[f"hero.{key}.name"], summary=copy["summaries"][key],
+            atlas=sheets.index(sheet), row=sheet["classes"].index(key), rows=sheet["rows"],
+            skills=[[abilities[f"ability.{skill}.name"], abilities[f"ability.{skill}.desc"]]
+                    for skill in skills],
+        )
+    items = [{k: item[k] for k in ("id", "name", "cost", "description")}
+             for item in read(data / "items.json")["items"]]
+    return dict(heroes=heroes, looks=copy["looks"], items=items)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="Refresh checked-in browser data")
+    args = parser.parse_args()
+    screens = screen_index()
+    data = catalog()
+    for name, value in [("screens", screens), ("catalog", data)]:
+        target = HERE / f"{name}.js"
+        rows = [f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in value.items()]
+        content = "// Updated by sync.py --write. Edit the source data first.\n"
+        if name == "catalog":
+            content += "const catalog = " + json.dumps(value, indent=2, ensure_ascii=False) + ";\n"
+        else:
+            content += "const screens = {\n" + ",\n".join(rows) + "\n};\n"
+        if args.write:
+            target.write_text(content, encoding="utf-8")
+        require(target.is_file() and target.read_text() == content,
+                f"{target.name} is stale. Run python3 prototypes/ui-mirror/sync.py --write")
+    print(f"UI mirror: {len(screens)} views, {len(ENUMS)} Rust enums, "
+          f"{len(data['heroes'])} heroes, {len(data['items'])} items")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, OSError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,328 @@
+// Optional browser regression pass for a checkout or a self-contained export.
+// Use an existing Playwright installation. The viewer itself has no dependencies.
+const { resolve } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+const file = process.argv[2] || resolve(__dirname, "index.html");
+(async () => {
+  const b = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+  });
+  try {
+    const page = await b.newPage({ viewport: { width: 1280, height: 860 }, hasTouch: true });
+    page.setDefaultTimeout(4500);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("requestfailed", (r) => errors.push(r.failure().errorText + " " + r.url().slice(0, 120)));
+    page.on("request", (r) => {
+      if (/^https?:/.test(r.url())) errors.push("Network access");
+    });
+    const click = async (a) =>
+      page
+        .locator('button[data-do="' + a + '"]')
+        .first()
+        .click();
+    const visit = async (id) =>
+      assert.equal(await page.locator("#game").getAttribute("data-screen"), id);
+    await page.goto(pathToFileURL(resolve(file)).href + "#favorite");
+    await page.evaluate(() => document.fonts.ready);
+    const result = await page.evaluate(async () => {
+      let problems = [],
+        seen = 0,
+        tested = 0;
+      const ok = (f, why) => {
+        if (!f) problems.push(why);
+      };
+      const rect = (s) =>
+          (typeof s === "string" ? document.querySelector(s) : s).getBoundingClientRect(),
+        k = rect("#game").height / 360;
+      const inside = (c, p) => {
+        const a = rect(c),
+          b = rect(p);
+        return (
+          a.left >= b.left - 0.2 &&
+          a.right <= b.right + 0.2 &&
+          a.top >= b.top - 0.2 &&
+          a.bottom <= b.bottom + 0.2
+        );
+      };
+      function size(e) {
+        const r = rect(e);
+        return [r.width / k, r.height / k].map((v) => Number(v.toFixed(2)));
+      }
+      for (let [key, url] of Object.entries(assets)) {
+        let img = new Image();
+        img.src = url;
+        try {
+          await img.decode();
+        } catch (e) {
+          problems.push("Asset " + key);
+        }
+      }
+      function cards() {
+        for (const row of document.querySelectorAll(".hero-row")) {
+          ok(Math.abs(rect(row).right - rect(row.lastElementChild).right) < 0.5, "empty space");
+          ok(Math.abs(rect(row).left - rect(row.firstElementChild).left) < 0.5, "left drift");
+        }
+        for (const el of document.querySelectorAll(".tile"))
+          ok(
+            size(el).every((t) => t >= 43.9),
+            "small target " + el.innerText,
+          );
+        for (const el of document.querySelectorAll(".tile .label"))
+          ok(
+            el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+            el.innerText + " clipped",
+          );
+      }
+      const tiles = () =>
+        Array.from(document.querySelectorAll(".tile")).filter((e) => inside(e, ".roster")).length;
+      const counts = () =>
+        [...document.querySelectorAll(".hero-row")].map((e) => e.childElementCount).join("/");
+      const first = size(".tile");
+      const visible = tiles();
+      ok(visible === 8, "visible " + visible);
+      ok(counts() === "4/4/3/3/3", "named");
+      cards();
+      const star = size(".side-action");
+      ok(
+        star.every((n) => n >= 44),
+        "star hit",
+      );
+      for (const n of [1, 2]) {
+        act("more");
+        $(".roster").onscroll();
+        ok($(".roster").scrollTop > 0, "scrolling");
+      }
+      ok(inside('[data-do="hero/adventurer"]', ".roster"), "last hero clipped");
+      act("hero/adventurer");
+      ok(inside(".tile.selected", ".roster"), "manual scroll lost");
+      act("reset");
+      act("layout");
+      cards();
+      ok(tiles() === 17 && counts() === "6/6/5", "overview");
+      for (const id of Object.keys(heroes)) {
+        act("hero/" + id);
+        let h = heroes[id];
+        seen++;
+        ok($(".hero-line h2").textContent === h.name, id + " heading");
+        ok(inside(".hero-line .role", ".hero-line"), id + " role");
+        ok(rect(".hero-line").top > rect(".preview-figure").bottom - 1, id + " name vs feet");
+        ok(inside(".preview-figure", "#game"), id + " model");
+        ok(inside(".playstyle", ".hero-pane"), id + " caption");
+        ok($(".playstyle").scrollHeight <= 33, id + " caption tall");
+        ok(rect(".side-action").left > rect(".preview-figure").right, id + " action overlaps");
+        for (let i = 0; i < 4; i++) {
+          act("skill/" + i);
+          tested++;
+          ok($(".skill-tip").innerText.includes(h.skills[i][0]), id + " title");
+          ok($(".skill-tip").innerText.includes(h.skills[i][1]), id + " text");
+          ok(
+            inside(".skill-tip", "#game") &&
+              rect(".skill-tip").right <= rect(".skills").left &&
+              rect(".skill-tip").bottom < rect(".side-action").top,
+            "tooltip collision",
+          );
+          ok($(".skill-tip").scrollHeight <= $(".skill-tip").clientHeight + 1, id + " clipped tip");
+        }
+      }
+      for (const role of Object.keys(roles).slice(1)) {
+        act("role/" + role);
+        cards();
+        const names = [...document.querySelectorAll(".tile")].map((e) => e.dataset.do.split("/")[1]);
+        ok(
+          names.every((i) => heroes[i].role === role) &&
+            names.length === Object.values(heroes).filter((h) => h.role === role).length,
+          "filter " + role,
+        );
+        ok(!$(".skill-tip"), "open tip on " + role);
+      }
+      act("open/scoreboard");
+      const board = size(".board");
+      for (const t of document.querySelectorAll(".team")) {
+        ok(t.querySelectorAll(".score-row").length === 5, "five rows per team");
+        for (const row of t.querySelectorAll(".score-row")) {
+          ok(inside(row, ".board") && size(row)[1] >= 43.99, "row clipped");
+          ok(
+            row.scrollWidth <= row.clientWidth + 1 && row.scrollHeight <= row.clientHeight + 1,
+            "overflow row",
+          );
+        }
+      }
+      ok((rect("#game").bottom - rect(".board").bottom) / k >= 20, "safe bottom");
+      ok((rect(".board").top - rect("#game").top) / k >= 12, "safe top");
+      ok(document.querySelectorAll(".local").length === 1, "one own row");
+      act("open/collection");
+      cards();
+      ok(tiles() === 8, "all eight portraits must fit");
+      for (let i = 0; i < looks.length; i++) {
+        act("look/" + i);
+        ok(inside(".art-look", "#game") && inside(".hero-line", "#game"), "look " + i);
+      }
+      act("reset");
+      ok(document.documentElement.scrollWidth <= innerWidth, "horizontal scroll");
+      return { seen, tested, first, visible, star, board, problems };
+    });
+    console.log("Geometry and roster", result);
+    assert.deepEqual(result.problems, []);
+    await click("locate/PracticeRoster");
+    assert.equal(await page.locator(".roster.found-control").count(), 1);
+    await click("skill/0");
+    await click("role/support");
+    assert.equal(await page.locator(".skill-tip").count(), 0);
+    await click("show");
+    await click("layout");
+    await click("hero/chainkeeper");
+    await click("confirm");
+    assert.equal((await page.locator(".hero-link").innerText()).toLowerCase(), "chainkeeper");
+    await click("collection");
+    await click("go/face");
+    await click("face/Profile picture");
+    assert.equal(await page.locator(".wardrobe h3").innerText(), "Profile picture");
+    await click("go/weapons");
+    await click("weapon/Swift Grip");
+    assert.equal(await page.locator(".wardrobe h3").innerText(), "Swift Grip");
+    await click("go/collection");
+    await click("look/2");
+    await click("profile");
+    assert.equal((await page.locator(".hero-link").innerText()).toLowerCase(), "chainkeeper");
+    await click("launch");
+    await click("confirm");
+    await visit("offline-practice");
+    await click("go/scoreboard");
+    assert.equal(await page.locator(".score-row").count(), 10);
+    await click("modal/gold");
+    await click("hide");
+    await click("closeScore");
+    await visit("offline-practice");
+    await click("go/shop");
+    await click("buy/0");
+    await visit("shop-purchase");
+    assert.equal(await page.locator(".owned").count(), 1);
+    await click("go/offline-practice");
+    await click("go/offline-game-menu");
+    await click("go/settings-sound");
+    await click("go/settings-hud");
+    await click("go/home-help");
+    await click("back");
+    await visit("settings-hud");
+    await click("back");
+    await visit("offline-game-menu");
+    await click("go/offline-return-home");
+    await click("modal/modes");
+    await click("mode/shard");
+    await click("launch");
+    await click("confirm");
+    await visit("shard-hud");
+    await click("go/shard-score");
+    assert.equal(await page.locator(".score-row").count(), 6);
+    await click("closeScore");
+    await visit("shard-hud");
+    await click("open/home");
+    await click("go/party-lobby");
+    await click("go/party-stage-five");
+    await click("go/party-stage-draft");
+    await click("inspect/mage");
+    await click("go/draft-locked");
+    await click("go/party-stage-countdown");
+    await click("go/party-stage-loading");
+    await click("go/in-match-first");
+    await click("go/chat");
+    await page.fill("#chat", "<image>");
+    await click("send");
+    assert.equal(await page.locator(".comms p").last().textContent(), "You　<image>");
+    await page.locator('.comms [data-do="go/reaction-wheel"]').click();
+    await click("react/2");
+    await click("go/hud");
+    await click("go/match-menu");
+    await click("go/result");
+    await visit("result");
+    await click("go/home");
+    await click("modal/modes");
+    await click("mode/ranked");
+    await click("launch");
+    await click("go/searching-real");
+    await click("go/ranked-draft");
+    assert.ok(await page.locator('[data-do="inspect/warrior"]').isDisabled());
+    await click("browse");
+    await page.fill("#query", "edge_hud.rs");
+    await page.locator('#inventory [data-do="open/scoreboard"]').click();
+    await visit("scoreboard");
+    await page.locator("#capture").setInputFiles({
+      name: "local.png",
+      mimeType: "image/png",
+      buffer: await page.locator("#device").screenshot(),
+    });
+    await page.locator("#blend").waitFor({ state: "visible" });
+    await click("compare/bevy");
+    assert.ok(await page.locator("#baseline").isVisible());
+    await click("clear");
+    assert.ok(await page.locator("#baseline").isHidden());
+    await click("reset");
+    await click("expand");
+    await page.locator('button[data-do="hero/ranger"]').tap();
+    await page.locator(".save-star").tap();
+    assert.equal((await page.locator(".hero-link").innerText()).toLowerCase(), "ranger");
+    await page.keyboard.press("Escape");
+    await click("reset");
+    const routes = await page.evaluate(() => Object.keys(screens));
+    // Visit each route through the actual navigation, including native gaps.
+    for (const id of routes) {
+      const issues = await page.evaluate(async (id) => {
+        const issues = [];
+        act("open/" + id);
+        const frame = game.getBoundingClientRect();
+        if (
+          !game.children.length ||
+          game.innerHTML.includes("undefined") ||
+          !game.querySelector("button[data-do]")
+        )
+          issues.push("empty or incomplete");
+        if (location.hash !== "#" + id || game.dataset.screen !== id) issues.push("route");
+        if (!$("#source-info").textContent.includes(screens[id].source)) issues.push("source");
+        for (const name of Object.keys(screens[id].controls || {})) {
+          if (!game.querySelector('[data-bevy="' + name + '"]')) issues.push("Control " + name);
+        }
+        for (const el of game.querySelectorAll("button, input, .score-row, h1, h2, .sheet, .surface")) {
+          if (el.closest(".scroll,.roster")) continue;
+          const bounds = el.getBoundingClientRect();
+          if (
+            bounds.top < frame.top - 0.8 ||
+            bounds.bottom > frame.bottom + 0.8 ||
+            bounds.left < frame.left - 0.8 ||
+            bounds.right > frame.right + 0.8
+          )
+            issues.push(el.className + " outside frame");
+          if (el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+            issues.push(el.className + " overflows");
+        }
+        for (const button of game.querySelectorAll('[data-do^="go/"]')) {
+          if (!Object.hasOwn(screens, button.dataset.do.slice(3))) issues.push(button.dataset.do);
+        }
+        for (const image of game.querySelectorAll("img")) await image.decode();
+        if (reference()) {
+          act("compare/overlay");
+          await $("#baseline").decode();
+          act("compare/design");
+        }
+        return issues;
+      }, id);
+      assert.deepEqual(issues, [], id + " " + issues);
+    }
+    await page.reload();
+    await visit(routes.at(-1));
+    await page.close();
+    assert.deepEqual(errors, []);
+    console.log(
+      routes.length +
+        " screens, source links, local comparison, tap, shop, chat, party, draft and both team sizes passed.",
+    );
+  } finally {
+    await b.close();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
