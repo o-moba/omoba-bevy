@@ -33,6 +33,7 @@ pub(super) fn order_hero_animation(app: &mut App) {
 
 pub(crate) fn register_hero_animation_systems(app: &mut App) {
     order_hero_animation(app);
+    super::cape::register(app);
     app.init_resource::<PlayerAnimationLibrary>()
         .init_resource::<crate::humanoid::HumanoidRuntimeLibrary>()
         .add_systems(

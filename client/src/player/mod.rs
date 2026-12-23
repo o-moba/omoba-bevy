@@ -1,4 +1,5 @@
 mod animation;
+mod cape;
 mod facing;
 mod input;
 mod motion;
