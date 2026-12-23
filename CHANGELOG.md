@@ -1401,6 +1401,29 @@ All notable changes are recorded here. The canonical version is
   An iPhone export refused on the command line now hands the kept archive to Xcode
   Organizer instead of failing. Release tooling only; no game, protocol or CI change.
 
+## [0.50.0] - 2026-12-23
+
+### Changed
+
+- Choose a mode on Home and start it with Play. Heroes, Appearance, History
+  and Party each have their own entry. Offline practice stays available when
+  the service cannot be reached.
+- Inspect a hero and all four abilities beside the roster. A small star saves
+  a favorite. Switching roles or backing out leaves the saved choice alone.
+- Browse the shop with your gold and equipped items in view. Return to the
+  field from the menu without scrolling past the settings.
+- Keep lane choices visible while browsing draft picks. Review both teams
+  and the result before playing again or returning to Home.
+
+### Fixed
+
+- Fit portrait rows to the space available on short landscape screens and
+  keep the last hero reachable. Match Score fits both five-player teams.
+- First-match tips leave the field visible on phones. The complete guide
+  remains available from the menu.
+- Reset camera settings separately from graphics and return to the menu
+  that opened Settings.
+
 ## [0.49.1] - 2026-12-23
 
 ### Fixed
