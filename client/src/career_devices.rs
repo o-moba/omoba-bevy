@@ -48,13 +48,32 @@ pub(super) struct DeviceState {
     /// This request is a VK sign-in (`Action::SocialStart`).
     pub social: bool,
     method: Option<SignInMethod>,
-    methods: Option<Vec<SignInMethod>>,
+    pub(super) methods: Option<Vec<SignInMethod>>,
     /// The portal page was opened (or offered) for the request's code.
     pub browser_opened: bool,
     /// This request was started by «Enter a recovery code» (LR-18): it asks
     /// for a saved code first.
     pub recovery_entry: bool,
 }
+impl DeviceState {
+    pub(super) fn presentation(&self) -> Self {
+        Self {
+            enrollment: self.enrollment.clone(),
+            status: self.status.clone(),
+            email_intent: self.email_intent,
+            busy: self.busy,
+            message: self.message.clone(),
+            restart_required: self.restart_required,
+            social: self.social,
+            method: self.method,
+            methods: self.methods.clone(),
+            browser_opened: self.browser_opened,
+            recovery_entry: self.recovery_entry,
+            ..default()
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Worker {
     key: Option<SigningKey>,
@@ -850,13 +869,7 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             ui::GOLD,
             "DeviceMessage",
         );
-        label(
-            parent,
-            career.form_error.clone().unwrap_or_default(),
-            15.,
-            ui::GOLD,
-            "DeviceInputError",
-        );
+        input_error(parent, career, 15., "DeviceInputError");
         return;
     }
     label(parent, tr("devices.title"), 26., ui::GOLD, "DeviceTitle");
@@ -1095,13 +1108,7 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
         ui::GOLD,
         "DeviceMessage",
     );
-    label(
-        parent,
-        career.form_error.clone().unwrap_or_default(),
-        15.,
-        ui::GOLD,
-        "DeviceInputError",
-    );
+    input_error(parent, career, 15., "DeviceInputError");
 }
 pub(super) fn recovery_field(state: &DeviceState) -> String {
     if state.email_intent.is_some() {

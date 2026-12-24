@@ -6,7 +6,10 @@
 //! collections, authors, licences and clip names are data and stay as authored.
 // i18n-strict
 
-use crate::ui::Button;
+use crate::ui::{
+    Button,
+    viewport::{MenuViewport, Viewport},
+};
 use bevy::input::mouse::MouseMotion;
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
@@ -176,26 +179,37 @@ fn fit_catalogue_tiles(
     }
 }
 
+#[derive(Component)]
+enum CollectionPart {
+    Root,
+    Surface,
+    Clips,
+    Details,
+    Grid,
+    Preview,
+}
+
 fn layout_collection(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    scale: Res<UiScale>,
-    mobile: Option<Res<crate::mobile_controls::MobileControls>>,
-    mut nodes: Query<(&Name, &mut Node)>,
+    menu: MenuViewport,
+    mut nodes: Query<(Ref<CollectionPart>, &mut Node)>,
+    mut previous: Local<Option<(Viewport, bool)>>,
 ) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let compact = window.height() < 600.0;
-    let height = window.height() / scale.0.max(0.1);
-    let [left, right, top, bottom] = mobile
-        .as_deref()
-        .filter(|m| m.enabled)
-        .map(|m| [m.safe.left, m.safe.right, m.safe.top, m.safe.bottom])
-        .unwrap_or([0.; 4])
-        .map(|v| v / scale.0.max(0.1));
-    for (name, mut node) in &mut nodes {
-        match name.as_str() {
-            "CollectionScreen" => {
+    let Some(window) = menu.window() else { return };
+    let compact = window.height() < 600.;
+    let view = menu.current();
+    let resized = previous.replace((view, compact)) != Some((view, compact));
+    let crate::mobile_controls::MobileSafeInsets {
+        left,
+        right,
+        top,
+        bottom,
+    } = view.safe;
+    for (part, mut node) in &mut nodes {
+        if !resized && !part.is_changed() {
+            continue;
+        }
+        match *part {
+            CollectionPart::Root => {
                 node.padding = if compact {
                     UiRect {
                         left: Val::Px((left + 8.).max(32.)),
@@ -208,9 +222,9 @@ fn layout_collection(
                 };
                 node.row_gap = Val::Px(if compact { 8.0 } else { 20.0 });
             }
-            "AvatarPreviewSurface" => {
+            CollectionPart::Surface => {
                 node.height = if compact {
-                    Val::Px((height - top - bottom - 190.).max(80.))
+                    Val::Px((view.available().y - 190.).max(80.))
                 } else {
                     Val::Auto
                 };
@@ -219,7 +233,7 @@ fn layout_collection(
                 node.max_height = Val::Px(580.0);
                 node.flex_shrink = 0.0;
             }
-            "AvatarClipRow" => {
+            CollectionPart::Clips => {
                 node.display = if compact {
                     Display::None
                 } else {
@@ -229,18 +243,17 @@ fn layout_collection(
                 node.flex_shrink = 0.0;
                 node.overflow = Overflow::visible();
             }
-            "AvatarDetailPanel" => {
+            CollectionPart::Details => {
                 node.row_gap = Val::Px(if compact { 2.0 } else { 8.0 });
                 node.flex_shrink = 0.0;
             }
-            "CollectionGrid" => {
+            CollectionPart::Grid => {
                 node.width = Val::Percent(if compact { 60. } else { 49. });
                 node.padding = UiRect::all(Val::Px(if compact { 8.0 } else { 20.0 }));
             }
-            "CollectionPreview" => {
+            CollectionPart::Preview => {
                 node.padding = UiRect::all(Val::Px(if compact { 8.0 } else { 20.0 }));
             }
-            _ => {}
         }
     }
 }
@@ -363,6 +376,7 @@ fn spawn_catalogue_grid(
                         12.0,
                         theme::MUTED,
                     ),
+                    ConnectionLine::Catalogue,
                     Name::new("CollectionStudioStatus"),
                 ));
                 grid.spawn(Node {
@@ -397,6 +411,7 @@ fn spawn_catalogue_grid(
                         11.0,
                         theme::MUTED,
                     ),
+                    ConnectionLine::Account,
                     Name::new("CollectionAccountStatus"),
                 ));
             }
@@ -440,6 +455,7 @@ fn spawn_catalogue_grid(
             );
             grid.spawn((
                 widgets::label(&crate::passport::wallet_status_line(), 11.0, theme::MUTED),
+                ConnectionLine::Wallet,
                 Name::new("CollectionWalletStatus"),
             ));
         }
@@ -520,6 +536,7 @@ fn spawn_weapon_choices(
                         11.0,
                         theme::MUTED,
                     ),
+                    ConnectionLine::Account,
                     Name::new("CollectionAccountStatus"),
                 ));
                 if !choices.iter().any(|c| c.group == group) {
@@ -593,22 +610,41 @@ pub(super) fn library_hint(connected: bool) -> String {
     trf(key, &[("market", &crate::session_config::market_address())])
 }
 
-fn refresh_connection_labels(mut labels: Query<(&Name, &mut Text)>) {
-    let account = crate::passport::avatar_account_status_line();
-    let wallet = crate::passport::wallet_status_line();
-    let account_button = crate::passport::account_button_label();
-    let wallet_button = crate::passport::wallet_button_label();
-    let catalogue = omoba_passport::store::catalogue_status();
-    for (name, mut text) in &mut labels {
-        let value = match name.as_str() {
-            "CollectionAccountStatus" => account.as_str(),
-            "CollectionWalletStatus" => wallet.as_str(),
-            "CollectionStudioStatus" => crate::i18n::data::catalogue_status(&catalogue),
-            "CollectionConnectAccountLabel" => account_button,
-            "CollectionConnectWalletLabel" => wallet_button,
-            _ => continue,
+#[derive(Component)]
+enum ConnectionLine {
+    Account,
+    Wallet,
+    Catalogue,
+}
+
+fn refresh_connection_labels(
+    mut lines: Query<(&ConnectionLine, &mut Text)>,
+    buttons: Query<(&UiAction<CollectionAction>, &crate::ui::widgets::KitParts)>,
+    mut labels: Query<&mut Text, Without<ConnectionLine>>,
+) {
+    for (line, mut text) in &mut lines {
+        let value = match line {
+            ConnectionLine::Account => crate::passport::avatar_account_status_line(),
+            ConnectionLine::Wallet => crate::passport::wallet_status_line(),
+            ConnectionLine::Catalogue => {
+                crate::i18n::data::catalogue_status(&omoba_passport::store::catalogue_status())
+                    .to_owned()
+            }
         };
         if text.0 != value {
+            text.0 = value;
+        }
+    }
+    for (action, parts) in &buttons {
+        let value = match action.0 {
+            CollectionAction::ConnectAccount => crate::passport::account_button_label(),
+            CollectionAction::ConnectWallet => crate::passport::wallet_button_label(),
+            _ => continue,
+        };
+        if let Some(label) = parts.label
+            && let Ok(mut text) = labels.get_mut(label)
+            && text.0 != value
+        {
             text.0 = value.to_owned();
         }
     }
@@ -715,6 +751,7 @@ fn spawn_collection(
             AppScreen::Collection,
             "CollectionScreen",
         ))
+        .insert(CollectionPart::Root)
         .with_children(|root| {
             living_background::spawn(
                 root,
@@ -796,6 +833,7 @@ fn spawn_collection(
                     BorderColor::all(theme::PANEL_EDGE),
                     CollectionGrid,
                     CatalogueRevision(catalogue.revision),
+                    CollectionPart::Grid,
                     Name::new("CollectionGrid"),
                 ))
                 .with_children(|grid| {
@@ -825,6 +863,7 @@ fn spawn_collection(
                     },
                     KitImage::frame(Frame::Panel),
                     BorderColor::all(theme::PANEL_EDGE),
+                    CollectionPart::Preview,
                     Name::new("CollectionPreview"),
                 ))
                 .with_children(|column| {
@@ -842,6 +881,7 @@ fn spawn_collection(
                         },
                         BorderColor::all(theme::PANEL_EDGE),
                         PreviewSurface,
+                        CollectionPart::Surface,
                         Name::new("AvatarPreviewSurface"),
                     ));
                     column.spawn((
@@ -854,6 +894,7 @@ fn spawn_collection(
                             ..default()
                         },
                         ClipRow,
+                        CollectionPart::Clips,
                         Name::new("AvatarClipRow"),
                     ));
                     column.spawn((
@@ -864,6 +905,7 @@ fn spawn_collection(
                             ..default()
                         },
                         DetailPanel,
+                        CollectionPart::Details,
                         Name::new("AvatarDetailPanel"),
                     ));
                 });
@@ -1599,7 +1641,11 @@ mod tests {
             .add_systems(Update, refresh_connection_labels);
         let line = app
             .world_mut()
-            .spawn((Name::new("CollectionStudioStatus"), Text::new("")))
+            .spawn((
+                ConnectionLine::Catalogue,
+                Name::new("CollectionStudioStatus"),
+                Text::new(""),
+            ))
             .id();
         app.world_mut()
             .resource_mut::<Locale>()

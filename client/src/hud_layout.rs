@@ -84,8 +84,7 @@ pub(crate) fn world_to_ui(point: Vec2, ui_scale: Option<&UiScale>) -> Vec2 {
 
 /// The logical UI viewport (window logical size ÷ `UiScale`).
 pub(crate) fn ui_viewport(window: &Window, ui_scale: Option<&UiScale>) -> Vec2 {
-    let scale = ui_scale.map_or(1.0, |scale| scale.0).max(0.1);
-    Vec2::new(window.width(), window.height()) / scale
+    crate::ui::viewport::Viewport::new(Some(window), ui_scale, default()).size
 }
 
 /// Every HUD region of hud.md, in logical UI pixels.

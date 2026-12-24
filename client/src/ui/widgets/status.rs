@@ -345,41 +345,9 @@ mod tests {
 
     #[test]
     fn countdown_number_is_centered_in_real_phone_layout() {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::text::TextPlugin,
-            bevy::transform::TransformPlugin,
-            bevy::input::InputPlugin,
-            bevy::ui::UiPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::picking::PickingPlugin,
-            bevy::picking::InteractionPlugin,
-        ))
-        .init_resource::<Assets<bevy::mesh::Mesh>>()
-        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-        .init_resource::<Assets<TextureAtlasLayout>>();
+        crate::ui::test_id::harness::install_layout(&mut app, 852., 393.);
         add_systems(&mut app);
-        let mut window = Window::default();
-        window.resolution.set_scale_factor_override(Some(1.0));
-        window.resolution.set(852.0, 393.0);
-        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
-        app.world_mut().spawn((
-            Camera2d,
-            Camera {
-                computed: ComputedCameraValues {
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(852, 393),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                ..default()
-            },
-        ));
         let mut ring = Entity::PLACEHOLDER;
         app.world_mut()
             .commands()

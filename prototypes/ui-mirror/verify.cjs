@@ -1,10 +1,60 @@
 // Optional browser regression pass for a checkout or a self-contained export.
 // Use an existing Playwright installation. The viewer itself has no dependencies.
 const { resolve } = require("node:path");
+const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const file = process.argv[2] || resolve(__dirname, "index.html");
+
+// Compare actual Bevy layout with the same controls in the browser.
+// Use panel-local coordinates because safe insets vary between devices.
+async function compareCareerLayout(page, directory) {
+  const report = JSON.parse(readFileSync(resolve(directory, "qa-summary.json"), "utf8"));
+  assert.equal(report.status, "passed", "The native career capture must pass first");
+  const routes = { Profile: "career-profile", Friends: "career-friends-code", History: "career-history" };
+  let checked = 0;
+  for (const [modal, route] of Object.entries(routes)) {
+    const capture = report.captures.find((c) => c.modal === modal && c.scroll_y === 0);
+    assert.ok(capture?.mobile, route + " needs the mobile fixture before scrolling");
+    assert.deepEqual(capture.pixels, [791, 360], "Use the phone reference viewport");
+    const native = (name) => {
+      const node = capture.nodes.find((n) => n.name === name);
+      assert.ok(node?.visible, route + " missing visible " + name);
+      return node;
+    };
+    const panel = native("CareerPanel");
+    const body = native("CareerBody");
+    const controls = await page.evaluate((id) => {
+      act("open/" + id);
+      const frame = game.querySelector('[data-bevy="CareerPanel"]').getBoundingClientRect();
+      const scale = game.getBoundingClientRect().height / 360;
+      return [...game.querySelectorAll("button[data-bevy], input[data-bevy]")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { name: el.dataset.bevy, header: !!el.closest("header"),
+          edges: [(r.left - frame.left) / scale, (r.right - frame.left) / scale,
+            (r.top - frame.top) / scale, (r.bottom - frame.top) / scale] };
+      });
+    }, route);
+    assert.ok(controls.length, route + " has no mapped controls");
+    for (const { name, header, edges } of controls) {
+      const { min: [x, y], size: [w, h] } = native(name);
+      const target = route + " / " + name;
+      const clip = header ? panel : body;
+      assert.ok(w >= 44 && h >= 44 && x >= clip.min[0] && y >= clip.min[1] &&
+        x + w <= clip.min[0] + clip.size[0] && y + h <= clip.min[1] + clip.size[1],
+        target + " is clipped or undersized in Bevy");
+      const left = x - panel.min[0], top = y - panel.min[1];
+      const expected = [left, left + w, top, top + h];
+      // One spacing step horizontally for the different text shapers.
+      assert.ok(edges.every((value, i) => Math.abs(value - expected[i]) <= (i < 2 ? 8 : 2)),
+        target + " edges differ. HTML " + edges.map(Math.round) + ", Bevy " + expected);
+      checked++;
+    }
+  }
+  console.log("Checked " + checked + " career control rectangles against Bevy.");
+}
+
 (async () => {
   const b = await chromium.launch({
     headless: true,
@@ -28,6 +78,10 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
       assert.equal(await page.locator("#game").getAttribute("data-screen"), id);
     await page.goto(pathToFileURL(resolve(file)).href + "#favorite");
     await page.evaluate(() => document.fonts.ready);
+    if (process.env.OMOBA_CAREER_QA_OUTPUT) {
+      await compareCareerLayout(page, process.env.OMOBA_CAREER_QA_OUTPUT);
+      await page.evaluate(() => act("open/favorite"));
+    }
     const result = await page.evaluate(async () => {
       let problems = [],
         seen = 0,
@@ -227,12 +281,92 @@ const file = process.argv[2] || resolve(__dirname, "index.html");
       }
       state.favorite = "warrior";
       act("open/home");
+      const homeNav = $(".side nav");
+      const picker = $(".home .mode");
       act("modal/modes");
-      ok(!$(".home-signature"), "Home label visible through mode chooser");
+      ok($(".home-signature").hidden, "Home label visible through mode chooser");
       act("hide");
-      ok($(".home-signature"), "Home signature missing after closing modes");
+      ok(homeNav.isConnected && !$(".home-signature").hidden && document.activeElement === picker,
+        "closing mode picker remounted Home or lost focus");
+      act("modal/modes");
+      act("mode/practice");
+      ok(picker.isConnected && picker.textContent.includes(modes.practice[0]), "mode label did not update in place");
+      act("go/party-lobby");
+      const rail = $(".people .scroll"), invite = rail.lastElementChild, back = $(".frame header .hit");
+      rail.scrollTop = 150;
+      const offset = rail.scrollTop;
+      invite.focus({ preventScroll: true });
+      invite.click();
+      ok(offset > 0 && rail.scrollTop === offset && back.isConnected && document.activeElement === invite,
+         "party update lost focus, scroll or back control");
+      ok($(".seats").textContent.includes(invite.querySelector("strong").textContent), "wrong member invited");
+      invite.click();
+      ok(rail.isConnected && rail.scrollTop === offset && $(".seats .member").nextElementSibling.classList.contains("empty-slot"),
+        "party removal remounted the social list");
+      act("back");
+      act("go/settings-sound");
+      const sections = $(".settings-pane .rail");
+      const closeSettings = $(".settings-window .trail .hit");
+      const backSettings = $(".settings-window [data-do=back]");
+      const volume = $(".settings-pane [data-setting=Master]");
+      volume.value = 65;
+      volume.dispatchEvent(new Event("input", { bubbles: true }));
+      ok(volume.nextElementSibling.value === "65%", "volume readout out of sync");
+      act("restore/sound");
+      act("go/settings-about");
+      ok(sections.isConnected && inside(".rail .active", sections), "settings did not reveal the last tab");
+      sections.scrollTop = sections.scrollHeight;
+      ok(inside(".rail [data-do='go/home-help']", sections), "guide is not reachable");
+      ok([backSettings, closeSettings].every(el => el.isConnected && inside(el, "#game") &&
+        size(el).every(v => v >= 43.9)), "settings navigation moved into the scroller");
+      backSettings.click();
+      ok(state.page === "game-menu" && inside(".game-panel .strong", ".frame"), "settings Back lost Home menu");
+      act("go/settings-sound");
+      $(".settings-window .trail .hit").click();
+      ok(state.page === "home", "settings Close did not return Home");
       act("go/career-history");
       ok(!$(".home-signature"), "Home label visible through History");
+      for (const [view, steps] of [
+        ["career-history", ["refreshCareer", "go/career-friends-list", "refreshCareer", "go/career-profile", "go/career-history"]],
+        ["supporter-solar", ["go/supporter-lunar", "go/supporter-verdant"]],
+        ["ranked-draft", ["inspect/cleric", "go/draft-avatars", "go/draft-weapons"]],
+        ["settings-sound", ["go/settings-hud", "go/settings-camera"]],
+      ]) {
+        act("open/" + view);
+        const art = game.querySelector(".vista .art");
+        const tabPositions = () => Array.from(game.querySelectorAll(".tabs button, header [data-do=back]"),
+          (el) => [el.dataset.do, rect(el).left, rect(el).top]);
+        const positions = tabPositions();
+        if (view === "career-history") {
+          const actions = Array.from(game.querySelectorAll("header button"), (el) => el.dataset.do);
+          ok(actions.join() === "go/career-profile,go/career-history,go/career-friends-list,go/career-result,refreshCareer,back",
+            "career navigation order");
+        }
+        for (const action of steps) {
+          const button = game.querySelector(`button[data-do="${action}"]:enabled`);
+          ok(button && inside(button, game), view + " missing " + action);
+          button?.click();
+          ok(art && art === game.querySelector(".vista .art"), view + " recreated art on " + action);
+          if (view === "career-history") ok(JSON.stringify(positions) === JSON.stringify(tabPositions()), "career tabs shifted");
+          ok(!!game.querySelector(".toast") === (action === "refreshCareer"), view + " stale refresh");
+        }
+      }
+      act("open/career-friends-code");
+      ok(game.querySelector(".tabs .active")?.dataset.do === "go/career-friends-list", "lookup must keep Friends active");
+      const tag = game.querySelector(".field");
+      tag.value = "Unknown#0000";
+      act("lookupFriend");
+      ok(!game.querySelector(".lookup-result .entry"), "unknown tag returned a player");
+      act("refreshCareer");
+      ok(tag.isConnected && tag.value === "Unknown#0000", "refresh lost the friend draft");
+      tag.value = "Zephyr#4052";
+      act("lookupFriend");
+      ok(!!game.querySelector(".lookup-result .entry"), "sample friend missing");
+      checkTargets(".split");
+      for (const control of [tag, ...game.querySelectorAll(".split button")])
+        ok(inside(control, ".pane"), "friend lookup scrolls before " + control.outerHTML.slice(0,60));
+      act("back");
+      ok(state.page === "home", "Close must dismiss the career panel");
       for (const route of ["invitation", "lobby-news", "update-available", "update-required", "protection-prompt", "connection-states"]) {
         act("open/" + route);
         ok(!$(".veil"), route + " must keep Home interactive");

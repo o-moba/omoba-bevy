@@ -31,21 +31,29 @@ const progress = (n) => `<div class="meter"><i style="width:${n}%"></i></div>`;
 const badge = (title) => `<div class="kicker">${title}</div>`;
 const listItem = (id, label, value = "", pic = "") =>
   btn("go/" + id, label, `${pic}<strong>${label}</strong><span>${value}</span>${icon("next")}`, "entry");
-function tabs(items, cls = "tabs") {
+function tabs(items, cls = "tabs", selected = state.page) {
   return `<nav class="${cls}">${Object.entries(items)
     .map(([id, label]) =>
       btn(
         "go/" + id,
         label,
-        cls === "rail" ? icon({sound:"sound",graphics:"display",camera:"camera",hud:"target",language:"globe",about:"info"}[id.slice(9)]) + label : label,
-        state.page === id ? "active" : "",
-        `aria-pressed="${state.page === id}"`,
+        label,
+        selected === id ? "active" : "",
+        `aria-pressed="${selected === id}"`,
       ),
     )
     .join("")}</nav>`;
 }
 function frame(title, content, tag = "", extra = "", back = "back") {
-  game.innerHTML = `<div class="scene vista ${extra}"><div class="art"></div><section class="frame"><header>${hit(back, "back", "Back")}<h1>${title}</h1><div class="trail">${tag}</div></header><div class="pane">${content}</div></section></div>`;
+  panelFrame(`${hit(back, "back", "Back")}<h1>${title}</h1><div class="trail">${tag}</div>`, content, extra);
+}
+function panelFrame(header, content, extra) {
+  if (!game.firstElementChild)
+    game.innerHTML = '<div><div class="art"></div><section class="frame"></section></div>';
+  const scene = game.firstElementChild;
+  scene.className = "scene vista " + extra;
+  scene.querySelector(".frame").innerHTML =
+    `<header>${header}</header><div class="pane">${content}</div>`;
 }
 function split(left, right, cls = "") {
   return `<div class="split ${cls}"><div class="surface">${left}</div><div class="surface">${right}</div></div>`;
@@ -294,20 +302,21 @@ function aura() {
     "Previewing does not unlock a style",
   );
 }
+const careerTabs = {
+  "career-profile": "Profile",
+  "career-history": "History",
+  "career-friends-list": "Friends",
+};
+const isCareerTab = (id) => Object.hasOwn(careerTabs, id) || id === "career-friends-code";
 function career() {
   const id = state.page;
-  const nav = tabs({
-    "career-profile": "Profile",
-    "career-history": "History",
-    "career-friends-list": "Friends",
-    "career-devices": "Account",
-  });
+  const refresh = actionButton("refreshCareer", "Refresh");
   let content,
     title = screens[id].title.replace("Career · ", "");
   if (id === "career-profile") {
     title = "Your profile";
     content = split(
-      `<div class="player-card">${portrait(state.favorite, 76)}<h2>Northstar</h2>${badge("Newcomer · #2104")}${actions(stat("1 000", "Rating"), stat("12", "Matches"), stat("7", "Wins"))}${link("profile-card", "Customize card")}</div>`,
+      `<div class="player-card">${portrait(state.favorite, 76)}<h2>Northstar</h2>${badge("Newcomer · #2104")}${actions(stat("1 000", "Rating"), stat("12", "Matches"), stat("7", "Wins"))}${actions(link("profile-card", "Customize card"), link("career-devices", "Account"))}</div>`,
       listItem("career-protect", "Protect progress", "Check now") +
         listItem("career-website", "Website account", "Link") +
         listItem("leaderboard", "Leaderboard", "Bronze") +
@@ -320,31 +329,33 @@ function career() {
   } else if (["career-history", "leaderboard"].includes(id)) {
     const leaders = id === "leaderboard";
     content = `<div class="surface scroll ${leaders ? "" : "match-history"}">${match[0].map(([n, h], i) => listItem(leaders ? "career-friend-profile" : "career-result", leaders ? i + 1 + "　" + n : (i % 2 ? "Defeat" : "Victory") + "　·　" + heroes[h].name, leaders ? 1400 - i * 50 : "5 vs 5　·　" + (13 + i) + " min　·　" + (i % 2 ? "−12" : "+18") + " rating", portrait(h, 34))).join("")}</div>`;
-  } else if (
-    id === "career-friends-list" ||
-    id === "career-friends-code" ||
-    id === "career-friend-profile"
-  ) {
-    const code = id.endsWith("code"),
-      friend = id.endsWith("profile");
+  } else if (id === "career-friends-code") {
     content = split(
-      badge(code ? "Your friend code" : friend ? "Friend profile" : "Friends · 3 online") +
-        `<h2>${code ? "Northstar#2104" : friend ? "Zephyr" : "Your team"}</h2><p>${code ? "Find a player by nickname and tag." : friend ? "Level 12 · Ranger · Silver" : "Invite friends to a party or look up a friend code."}</p>` +
-        actions(
-          link(code ? "career-friends-list" : "career-friends-code", code ? "Friends" : "Find a friend"),
-          link("party-lobby-members", "Invite", true),
-        ),
-      code
-        ? `<label>Player tag<input class="field" aria-label="Player tag" value="Zephyr#4052"></label>${listItem("career-friend-profile", "Zephyr", "View", portrait("ranger"))}`
-        : friend
-          ? `<div class="player-card">${portrait("ranger", 72)}${actions(stat(1340, "Rating"), stat(42, "Wins"))}${actionButton("friend", state.friend ? "Request sent" : "Add friend", true)}</div>`
-          : [
-              ["Zephyr", "ranger"],
-              ["Bamboo", "cleric"],
-              ["Rune", "mage"],
-            ]
-              .map(([name, h]) => listItem("career-friend-profile", name, "Online", portrait(h)))
-              .join(""),
+      `<h2>Friends</h2><p>Friends and their status on this server. Refresh to update.</p>
+       <p>Player tag · share this with friends</p><h3>Northstar#2104</h3>
+       ${link("career-friends-list", "Friends · 3 online")}`,
+      `<label>Find a friend by nickname#1234
+         <input class="field" aria-label="Player tag" placeholder="Nickname#1234" value="Zephyr#4052">
+       </label>
+       ${actions(actionButton("lookupFriend", "Find player", true), refresh)}
+       <div class="lookup-result" role="status"></div>`,
+      "friend-lookup",
+    );
+  } else if (id === "career-friends-list" || id === "career-friend-profile") {
+    const friend = id === "career-friend-profile";
+    content = split(
+      badge(friend ? "Friend profile" : "Friends · 3 online") +
+        `<h2>${friend ? "Zephyr" : "Your team"}</h2><p>${friend ? "Level 12 · Ranger · Silver" : "Invite friends to a party or look up a friend code."}</p>` +
+        actions(link("career-friends-code", "Find a friend"), link("party-lobby-members", "Invite", true), friend ? "" : refresh),
+      friend
+        ? `<div class="player-card">${portrait("ranger", 72)}${actions(stat(1340, "Rating"), stat(42, "Wins"))}${actionButton("friend", state.friend ? "Request sent" : "Add friend", true)}</div>`
+        : [
+            ["Zephyr", "ranger"],
+            ["Bamboo", "cleric"],
+            ["Rune", "mage"],
+          ]
+            .map(([name, h]) => listItem("career-friend-profile", name, "Online", portrait(h)))
+            .join(""),
     );
   } else {
     const pages = {
@@ -390,11 +401,19 @@ function career() {
       `<div class="player-card">${icon("favorite")}${badge("Preview only")}<h3>${id === "recovery-codes" ? "DEMO •••• 01　　DEMO •••• 02" : id === "recovery-entry" ? "•••• •••• •••• SAMPLE" : "This phone · Android"}</h3>${link("career-profile", "Your profile")}</div>`,
     );
   }
-  frame(title[0].toUpperCase() + title.slice(1), content, nav);
+  if (isCareerTab(id)) {
+    const selected = id === "career-friends-code" ? "career-friends-list" : id;
+    // Like the career QA fixture, this sample account has a saved match.
+    const header = tabs(careerTabs, "tabs", selected) + link("career-result", "Last match") +
+      (id === "career-history" ? refresh : "") + actionButton("back", "Close");
+    panelFrame(header, content, "career-panel");
+  } else {
+    frame(title[0].toUpperCase() + title.slice(1), content, tabs({ ...careerTabs, "career-devices": "Account" }));
+  }
 }
 
 const defaults = {
-  sound: { Master: 80, Music: 40, Effects: 80, Interface: 65 },
+  sound: { Master: 80, Music: 25, Effects: 70, Interface: 60 },
   graphics: { "Main light": 70, Ambient: 50, "Frame rate": 60, "Model scale": 85 },
   camera: { Distance: 60, Pitch: 55, Rotation: 50, "Field of view": 65 },
   hud: { "Joystick X": 30, "Joystick Y": 40, "Skills X": 80, "Skills Y": 40 },
@@ -409,10 +428,32 @@ function settings() {
     language: "Language",
     about: "About",
   };
-  const rail = tabs(
-    Object.fromEntries(Object.entries(labels).map(([id, t]) => ["settings-" + id, t])),
-    "rail",
-  );
+  // Keep the scrollable rail mounted while changing sections. Its last
+  // entries must remain reachable without moving the fixed Back/Close row.
+  if (!game.querySelector(".settings-pane")) {
+    const glyphs = { sound: "sound", graphics: "display", camera: "camera", hud: "target", language: "globe", about: "info" };
+    const rail = Object.entries(labels).map(([id, label]) =>
+      btn("go/settings-" + id, label, icon(glyphs[id]) + label),
+    ).join("") + btn("go/home-help", "Controls guide", icon("info") + "Controls guide");
+    frame(
+      "Settings",
+      `<div class="settings-pane"><nav class="rail scroll">${rail}</nav><div class="surface scroll"></div></div>`,
+      hit("go/home", "x", "Close settings"),
+      "settings-window",
+    );
+  }
+  const close = state.matchMenu === "game-menu" ? "home" : state.hud;
+  game.querySelector(".settings-window .trail .hit").dataset.do = "go/" + close;
+  for (const button of game.querySelectorAll(".rail [data-do^='go/settings-']")) {
+    const active = button.dataset.do === "go/" + state.page;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+    if (active) {
+      const rail = button.parentElement;
+      const top = button.offsetTop - rail.offsetTop;
+      rail.scrollTop = Math.max(top + button.offsetHeight - rail.clientHeight, Math.min(top, rail.scrollTop));
+    }
+  }
   let controls;
   if (defaults[tab]) {
     const toggle = {
@@ -425,7 +466,10 @@ function settings() {
       Object.entries(defaults[tab])
         .map(([id, initial]) => {
           const value = state.settings[id] ?? initial;
-          return `<label class="setting">${id}<input data-setting="${id}" type="range" min="0" max="${id === "Frame rate" ? 120 : 100}" value="${value}"><output>${value}</output></label>`;
+          const max = id === "Frame rate" ? 120 : 100;
+          const unit = tab === "sound" ? "%" : "";
+          return `<label class="setting">${id}<input data-setting="${id}" data-unit="${unit}" type="range"
+            min="0" max="${max}" value="${value}" style="--fill:${100 * value / max}%"><output>${value}${unit}</output></label>`;
         })
         .join("") +
       actions(
@@ -450,16 +494,17 @@ function settings() {
       `<h2>The Verdant Arena</h2><p>Android · 0.50.0 · Terrace preview</p>` +
       listItem("legal-doc", "Agreements & privacy") +
       listItem("region", "Account region", "International");
-  frame(
-    "Settings",
-    `<div class="settings-pane">${rail}<div class="surface">${controls}</div></div>`,
-    link("home-help", "Controls guide"),
-  );
+  const body = game.querySelector(".settings-pane .surface");
+  const position = body.dataset.tab === tab ? body.scrollTop : 0;
+  body.dataset.tab = tab;
+  body.innerHTML = `<h2>${labels[tab]}</h2>${controls}`;
+  body.scrollTop = position;
 }
 document.addEventListener("input", (e) => {
   if (e.target.matches("[data-setting]")) {
     state.settings[e.target.dataset.setting] = +e.target.value;
-    e.target.nextElementSibling.value = e.target.value;
+    e.target.style.setProperty("--fill", (100 * e.target.value / e.target.max) + "%");
+    e.target.nextElementSibling.value = e.target.value + e.target.dataset.unit;
   }
 });
 function menu() {
@@ -487,22 +532,35 @@ function menu() {
     );
     return;
   }
-  const target = offline || online ? state.hud : "home";
   const shortcut = (id, title, glyph) =>
     btn("go/" + id, title, icon(glyph) + title, "choice");
-  const context = offline ? "Offline practice · No rank or progression rewards." : online ? "Match in progress" : "The Verdant Arena";
+  if (!online && !offline) {
+    panelFrame(
+      `<h1>Game menu</h1><div class="trail">${hit("back", "x", "Close menu")}</div>`,
+      `<section class="surface game-panel">
+        ${shortcut("settings-sound", "Settings", "settings")}
+        ${shortcut("home-help", "Controls guide", "info")}
+        ${actions(btn("go/home", "Back", icon("play") + "Back", "choice strong"))}
+      </section>`,
+      "home-menu",
+    );
+    return;
+  }
+  const context = offline ? "Offline practice · No rank or progression rewards." : "Match in progress";
+  const matchActions = `
+     ${offline ? shortcut("offline-practice-controls","Practice controls","target") : shortcut("vote-surrender","Surrender vote","chat")}
+     ${online ? shortcut("vote-remake","Remake match","reset") : shortcut("debug-tools","Debug tools","code")}
+     ${actions(link("career-profile","Profile"),link("career-history","History"),link("career-friends-list","Friends"),link("result","Show result"))}`;
+  const footer = actions(offline ? link("offline-return-home","Leave practice") : link("resume-match","Leave match"), link(state.hud,"Resume",true));
   frame(
     "Game menu",
     `<section class="surface game-panel">
      <div class="panel-caption">${context}</div>
      ${shortcut("settings-sound","Settings","settings")}
-     ${shortcut(online || offline ? "hud-help" : "home-help","Controls guide","info")}
-     ${offline ? shortcut("offline-practice-controls","Practice controls","target") : online ? shortcut("vote-surrender","Surrender vote","chat") : shortcut("server-entry","Server","globe")}
-     ${online ? shortcut("vote-remake","Remake match","reset") : shortcut("debug-tools","Debug tools","code")}
-     ${actions(link("career-profile","Profile"),link("career-history","History"),link("career-friends-list","Friends"), offline || online ? link("result","Show result") : link("settings-about","About"))}
-     ${actions(offline ? link("offline-return-home","Leave practice") : online ? link("resume-match","Leave match") : actionButton("note/Exit preview only","Exit game"),link(target,offline || online ? "Resume" : "Back to home",true))}
+     ${shortcut("hud-help","Controls guide","info")}
+     ${matchActions}
+     ${footer}
     </section>`,
-    "",
   );
 }
 function debug() {
@@ -551,6 +609,17 @@ function debug() {
   );
 }
 function panelAction(key, arg) {
+  if (key === "lookupFriend") {
+    const tag = game.querySelector(".field").value.trim();
+    game.querySelector(".lookup-result").innerHTML = tag.toLowerCase() === "zephyr#4052"
+      ? listItem("career-friend-profile", "Zephyr", "View", portrait("ranger"))
+      : "No sample player found. Try Zephyr#4052.";
+    return true;
+  }
+  if (key === "refreshCareer") {
+    showNotice(state.page === "career-history" ? "Sample history refreshed" : "Sample friends refreshed");
+    return true;
+  }
   if (
     ["inspect", "sample", "accent", "face", "weapon", "motion", "language", "lane", "channel"].includes(
       key,

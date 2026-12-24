@@ -40,7 +40,8 @@ use crate::{
     team::{AvatarThumbnails, CharacterChoice},
     ui::{
         Activated, FocusEntry, ScrollArea, TestId, UiActionAppExt,
-        kit_assets::{Background, CoverImage, Frame, Icon, KitImage},
+        backdrop::{Backdrop, ScreenRoots},
+        kit_assets::{Background, Frame, Icon, KitImage},
         theme::{self, ButtonKind, Form, TextStyle},
         tokens::{TextRole, color, radius, size, space},
         widgets::{
@@ -640,7 +641,7 @@ fn render_loading(
     mut commands: Commands,
     game: Res<GameStateSnapshot>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    roots: Query<Entity, With<LoadingRoot>>,
+    roots: ScreenRoots<LoadingRoot>,
     mut thumbnails: ResMut<AvatarThumbnails>,
     assets: Res<AssetServer>,
     scroll: Res<DraftScrollMemory>,
@@ -687,9 +688,6 @@ fn render_loading(
         return;
     }
     *last = key;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
     for entry in crate::passport::avatar_catalogue().entries {
         if let Some(path) = crate::passport::thumbnail_asset_path(&entry.avatar) {
             thumbnails
@@ -703,8 +701,9 @@ fn render_loading(
         && !(window.height() < 500.0 && game.prematch.is_some());
     let countdown = phase == Some(PrematchPhase::Countdown);
     let mut parts = None;
-    commands
-        .spawn((
+    roots
+        .rebuild(&mut commands, LoadingRoot, Some(Backdrop::Loading))
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -716,24 +715,9 @@ fn render_loading(
             BackgroundColor(color::SURFACE_0),
             ZIndex(theme::SCREEN_Z),
             DespawnOnExit(AppScreen::Loading),
-            LoadingRoot,
             Name::new("LoadingScreen"),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    right: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    ..default()
-                },
-                KitImage::background(Background::MenuArena),
-                CoverImage { anchor_y: 0.5 },
-                Pickable::IGNORE,
-            ));
-            crate::ui::terrace::layer(root, "sky-haze.png");
             let shell = Shell::of(form, safe);
             if form == Form::Desktop {
                 root.spawn(surfaces::ornament_frame());
@@ -1803,6 +1787,30 @@ fn sync_loading(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_loading_tips_keeps_the_plate_and_haze() {
+        use crate::ui::backdrop::single_layer;
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<GameStateSnapshot>()
+        .init_resource::<AvatarThumbnails>()
+        .init_resource::<DraftScrollMemory>()
+        .init_resource::<LoadingLatch>()
+        .add_systems(Update, render_loading);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.update();
+        let plate = single_layer(&mut app);
+        let haze = app.world().get::<Children>(plate).unwrap()[0];
+        app.world_mut().resource_mut::<LoadingLatch>().tip = 1;
+        app.update();
+        assert_eq!(single_layer(&mut app), plate);
+        assert_eq!(app.world().get::<Children>(plate).unwrap()[0], haze);
+    }
+
     #[test]
     fn swipes_only_advance_inside_the_advice_area_and_honor_cancel() {
         let mut app = App::new();

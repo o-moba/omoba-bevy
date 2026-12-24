@@ -209,9 +209,7 @@ pub mod metric {
         }
     }
 
-    /// Widest phone server-entry panel and match result card (the help
-    /// guide places itself in the safe area, `hud-help.md`).
-    pub const PHONE_SERVER_W: f32 = 860.0;
+    /// Widest phone result card.
     pub const PHONE_RESULT_W: f32 = 640.0;
 
     /// Phone hero-select class column for a safe-area `width`.
@@ -224,20 +222,9 @@ pub mod metric {
         (if width < 575. { 100. } else { 48. }, 110.)
     }
 
-    /// Phone bar button (`?`, MENU, SERVER) width before `UiScale`; the bar
-    /// keeps them at least 48 wide and [`TOUCH_MIN`] tall.
-    pub const PHONE_BAR_HELP_W: f32 = 48.0;
-    pub const PHONE_BAR_MENU_W: f32 = 64.0;
-    pub const PHONE_BAR_SERVER_W: f32 = 88.0;
-    pub const PHONE_BAR_MIN_W: f32 = 48.0;
-
     /// Text families the phone layout rescales, by the panel they sit in.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum PhoneText {
-        /// The phone bar: fixed physical size through `UiScale`.
-        Bar,
-        /// Hero select (`TeamSelectOverlay`).
-        Entry,
         ShopCard,
         Shop,
         ShopSummary,
@@ -247,10 +234,8 @@ pub mod metric {
 
     /// Font size of a phone label designed at `original`, inside a safe area
     /// `width` wide.
-    pub fn phone_font(family: PhoneText, original: f32, width: f32, scale: f32) -> f32 {
+    pub fn phone_font(family: PhoneText, original: f32, width: f32) -> f32 {
         match family {
-            PhoneText::Bar => original / ui_scale(scale),
-            PhoneText::Entry => original.clamp(11.0, 16.0),
             PhoneText::ShopCard if width < 650.0 => {
                 if original >= 18.0 {
                     15.0
@@ -760,7 +745,7 @@ pub(crate) fn apply_text_styles(
 }
 
 /// Marks a text whose size a phone layout pass owns (see
-/// [`apply_text_styles`]); `mobile_ui` inserts it with its original size.
+/// [`apply_text_styles`]); used by controls with authored font sizes.
 #[derive(Component)]
 pub(crate) struct PhoneSized;
 
@@ -1090,32 +1075,17 @@ mod tests {
         assert_eq!(metric::phone_class_column(1000.0), 210.0);
         assert_eq!(metric::phone_shop_card(846.0), (48.0, 110.0));
         // Phone text families.
-        assert_eq!(metric::phone_font(PhoneText::Bar, 16.0, 800.0, 0.5), 32.0);
-        assert_eq!(metric::phone_font(PhoneText::Entry, 30.0, 800.0, 1.0), 16.0);
-        assert_eq!(metric::phone_font(PhoneText::Entry, 8.0, 800.0, 1.0), 11.0);
+        assert_eq!(metric::phone_font(PhoneText::ShopCard, 20.0, 600.0), 15.0);
+        assert_eq!(metric::phone_font(PhoneText::ShopCard, 14.0, 600.0), 12.0);
+        assert_eq!(metric::phone_font(PhoneText::ShopCard, 20.0, 700.0), 18.0);
+        assert_eq!(metric::phone_font(PhoneText::Shop, 10.0, 700.0), 12.0);
         assert_eq!(
-            metric::phone_font(PhoneText::ShopCard, 20.0, 600.0, 1.0),
-            15.0
-        );
-        assert_eq!(
-            metric::phone_font(PhoneText::ShopCard, 14.0, 600.0, 1.0),
-            12.0
-        );
-        assert_eq!(
-            metric::phone_font(PhoneText::ShopCard, 20.0, 700.0, 1.0),
-            18.0
-        );
-        assert_eq!(metric::phone_font(PhoneText::Shop, 10.0, 700.0, 1.0), 12.0);
-        assert_eq!(
-            metric::phone_font(PhoneText::ShopSummary, 30.0, 700.0, 1.0),
+            metric::phone_font(PhoneText::ShopSummary, 30.0, 700.0),
             14.0
         );
-        assert_eq!(
-            metric::phone_font(PhoneText::Result, 30.0, 700.0, 1.0),
-            20.0
-        );
-        assert_eq!(metric::phone_font(PhoneText::Pause, 30.0, 700.0, 1.0), 22.0);
-        assert_eq!(metric::phone_font(PhoneText::Pause, 10.0, 700.0, 1.0), 14.0);
+        assert_eq!(metric::phone_font(PhoneText::Result, 30.0, 700.0), 20.0);
+        assert_eq!(metric::phone_font(PhoneText::Pause, 30.0, 700.0), 22.0);
+        assert_eq!(metric::phone_font(PhoneText::Pause, 10.0, 700.0), 14.0);
     }
 
     /// R2.3: the desktop scale follows the smaller axis of the 1280×720

@@ -44,6 +44,7 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
             ConnectionStatusRoot,
             Visibility::Visible,
             ZIndex(20),
+            crate::mobile_ui::PhoneLayout::Connection,
             Name::new("ConnectionStatusPanel"),
         ))
         .with_children(|parent| {
@@ -72,6 +73,7 @@ pub(in crate::net) fn setup_connection_status_ui(mut commands: Commands) {
                     Visibility::Hidden,
                     ConnectionRetryButton,
                     UiAction(RetryPressed),
+                    crate::mobile_ui::PhoneLayout::Retry,
                     TestId::new("ConnectionRetryButton"),
                 ))
                 .with_children(|button| {
@@ -99,6 +101,7 @@ pub(in crate::net) fn handle_connection_retry_button(
 pub(in crate::net) fn sync_connection_status_ui(
     client_session: Res<ClientSession>,
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
+    mobile: Option<Res<crate::mobile_controls::MobileControls>>,
     mut label_q: Query<&mut Text, With<ConnectionStatusLabel>>,
     mut root: Query<
         (&mut Visibility, &mut Node),
@@ -116,26 +119,22 @@ pub(in crate::net) fn sync_connection_status_ui(
     let owned_by_screen = screen.as_ref().is_some_and(|screen| {
         screen.get().is_menu() || *screen.get() == crate::frontend::AppScreen::PostMatch
     });
-    let healthy_admission = owned_by_screen
+    // Keep this system the sole owner of panel visibility. The phone
+    // layout pass only positions it. A pending failure must still surface.
+    let phone_picker = mobile.as_ref().is_some_and(|m| m.enabled && m.landscape)
+        && client_session.is_choosing_loadout();
+    let hidden = owned_by_screen
+        || phone_picker
         || (client_session.join_confirmed()
             && client_session.join_error.is_none()
             && !client_session.join_exhausted);
     if let Ok((mut visibility, mut node)) = root.single_mut() {
-        *visibility = if healthy_admission {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        };
-        node.display = if healthy_admission {
-            Display::None
-        } else {
-            Display::Flex
-        };
+        set_status_visible(&mut visibility, &mut node, !hidden);
     }
     let Ok(mut text) = label_q.single_mut() else {
         return;
     };
-    // Written every frame, so a language change shows at once.
+    // A locale change can update the label without a new network event.
     let status = if let Some(notice) = client_session.directory_notice {
         notice.message()
     } else if let Some(verdict) = client_session.compatibility_verdict() {
@@ -156,16 +155,19 @@ pub(in crate::net) fn sync_connection_status_ui(
             || client_session.state == ClientConnectionState::Disconnected
             || client_session.join_error.is_some()
             || client_session.join_exhausted;
-        *visibility = if can_retry {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        node.display = if can_retry {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        set_status_visible(&mut visibility, &mut node, can_retry);
+    }
+}
+
+fn set_status_visible(visibility: &mut Mut<Visibility>, node: &mut Mut<Node>, show: bool) {
+    visibility.set_if_neq(if show {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    });
+    let display = if show { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
     }
 }
 
@@ -353,6 +355,36 @@ pub(crate) fn compatibility_reason(session: &ClientSession) -> Option<&'static s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_picker_hides_healthy_status_and_reveals_a_disconnect_once() {
+        let mut app = App::new();
+        let mut mobile = crate::mobile_controls::MobileControls::default();
+        mobile.enabled = true;
+        app.insert_resource(mobile)
+            .insert_resource(ClientSession {
+                state: ClientConnectionState::Connected,
+                join_flow_committed: false,
+                ..default()
+            })
+            .add_systems(Startup, setup_connection_status_ui)
+            .add_systems(Update, sync_connection_status_ui);
+        let panel = |app: &mut App| {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<(&Visibility, Ref<Node>), With<ConnectionStatusRoot>>();
+            let (visibility, node) = query.single(app.world()).unwrap();
+            ((*visibility, node.display), node.last_changed())
+        };
+        app.update();
+        assert_eq!(panel(&mut app).0, (Visibility::Hidden, Display::None));
+        app.world_mut().resource_mut::<ClientSession>().state = ClientConnectionState::Disconnected;
+        app.update();
+        let visible = panel(&mut app);
+        assert_eq!(visible.0, (Visibility::Visible, Display::Flex));
+        app.update();
+        assert_eq!(panel(&mut app), visible);
+    }
 
     /// The status line and the Retry label follow a language change.
     #[test]

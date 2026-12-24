@@ -504,6 +504,7 @@ fn spawn_desktop_guide(root: &mut ChildSpawnerCommands) {
                     flex_shrink: 0.0,
                     ..default()
                 },
+                crate::mobile_ui::PhoneLayout::HelpBody,
                 Name::new("HelpBody"),
             ))
             .with_children(|grid| {
@@ -743,6 +744,7 @@ fn spawn_phone_guide(root: &mut ChildSpawnerCommands) {
                 },
                 ScrollArea::phone_panel(),
                 HelpCardList,
+                crate::mobile_ui::PhoneLayout::HelpBody,
                 Name::new("HelpBody"),
             ))
             .with_children(|list| {

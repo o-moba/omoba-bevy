@@ -10,6 +10,16 @@
       ["home", "go/home"]
     ]
   },
+  "home-settings": {
+    "title": "Open Settings from Home and compare Back with Close",
+    "steps": [
+      ["home"],
+      ["settings-sound", "go/settings-sound"],
+      ["game-menu", "back"],
+      ["settings-sound", "go/settings-sound"],
+      ["home", "go/home"]
+    ]
+  },
   "favorite": {
     "title": "Inspect and save a favorite",
     "labels": {"2": "Inspect Arc Bolt", "3": "Filter to Support", "4": "Show all heroes"},
@@ -147,6 +157,21 @@
       ["career-result", "go/career-result"],
       ["career-result-bottom", "go/career-result-bottom"],
       ["career-history", "go/career-history"]
+    ]
+  },
+  "career-tabs": {
+    "title": "Refresh history and friends without leaving the panel",
+    "labels": {"3": "Refresh history", "5": "Refresh friends"},
+    "steps": [
+      ["home"],
+      ["career-history", "go/career-history"],
+      ["career-history", "refreshCareer"],
+      ["career-friends-list", "go/career-friends-list"],
+      ["career-friends-list", "refreshCareer"],
+      ["career-friends-code", "go/career-friends-code"],
+      ["career-friends-code", "lookupFriend"],
+      ["career-profile", "go/career-profile"],
+      ["home", "back"]
     ]
   },
   "account": {

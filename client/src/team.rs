@@ -678,6 +678,7 @@ pub fn spawn_team_select_ui(
             // player locked in, went back, or the session pulled the screen.
             bevy::state::state_scoped::DespawnOnExit(AppScreen::HeroSelect),
             TeamSelectRoot,
+            PickerPart::Root,
             Name::new("TeamSelectOverlay"),
         ))
         .with_children(|parent| {
@@ -692,6 +693,7 @@ pub fn spawn_team_select_ui(
             );
             parent.spawn((
                 crate::ui::widgets::surfaces::ornament_frame(),
+                PickerPart::SpaciousOnly,
                 Name::new("HeroSelectOrnament"),
             ));
             parent
@@ -703,6 +705,7 @@ pub fn spawn_team_select_ui(
                         column_gap: Val::Px(16.0),
                         ..default()
                     },
+                    PickerPart::Header,
                     Name::new("HeroSelectHeader"),
                 ))
                 .with_children(|header| {
@@ -719,6 +722,7 @@ pub fn spawn_team_select_ui(
                             ButtonStyle::new(ButtonKind::Secondary),
                             UiAction(HeroSelectAction::Back),
                             HeroSelectBackButton,
+                            PickerPart::Back,
                             TestId::new("HeroSelectBack"),
                         ))
                         .with_children(|button| {
@@ -731,6 +735,7 @@ pub fn spawn_team_select_ui(
                                 Localized::new("team.back").into_text(),
                                 theme::role_text(TextRole::Button),
                                 TextColor(theme::IVORY),
+                                PickerPart::SpaciousOnly,
                                 Name::new("HeroSelectBackLabel"),
                             ));
                         });
@@ -742,6 +747,7 @@ pub fn spawn_team_select_ui(
                         },
                         TextStyle::new(TextRole::Title),
                         TextColor(theme::GOLD),
+                        PickerPart::Title,
                         Name::new("HeroSelectTitle"),
                     ));
                     header.spawn((
@@ -758,12 +764,14 @@ pub fn spawn_team_select_ui(
                             ..default()
                         },
                         HeroSelectStatus,
+                        PickerPart::Status,
                         Name::new("HeroSelectStatus"),
                     ));
                 });
             spawn_section_title(
                 parent,
                 PhoneCopy::label("team.section.class", "team.section.class_phone"),
+                PickerPart::ClassesTitle,
                 "ClassSelectTitle",
             );
 
@@ -778,6 +786,7 @@ pub fn spawn_team_select_ui(
                         row_gap: Val::Px(CLASS_BUTTON_GAP),
                         ..default()
                     },
+                    PickerPart::Classes,
                     Name::new("ClassButtonsRow"),
                     crate::ui::ScrollArea::wheel(48.0)
                         .page_keys(180.0)
@@ -791,11 +800,17 @@ pub fn spawn_team_select_ui(
                     }
                 })
                 .id();
-            spawn_picker_scrollbar(parent, class_grid, "ClassPickerScrollbar");
+            spawn_picker_scrollbar(
+                parent,
+                class_grid,
+                PickerPart::ClassesTrack,
+                "ClassPickerScrollbar",
+            );
 
             spawn_section_title(
                 parent,
                 PhoneCopy::label("team.section.avatar", "team.section.avatar_phone"),
+                PickerPart::SkinsTitle,
                 "AvatarSelectTitle",
             );
             parent.spawn((
@@ -805,6 +820,7 @@ pub fn spawn_team_select_ui(
                     ..default()
                 },
                 TextColor(crate::ui::theme::MUTED),
+                PickerPart::Hidden,
                 Name::new("RendererStatus"),
             ));
 
@@ -847,6 +863,7 @@ pub fn spawn_team_select_ui(
                     BackgroundColor(crate::ui::theme::perceptual(
                         crate::ui::tokens::color::SURFACE_1,
                     )),
+                    PickerPart::Skins,
                     Name::new("AvatarGrid"),
                 ))
                 .with_children(|grid| {
@@ -877,7 +894,12 @@ pub fn spawn_team_select_ui(
                     }
                 })
                 .id();
-            spawn_picker_scrollbar(parent, avatar_grid, "PickerScrollbar");
+            spawn_picker_scrollbar(
+                parent,
+                avatar_grid,
+                PickerPart::SkinsTrack,
+                "PickerScrollbar",
+            );
 
             parent
                 .spawn((
@@ -933,6 +955,7 @@ pub fn spawn_team_select_ui(
                     },
                     "team.section.match_phone",
                 ),
+                PickerPart::Hidden,
                 "TeamSelectTitle",
             );
 
@@ -943,6 +966,7 @@ pub fn spawn_team_select_ui(
                         column_gap: Val::Px(TEAM_BUTTON_GAP),
                         ..default()
                     },
+                    PickerPart::Actions,
                     Name::new("TeamButtonsRow"),
                 ))
                 .with_children(|row| {
@@ -957,6 +981,7 @@ pub fn spawn_team_select_ui(
                 },
                 TextColor(Color::srgba(0.78, 0.80, 0.86, 1.0)),
                 TextStyle::new(TextRole::Caption),
+                PickerPart::Hint,
                 Name::new("TeamSelectHint"),
             ));
             parent.spawn((
@@ -964,6 +989,7 @@ pub fn spawn_team_select_ui(
                 theme::role_text(TextRole::Caption),
                 TextColor(theme::GOLD),
                 HeroSelectNotice,
+                PickerPart::Notice,
                 Name::new("HeroSelectNotice"),
             ));
             if visual_mode == PlayerVisualMode::Models3d {
@@ -1028,6 +1054,7 @@ fn spawn_hero_panel(
             },
             BackgroundColor(crate::ui::theme::PANEL_OPAQUE),
             BorderColor::all(crate::ui::theme::PANEL_EDGE),
+            PickerPart::Stage,
             Name::new("HeroSelectPanel"),
         ))
         .with_children(|panel| {
@@ -1040,6 +1067,7 @@ fn spawn_hero_panel(
                     border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
                 },
+                PickerPart::Preview,
                 Name::new("HeroSelectPreview"),
                 crate::frontend::preview::InteractivePreview,
             ));
@@ -1054,6 +1082,7 @@ fn spawn_hero_panel(
                         ..default()
                     },
                     BackgroundColor(theme::PANEL_OPAQUE),
+                    PickerPart::Caption,
                     Name::new("HeroSelectStageCaption"),
                 ))
                 .with_children(|caption| {
@@ -1064,6 +1093,7 @@ fn spawn_hero_panel(
                         TextColor(theme::IVORY),
                         TextLayout::justify(Justify::Center),
                         HeroPanelAvatarName,
+                        PickerPart::CaptionLabel,
                         Name::new("HeroSelectAvatarName"),
                     ));
                     caption.spawn((
@@ -1072,6 +1102,7 @@ fn spawn_hero_panel(
                         TextColor(theme::GOLD),
                         TextLayout::justify(Justify::Center),
                         HeroPanelClassName,
+                        PickerPart::CaptionLabel,
                         Name::new("HeroSelectClassName"),
                     ));
                 });
@@ -1086,6 +1117,7 @@ fn spawn_hero_panel(
                         ..default()
                     },
                     BorderColor::all(theme::EDGE),
+                    PickerPart::SpaciousOnly,
                     Name::new("HeroSelectAbilityList"),
                 ))
                 .with_children(|kit| {
@@ -1222,7 +1254,12 @@ fn roster_scroll() -> crate::ui::ScrollArea {
         .keyed(0x4845524f)
 }
 
-fn spawn_picker_scrollbar(parent: &mut ChildSpawnerCommands, grid: Entity, name: &'static str) {
+fn spawn_picker_scrollbar(
+    parent: &mut ChildSpawnerCommands,
+    grid: Entity,
+    part: PickerPart,
+    name: &'static str,
+) {
     parent
         .spawn((
             Node {
@@ -1232,6 +1269,7 @@ fn spawn_picker_scrollbar(parent: &mut ChildSpawnerCommands, grid: Entity, name:
             },
             BackgroundColor(theme::EDGE),
             PickerScrollbar(grid),
+            part,
             Pickable::IGNORE,
             Name::new(name),
         ))
@@ -1359,9 +1397,15 @@ fn spawn_sprite_button(
     });
 }
 
-fn spawn_section_title(parent: &mut ChildSpawnerCommands, title: impl Bundle, name: &str) {
+fn spawn_section_title(
+    parent: &mut ChildSpawnerCommands,
+    title: impl Bundle,
+    part: PickerPart,
+    name: &str,
+) {
     parent.spawn((
         title,
+        part,
         theme::role_text(TextRole::Eyebrow),
         TextColor(theme::GOLD),
         Name::new(name.to_owned()),
@@ -1409,7 +1453,7 @@ fn spawn_picker_studio_rows(
             grid,
             "team.group.studio",
             "StudioAvatarsLabel",
-            StudioAvatarRow,
+            (StudioAvatarRow, PickerPart::StudioGroup),
         );
     }
     for entry in studio {
@@ -1449,6 +1493,7 @@ fn spawn_class_button(row: &mut ChildSpawnerCommands, class: HeroClass, selected
         },
         UiAction(HeroSelectAction::Class(class)),
         ClassSelectButton,
+        PickerPart::ClassButton,
         FocusEntry::Preserve,
         TestId::new(format!("ClassButton-{}", class.id())),
     ))
@@ -1499,6 +1544,7 @@ fn spawn_avatar_button(
         },
         UiAction(HeroSelectAction::Avatar(slug.to_owned())),
         AvatarSelectButton,
+        PickerPart::AvatarButton,
         TestId::new(format!("AvatarButton-{slug}")),
         marker,
     ))
@@ -1517,6 +1563,7 @@ fn spawn_avatar_button(
                 AvatarThumbnailSlot {
                     slug: slug.to_owned(),
                 },
+                PickerPart::Thumbnail,
                 Name::new("PickerAvatarThumbnail"),
             ))
             .with_children(|portrait| {
@@ -1583,6 +1630,7 @@ fn spawn_team_button(row: &mut ChildSpawnerCommands, team: Team, name: &str) {
         ButtonStyle::new(ButtonKind::Primary),
         UiAction(HeroSelectAction::LockIn(team)),
         TeamSelectButton,
+        PickerPart::LockIn,
         TestId::new(name.to_owned()),
     ))
     .with_children(|button| {
@@ -1953,6 +2001,37 @@ fn sync_practice_picker(
     }
 }
 
+/// Only the direct picker opts into this layout. The practice roster,
+/// thumbnails in other screens and diagnostic identifiers are independent.
+#[derive(Component)]
+enum PickerPart {
+    ClassButton,
+    AvatarButton,
+    StudioGroup,
+    Thumbnail,
+    Root,
+    Header,
+    Title,
+    Status,
+    Back,
+    SpaciousOnly,
+    ClassesTitle,
+    Classes,
+    ClassesTrack,
+    SkinsTitle,
+    Hidden,
+    SkinsTrack,
+    Skins,
+    Stage,
+    Preview,
+    Caption,
+    CaptionLabel,
+    Notice,
+    Actions,
+    LockIn,
+    Hint,
+}
+
 /// Tablet touch input keeps the spacious picker, including its live hero.
 /// Online account controls are not useful in the bundled offline arena.
 fn layout_spacious_picker(
@@ -1962,13 +2041,7 @@ fn layout_spacious_picker(
     selection: Res<TeamSelection>,
     practice: Res<PracticePickerState>,
     mobile: Option<Res<crate::mobile_controls::MobileControls>>,
-    mut nodes: Query<(
-        Option<&Name>,
-        Option<&TestId>,
-        Option<&ClassSelectButton>,
-        Option<&UiAction<HeroSelectAction>>,
-        &mut Node,
-    )>,
+    mut nodes: Query<(&PickerPart, Option<&UiAction<HeroSelectAction>>, &mut Node)>,
 ) {
     if practice.active {
         return;
@@ -2021,84 +2094,83 @@ fn layout_spacious_picker(
     } else {
         layout.class_height()
     };
-    for (name, id, class, action, mut node) in &mut nodes {
-        let key = crate::ui::test_id::node_key(name, id).unwrap_or_default();
-        if class.is_some() {
-            node.width = Val::Px(if phone { left_w } else { (left_w - 24.0) / 4.0 });
-            node.height = Val::Px(if phone {
-                ((bottom - class_y - 24.0) / 5.0).clamp(40.0, 48.0)
-            } else {
-                64.0
-            });
-            node.flex_direction = if phone {
-                FlexDirection::Row
-            } else {
-                FlexDirection::Column
-            };
-            node.column_gap = Val::Px(8.0);
-            node.flex_shrink = 0.0;
-        }
-        if let Some(HeroSelectAction::Avatar(slug)) = action.map(|action| &action.0) {
-            let allowed = combat_avatar_available(selection.hero_class, slug)
-                && (!hide_ekza || included_practice_avatar(slug));
-            node.display = if allowed {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            if !allowed {
-                continue;
+    for (part, action, mut node) in &mut nodes {
+        match part {
+            PickerPart::ClassButton => {
+                node.width = Val::Px(if phone { left_w } else { (left_w - 24.0) / 4.0 });
+                node.height = Val::Px(if phone {
+                    ((bottom - class_y - 24.0) / 5.0).clamp(40.0, 48.0)
+                } else {
+                    64.0
+                });
+                node.flex_direction = if phone {
+                    FlexDirection::Row
+                } else {
+                    FlexDirection::Column
+                };
+                node.column_gap = Val::Px(8.0);
+                node.flex_shrink = 0.0;
             }
-            node.width = Val::Px(layout.tile_width());
-            node.height = Val::Px(layout.tile_width() + if phone { 28.0 } else { 32.0 });
-            node.padding = UiRect::all(Val::Px(5.0));
-            node.justify_content = JustifyContent::FlexStart;
-        }
-        match key {
-            "StudioAvatarsLabel" => {
+            PickerPart::AvatarButton => {
+                let Some(HeroSelectAction::Avatar(slug)) = action.map(|a| &a.0) else {
+                    continue;
+                };
+                let allowed = combat_avatar_available(selection.hero_class, slug)
+                    && (!hide_ekza || included_practice_avatar(slug));
+                node.display = if allowed {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if !allowed {
+                    continue;
+                }
+                node.width = Val::Px(layout.tile_width());
+                node.height = Val::Px(layout.tile_width() + if phone { 28.0 } else { 32.0 });
+                node.padding = UiRect::all(Val::Px(5.0));
+                node.justify_content = JustifyContent::FlexStart;
+            }
+            PickerPart::StudioGroup => {
                 node.display = if hide_ekza {
                     Display::None
                 } else {
                     Display::Flex
                 };
             }
-            "PickerAvatarThumbnail" => {
+            PickerPart::Thumbnail => {
                 node.width = Val::Px(layout.tile_width() - 10.0);
                 node.height = Val::Px(layout.tile_width() - 10.0);
                 node.flex_shrink = 0.0;
             }
-            "TeamSelectOverlay" => {
+            PickerPart::Root => {
                 node.padding = UiRect::ZERO;
             }
-            "HeroSelectHeader" => {
+            PickerPart::Header => {
                 absolute(&mut node, inset, top, w - inset - layout.right, 48.0);
                 node.flex_direction = FlexDirection::Row;
                 node.column_gap = Val::Px(if phone { 12.0 } else { 20.0 });
             }
-            "HeroSelectTitle" => {
+            PickerPart::Title => {
                 node.display = Display::Flex;
                 node.max_width = Val::Percent(60.0);
                 node.margin.left = Val::Px(if phone { 0.0 } else { 16.0 });
             }
-            "HeroSelectStatus" => {
+            PickerPart::Status => {
                 node.display = if phone { Display::None } else { Display::Flex };
                 node.max_width = Val::Px(stage_w);
             }
-            "HeroSelectBack" => {
+            PickerPart::Back => {
                 node.width = Val::Px(if phone { 44.0 } else { 128.0 });
                 node.height = Val::Px(44.0);
                 node.flex_shrink = 0.0;
                 node.padding = UiRect::ZERO;
                 node.column_gap = Val::Px(8.0);
             }
-            "HeroSelectBackLabel" => {
+            PickerPart::SpaciousOnly => {
                 node.display = if phone { Display::None } else { Display::Flex }
             }
-            "HeroSelectOrnament" => {
-                node.display = if phone { Display::None } else { Display::Flex }
-            }
-            "ClassSelectTitle" => absolute(&mut node, inset, class_y - 24.0, left_w, 20.0),
-            "ClassButtonsRow" => {
+            PickerPart::ClassesTitle => absolute(&mut node, inset, class_y - 24.0, left_w, 20.0),
+            PickerPart::Classes => {
                 absolute(&mut node, inset, class_y, left_w, class_height);
                 node.flex_direction = if phone {
                     FlexDirection::Column
@@ -2115,19 +2187,19 @@ fn layout_spacious_picker(
                 };
                 node.overflow = Overflow::scroll_y();
             }
-            "ClassPickerScrollbar" => {
+            PickerPart::ClassesTrack => {
                 absolute(&mut node, inset + left_w + 3.0, class_y, 3.0, class_height)
             }
-            "AvatarSelectTitle" => absolute(&mut node, grid_x, grid_y - 24.0, grid_w, 20.0),
-            "RendererStatus" => node.display = Display::None,
-            "PickerScrollbar" => absolute(
+            PickerPart::SkinsTitle => absolute(&mut node, grid_x, grid_y - 24.0, grid_w, 20.0),
+            PickerPart::Hidden => node.display = Display::None,
+            PickerPart::SkinsTrack => absolute(
                 &mut node,
                 grid_x + grid_w - 4.0,
                 grid_y + 8.0,
                 3.0,
                 grid_h - 16.0,
             ),
-            "AvatarGrid" => {
+            PickerPart::Skins => {
                 absolute(&mut node, grid_x, grid_y, grid_w, grid_h);
                 node.padding = UiRect::all(Val::Px(if phone { 4.0 } else { 12.0 }));
                 node.row_gap = Val::Px(8.0);
@@ -2136,14 +2208,14 @@ fn layout_spacious_picker(
                 node.justify_content = JustifyContent::FlexStart;
                 node.border_radius = BorderRadius::all(Val::Px(12.0));
             }
-            "HeroSelectPanel" => {
+            PickerPart::Stage => {
                 node.display = Display::Flex;
                 absolute(&mut node, stage_x, stage_y, stage_w, stage_h);
                 node.padding = UiRect::ZERO;
                 node.row_gap = Val::Px(0.0);
                 node.overflow = Overflow::clip();
             }
-            "HeroSelectPreview" => {
+            PickerPart::Preview => {
                 node.width = Val::Auto;
                 node.height = Val::Px(if phone {
                     (stage_h - 62.0).max(100.0)
@@ -2152,7 +2224,7 @@ fn layout_spacious_picker(
                 });
                 node.flex_shrink = 0.0;
             }
-            "HeroSelectStageCaption" => {
+            PickerPart::Caption => {
                 node.padding = UiRect::all(Val::Px(if phone { 6.0 } else { 12.0 }));
                 node.position_type = if phone {
                     PositionType::Absolute
@@ -2163,31 +2235,26 @@ fn layout_spacious_picker(
                 node.max_height = Val::Px(if phone { 72.0 } else { 92.0 });
                 node.flex_shrink = 0.0;
             }
-            "HeroSelectAvatarName" | "HeroSelectClassName" => node.max_width = Val::Percent(100.0),
-            "HeroSelectAbilityList" => {
-                node.display = if phone { Display::None } else { Display::Flex }
-            }
-            "HeroSelectNotice" => absolute(
+            PickerPart::CaptionLabel => node.max_width = Val::Percent(100.0),
+            PickerPart::Notice => absolute(
                 &mut node,
                 stage_x,
                 action_y - if phone { 46.0 } else { 52.0 },
                 stage_w,
                 40.0,
             ),
-            "TeamSelectTitle" => node.display = Display::None,
-            "TeamButtonsRow" => {
+            PickerPart::Actions => {
                 absolute(&mut node, stage_x, action_y, stage_w, 56.0);
                 node.justify_content = JustifyContent::Center;
             }
-            "FindMatchButton" => {
+            PickerPart::LockIn => {
                 node.width = Val::Percent(100.0);
                 node.height = Val::Px(56.0);
             }
-            "TeamSelectHint" => {
+            PickerPart::Hint => {
                 node.display = if phone { Display::None } else { Display::Flex };
                 absolute(&mut node, inset, top + 52.0, left_w, 22.0);
             }
-            _ => {}
         }
     }
 }

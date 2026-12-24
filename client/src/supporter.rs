@@ -9,7 +9,8 @@
 //! player can buy access comes from [`payment_surface`].
 // i18n-strict
 use crate::ui::Button;
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
+use crate::ui::viewport::{MenuViewport, ScaleMenus, Viewport};
 use crate::{
     career::{CareerClient, CareerModal},
     combat::CombatStats,
@@ -597,6 +598,7 @@ impl Plugin for SupporterPlugin {
                 Update,
                 (render_panel, sync_preview)
                     .chain()
+                    .after(ScaleMenus)
                     .after(InputContextSet::Modal),
             );
     }
@@ -1338,6 +1340,27 @@ pub(crate) fn utc_timestamp(seconds: i64) -> String {
     )
 }
 
+// Keep presentation state local to the open panel. No formatting or cloning
+// on idle frames, and no entitlement decisions inferred from display text.
+#[derive(PartialEq)]
+struct PanelLayout {
+    selected: AuraStyle,
+    offer: PurchaseOffer,
+    can_purchase: bool,
+    compact: bool,
+    viewport: Viewport,
+    backdrop: Option<Backdrop>,
+    locale: u32,
+}
+
+struct RenderedPanel {
+    layout: PanelLayout,
+    nickname: String,
+    error: Option<String>,
+    platform: SupporterPlatformState,
+    status: Option<SupporterStatus>,
+}
+
 fn render_panel(
     mut commands: Commands,
     state: Res<SupporterUiState>,
@@ -1345,49 +1368,67 @@ fn render_panel(
     platform: Res<SupporterPlatformState>,
     offer: Res<PurchaseOffer>,
     assets: Res<AuraAssets>,
-    roots: Query<Entity, With<SupporterRoot>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    roots: ScreenRoots<SupporterRoot>,
+    menu: MenuViewport,
     locale: Option<Res<Locale>>,
     game: Option<Res<GameStateSnapshot>>,
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
     ui_platform: Res<crate::ui::UiPlatform>,
-    mut prior: Local<String>,
+    scrolls: Query<&ScrollPosition, With<SupporterScroll>>,
+    mut prior: Local<Option<RenderedPanel>>,
 ) {
-    let compact = windows.single().is_ok_and(|w| w.height() < 540.);
+    if !state.open {
+        *prior = None;
+        roots.close(&mut commands);
+        return;
+    }
+    let viewport = menu.current();
+    let compact = viewport.available().y < 540.;
     let in_match = game
         .as_ref()
         .is_some_and(|game| matches!(game.state, GameState::Running))
         && !screen.as_ref().is_some_and(|screen| screen.get().is_menu());
     let status = career.view.supporter.as_ref();
+    let backdrop =
+        (!in_match).then(|| Backdrop::arena(ui::Form::of(ui_platform.is_mobile()), 138.0));
+    let can_purchase = offer.surface == PaymentSurface::StoreKit
+        && platform.available
+        && platform.price_label.is_some()
+        && !platform.busy
+        && purchase_allowed(&career);
+    let layout = PanelLayout {
+        selected: state.selected,
+        offer: *offer,
+        can_purchase,
+        compact,
+        viewport,
+        backdrop,
+        locale: locale.as_ref().map_or(0, |locale| locale.generation()),
+    };
+    if !roots.is_empty()
+        && prior.as_ref().is_some_and(|old| {
+            old.layout == layout
+                && old.nickname == career.nickname
+                && old.error == career.view.error
+                && old.platform == *platform
+                && old.status.as_ref() == status
+        })
+    {
+        return;
+    }
+    *prior = Some(RenderedPanel {
+        layout,
+        nickname: career.nickname.clone(),
+        error: career.view.error.clone(),
+        platform: platform.clone(),
+        status: status.cloned(),
+    });
     let summary = status_label(status);
     let tier = tier_label(&offer, status);
-    let key = format!(
-        "{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}|{}",
-        state.open,
-        state.selected,
-        summary,
-        tier,
-        status.map(|s| (s.equipped_aura, s.tier_points)),
-        *platform,
-        career.nickname,
-        career.view.error,
-        compact,
-        locale.as_ref().map_or(0, |locale| locale.generation()),
-        in_match,
-    );
-    if *prior == key {
-        return;
-    }
-    *prior = key;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
-    if !state.open {
-        return;
-    }
-    commands
-        .spawn((
-            SupporterRoot,
+    let scroll = scrolls.single().cloned().unwrap_or_default();
+    roots
+        .rebuild(&mut commands, SupporterRoot, backdrop)
+        .insert((
             ModalRoot(ModalId::Supporter),
             Node {
                 position_type: PositionType::Absolute,
@@ -1395,30 +1436,18 @@ fn render_panel(
                 height: Val::Percent(100.),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                padding: UiRect::all(Val::Px(10.)),
+                padding: viewport.padding(10.),
                 ..default()
             },
             BackgroundColor(Color::srgba(0., 0., 0., 0.72)),
             GlobalZIndex(1300),
         ))
         .with_children(|root| {
-            if !in_match {
-                let form = ui::Form::of(ui_platform.is_mobile());
-                living_background::spawn(
-                    root,
-                    LivingScene::Arena,
-                    LivingBands {
-                        header: Some(if form == ui::Form::Phone { 56.0 } else { 138.0 }),
-                        footer: None,
-                    },
-                    form,
-                );
-            }
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(8.),
-                    right: Val::Px(8.),
+                    top: Val::Px(viewport.safe.top + 8.),
+                    right: Val::Px(viewport.safe.right + 8.),
                     ..default()
                 },
                 GlobalZIndex(1301),
@@ -1428,6 +1457,7 @@ fn render_panel(
             });
             root.spawn((
                 SupporterScroll,
+                scroll,
                 panel_scroll(),
                 Node {
                     width: Val::Px(if compact { 660. } else { 760. }),
@@ -1557,9 +1587,7 @@ fn render_panel(
                                     })
                                     .unwrap_or_else(|| tr("supporter.purchase.apple").into()),
                                 Action::Purchase,
-                                platform.price_label.is_some()
-                                    && !platform.busy
-                                    && purchase_allowed(&career),
+                                can_purchase,
                             );
                             button(
                                 row,
@@ -2388,6 +2416,86 @@ mod tests {
         app.world_mut().resource_mut::<SupporterUiState>().open = true;
         app.update();
         app
+    }
+
+    #[test]
+    fn permission_changes_update_the_button_without_losing_scroll() {
+        use crate::ui::test_id::harness;
+        let mut app = panel_app(
+            PurchaseOffer {
+                surface: PaymentSurface::StoreKit,
+                tiers: false,
+            },
+            Some(default()),
+        );
+        {
+            let mut platform = app.world_mut().resource_mut::<SupporterPlatformState>();
+            platform.available = true;
+            platform.price_label = Some("1".into());
+        }
+        app.update();
+        let disabled = |app: &mut App| {
+            let button = harness::find(app.world_mut(), "SupporterPurchase").unwrap();
+            app.world().get::<Pressable>(button).unwrap().disabled
+        };
+        assert!(disabled(&mut app));
+        let world = app.world_mut();
+        world
+            .query_filtered::<&mut ScrollPosition, With<SupporterScroll>>()
+            .single_mut(world)
+            .unwrap()
+            .y = 63.;
+        {
+            let mut c = app.world_mut().resource_mut::<CareerClient>();
+            c.view.storage_enabled = true;
+            c.view.auth_nonce = Some("fixture".into());
+            c.view.profile = Some(shared::career::ProfileSummary::new(
+                "one".into(),
+                "Player".into(),
+            ));
+        }
+        app.update();
+        assert!(!disabled(&mut app));
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<&ScrollPosition, With<SupporterScroll>>()
+                .single(world)
+                .unwrap()
+                .y,
+            63.
+        );
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .view
+            .auth_nonce = None;
+        app.update();
+        assert!(disabled(&mut app));
+    }
+
+    #[test]
+    fn changing_aura_and_refreshing_status_keeps_the_backdrop() {
+        use crate::ui::{backdrop::single_layer, test_id::harness};
+        let mut app = panel_app(PurchaseOffer::default(), None);
+        let backdrop = single_layer(&mut app);
+        for name in [
+            "SupporterAura-lunar",
+            "SupporterAura-verdant",
+            "SupporterRefresh",
+        ] {
+            harness::press(app.world_mut(), name);
+            app.update();
+            assert_eq!(single_layer(&mut app), backdrop);
+        }
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .view
+            .supporter = Some(SupporterStatus::default());
+        app.update();
+        assert_eq!(single_layer(&mut app), backdrop);
+        harness::press(app.world_mut(), "SupporterClose");
+        app.update();
+        assert!(app.world().get_entity(backdrop).is_err());
     }
 
     /// RU UI tree: the panel reads the purchase surface (website, no StoreKit

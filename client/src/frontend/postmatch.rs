@@ -28,8 +28,9 @@ use crate::net::{
     GameState, GameStateSnapshot, LinkStatus, NetworkAvatar, NetworkCommand, SessionUiCommand,
 };
 use crate::team::Team;
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
 use crate::ui::kit_assets::{Frame, Icon, KitImage};
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::living_background::{LivingBands, LivingScene};
 use crate::ui::theme::{self, ButtonKind, Form, TextStyle};
 use crate::ui::tokens::{TextRole, border, color, motion, radius, size, space};
 use crate::ui::widgets::{
@@ -658,11 +659,20 @@ fn announce_ranked_change(
     }
 }
 
-fn spawn_post_match(mut commands: Commands, inputs: ScreenInputs) {
-    build_screen(&mut commands, &inputs, None);
+fn spawn_post_match(
+    mut commands: Commands,
+    roots: ScreenRoots<PostMatchRoot>,
+    inputs: ScreenInputs,
+) {
+    build_screen(&mut commands, &roots, &inputs, None);
 }
 
-fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option<&MatchResult>) {
+fn build_screen(
+    commands: &mut Commands,
+    roots: &ScreenRoots<PostMatchRoot>,
+    inputs: &ScreenInputs,
+    retained: Option<&MatchResult>,
+) {
     let latch = inputs.latch();
     let result = current_result(&inputs.career, &inputs.game)
         .filter(|result| latch.accepts_result(result))
@@ -675,9 +685,22 @@ fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option
         Outcome::Defeat => LivingScene::Defeat,
         Outcome::Victory | Outcome::Complete => LivingScene::Victory,
     };
+    let backdrop = Backdrop::Living(
+        background,
+        LivingBands {
+            header: None,
+            footer: (form == Form::Desktop).then_some(64.0),
+        },
+        form,
+    );
     let mut parts = None;
-    commands
-        .spawn((
+    roots
+        .rebuild(
+            commands,
+            PostMatchRoot(result.clone(), inputs.career.view.storage_enabled),
+            Some(backdrop),
+        )
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -689,20 +712,9 @@ fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option
             ZIndex(theme::SCREEN_Z),
             bevy::state::state_scoped::DespawnOnExit(AppScreen::PostMatch),
             Name::new("PostMatchScreen"),
-            PostMatchRoot(result.clone(), inputs.career.view.storage_enabled),
             inputs.shape(),
         ))
         .with_children(|root| {
-            living_background::spawn(
-                root,
-                background,
-                LivingBands {
-                    header: None,
-                    footer: (form == Form::Desktop).then_some(64.0),
-                },
-                form,
-            );
-            crate::ui::terrace::layer(root, "sky-haze.png");
             parts = Some(match form {
                 Form::Desktop => {
                     root.spawn(surfaces::ornament_frame());
@@ -1918,6 +1930,7 @@ fn spawn_round_timer(column: &mut ChildSpawnerCommands) -> (Entity, Entity) {
 /// storage or the career profile changes; a teardown leaves it as it is.
 fn refresh_post_match(
     mut commands: Commands,
+    screens: ScreenRoots<PostMatchRoot>,
     inputs: ScreenInputs,
     roots: Query<(
         Entity,
@@ -1975,8 +1988,7 @@ fn refresh_post_match(
             });
         }
         _ if body_changed || locale_changed(&locale) => {
-            commands.entity(entity).despawn();
-            build_screen(&mut commands, &inputs, result);
+            build_screen(&mut commands, &screens, &inputs, result);
         }
         _ => {}
     }
@@ -2969,6 +2981,8 @@ mod tests {
         }
         enter(&mut app);
         let previous_root = named(&mut app, "PostMatchScreen").unwrap();
+        let previous_details = by_id(&mut app, "PostMatchDetails");
+        let backdrop = crate::ui::backdrop::single_layer(&mut app);
         let previous_summary = text_of(&mut app, "PostMatchSummaryText");
         let mut conflicting = accepted.clone();
         conflicting.outcome = MatchOutcome::Abandoned;
@@ -2981,7 +2995,9 @@ mod tests {
         app.world_mut().resource_mut::<Locale>().set_changed();
         app.update();
         let rebuilt = named(&mut app, "PostMatchScreen").unwrap();
-        assert_ne!(rebuilt, previous_root);
+        assert_eq!(rebuilt, previous_root);
+        assert_ne!(by_id(&mut app, "PostMatchDetails"), previous_details);
+        assert_eq!(crate::ui::backdrop::single_layer(&mut app), backdrop);
         assert_eq!(
             app.world()
                 .get::<PostMatchRoot>(rebuilt)

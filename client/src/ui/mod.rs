@@ -6,6 +6,7 @@ use bevy::{a11y::AccessibilityNode, prelude::*, ui::FocusPolicy};
 mod accessibility;
 pub(crate) mod action;
 pub(crate) mod back;
+pub(crate) mod backdrop;
 pub(crate) mod focus;
 pub(crate) mod font_cmap;
 pub(crate) mod gesture;
@@ -18,6 +19,7 @@ pub(crate) mod terrace;
 pub(crate) mod test_id;
 pub(crate) mod theme;
 pub(crate) mod tokens;
+pub(crate) mod viewport;
 pub(crate) mod widgets;
 
 pub(crate) use action::{Activated, UiAction, UiActionAppExt};

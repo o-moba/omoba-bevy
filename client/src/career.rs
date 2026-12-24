@@ -1,7 +1,10 @@
 //! Authoritative career UI. Match receipts outlive live entities and connections.
 // i18n-strict
 use crate::ui::Button;
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
+use crate::ui::viewport::{MenuViewport, ScaleMenus};
+#[path = "career_presentation.rs"]
+mod presentation;
 use crate::{
     i18n::{Locale, data, lookup, tr, trf},
     input_context::InputContextSet,
@@ -14,10 +17,12 @@ use crate::{
     },
 };
 use bevy::{
+    ecs::system::SystemParam,
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
     window::PrimaryWindow,
 };
+use presentation::{Entry, Frame, Presentation, Scroll};
 use shared::career::{
     CareerRequest, CareerView, FriendAction, FriendPresence, FriendProfile, MatchOutcome,
     MatchResult, ParticipantResult, ProfileSummary, QueueView,
@@ -500,6 +505,7 @@ impl Plugin for CareerPlugin {
             .add_systems(
                 Update,
                 render
+                    .after(ScaleMenus)
                     .after(CareerUiSet)
                     .after(crate::pause_menu::PauseMenuSet::Visuals),
             )
@@ -763,7 +769,16 @@ fn actions(
         activated.clear();
         return;
     }
-    career.expire_request(Instant::now());
+    // A mutable borrow marks the resource changed. Merely waiting for a
+    // reply must not make the renderer copy the visible page every frame.
+    let now = Instant::now();
+    if career
+        .pending
+        .as_ref()
+        .is_some_and(|(_, _, deadline, _)| now >= *deadline)
+    {
+        career.expire_request(now);
+    }
     for Activated { action, .. } in activated.read() {
         web::act(action, &mut career, &identity, &mut web_worker);
         devices::act(action, &mut career, &identity, &mut device_worker);
@@ -907,7 +922,12 @@ fn actions(
             entry.open = false;
         }
     }
-    if let Some(request) = career.retry_request(Instant::now()) {
+    if career
+        .pending
+        .as_ref()
+        .is_some_and(|(_, _, _, next)| now >= *next)
+        && let Some(request) = career.retry_request(now)
+    {
         requests.write(NetworkCommand::Career(request));
     }
 }
@@ -982,7 +1002,9 @@ fn nickname_input(
             if !window.ime_enabled {
                 window.ime_enabled = true;
             }
-            career.ime_owned = true;
+            if !career.ime_owned {
+                career.ime_owned = true;
+            }
         } else if career.ime_owned {
             if window.ime_enabled {
                 window.ime_enabled = false;
@@ -1098,6 +1120,48 @@ fn nickname_input(
     }
 }
 
+#[derive(Component, Clone, Copy)]
+enum LiveField {
+    Nickname,
+    FriendCode,
+    Device,
+    Website,
+    Error,
+}
+
+impl LiveField {
+    fn value(self, career: &CareerClient) -> String {
+        match self {
+            Self::Nickname => field_text(
+                &career.draft,
+                &career.preedit,
+                career.nickname_focused,
+                tr("career.friends.placeholder"),
+            ),
+            Self::FriendCode => field_text(
+                &career.friend_code,
+                &career.preedit,
+                career.friend_code_focused,
+                tr("career.friends.placeholder"),
+            ),
+            Self::Device => devices::recovery_field(&career.devices),
+            Self::Website => format!(
+                "{}{}",
+                trf("web.code_field", &[("code", &career.web.code)]),
+                if career.web.focused { " |" } else { "" }
+            ),
+            Self::Error => career.form_error.clone().unwrap_or_default(),
+        }
+    }
+}
+
+fn input_error(parent: &mut ChildSpawnerCommands, career: &CareerClient, size: f32, name: &str) {
+    parent.spawn((
+        LiveField::Error,
+        label_bundle(LiveField::Error.value(career), size, ui::GOLD, name),
+    ));
+}
+
 fn label(
     parent: &mut ChildSpawnerCommands,
     value: impl Into<String>,
@@ -1105,7 +1169,10 @@ fn label(
     color: Color,
     name: &str,
 ) {
-    parent.spawn((
+    parent.spawn(label_bundle(value, size, color, name));
+}
+fn label_bundle(value: impl Into<String>, size: f32, color: Color, name: &str) -> impl Bundle {
+    (
         Text::new(value),
         ui::styled_text(
             ui::TextStyle::keep_case(if size >= 20. {
@@ -1117,13 +1184,17 @@ fn label(
         ),
         TextColor(color),
         Name::new(name.to_owned()),
-    ));
+    )
 }
 fn button(parent: &mut ChildSpawnerCommands, value: &str, action: Action, name: &str) {
-    let input = matches!(
-        action,
-        Action::EditName | Action::EditFriendCode | Action::WebEdit | Action::DevicesRecoveryEdit
-    );
+    let binding = match &action {
+        Action::EditName => Some(LiveField::Nickname),
+        Action::EditFriendCode => Some(LiveField::FriendCode),
+        Action::WebEdit => Some(LiveField::Website),
+        Action::DevicesRecoveryEdit => Some(LiveField::Device),
+        _ => None,
+    };
+    let input = binding.is_some();
     let emphasis = matches!(
         &action,
         Action::SaveName | Action::AddFriend | Action::LookupFriend | Action::PlayAgain
@@ -1169,7 +1240,12 @@ fn button(parent: &mut ChildSpawnerCommands, value: &str, action: Action, name: 
         control.insert(crate::ui::widgets::NoSlab);
     }
     let ink = ui::button_label_color(style.kind, false, ui::ButtonState::Idle);
-    control.with_children(|parent| label(parent, value, 15.0, ink, &label_name(name)));
+    control.with_children(|parent| {
+        let mut text = parent.spawn(label_bundle(value, 15.0, ink, &label_name(name)));
+        if let Some(binding) = binding {
+            text.insert(binding);
+        }
+    });
 }
 /// `Name` of a button's label: an identity, never display text.
 fn label_name(name: &str) -> String {
@@ -2002,22 +2078,11 @@ fn profile_body(
                     );
                     button(
                         parent,
-                        &format!(
-                            "{}{}{}",
-                            career.draft,
-                            career.preedit,
-                            if career.nickname_focused { " |" } else { "" }
-                        ),
+                        &LiveField::Nickname.value(career),
                         Action::EditName,
                         "CareerNicknameField",
                     );
-                    label(
-                        parent,
-                        career.form_error.as_deref().unwrap_or(""),
-                        14.0,
-                        ui::GOLD,
-                        "CareerNicknameError",
-                    );
+                    input_error(parent, career, 14., "CareerNicknameError");
                     button(
                         parent,
                         tr("career.button.save_tag"),
@@ -2175,50 +2240,80 @@ fn friend_row(
         });
 }
 
-fn friends_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
-    label(
-        parent,
-        tr("career.friends.title"),
-        26.0,
-        ui::GOLD,
-        "CareerFriendsTitle",
-    );
-    label(
-        parent,
-        tr("career.friends.scope"),
-        14.0,
-        ui::MUTED,
-        "CareerFriendsScope",
-    );
-    if let Some(profile) = &career.view.profile {
-        friend_code_label(parent, &profile.nickname);
-    }
-    label(
-        parent,
-        tr("career.friends.find_prompt"),
-        15.0,
-        ui::IVORY,
-        "CareerFriendInputPrompt",
-    );
-    let draft = &career.friend_code;
-    button(
-        parent,
-        &field_text(
-            draft,
-            &career.preedit,
-            career.friend_code_focused,
-            tr("career.friends.placeholder"),
-        ),
-        Action::EditFriendCode,
-        "CareerFriendCodeField",
-    );
-    label(
-        parent,
-        career.form_error.as_deref().unwrap_or(""),
-        14.0,
-        ui::GOLD,
-        "CareerFriendCodeError",
-    );
+fn friends_body(parent: &mut ChildSpawnerCommands, career: &CareerClient, width: f32) {
+    // The code and lookup are peers. Narrow windows stack them in reading order.
+    let wide = width >= 600.;
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                flex_direction: if wide {
+                    FlexDirection::Row
+                } else {
+                    FlexDirection::Column
+                },
+                column_gap: Val::Px(16.),
+                ..column_node()
+            },
+            Name::new("CareerFriendLookup"),
+        ))
+        .with_children(|row| {
+            let column = |share| Node {
+                flex_grow: if wide { share } else { 0. },
+                flex_basis: if wide { Val::ZERO } else { Val::Auto },
+                min_width: Val::ZERO,
+                ..column_node()
+            };
+            row.spawn(column(0.42)).with_children(|identity| {
+                label(
+                    identity,
+                    tr("career.friends.title"),
+                    26.,
+                    ui::GOLD,
+                    "CareerFriendsTitle",
+                );
+                label(
+                    identity,
+                    tr("career.friends.scope"),
+                    14.,
+                    ui::MUTED,
+                    "CareerFriendsScope",
+                );
+                if let Some(profile) = &career.view.profile {
+                    friend_code_label(identity, &profile.nickname);
+                }
+            });
+            row.spawn(column(0.58)).with_children(|lookup| {
+                label(
+                    lookup,
+                    tr("career.friends.find_prompt"),
+                    15.,
+                    ui::IVORY,
+                    "CareerFriendInputPrompt",
+                );
+                button(
+                    lookup,
+                    &LiveField::FriendCode.value(career),
+                    Action::EditFriendCode,
+                    "CareerFriendCodeField",
+                );
+                lookup.spawn(row_node()).with_children(|buttons| {
+                    button(
+                        buttons,
+                        tr("career.button.find_player"),
+                        Action::LookupFriend,
+                        "CareerLookupProfile",
+                    );
+                    button(
+                        buttons,
+                        tr("career.button.refresh"),
+                        Action::Friends,
+                        "CareerFriendsRefresh",
+                    );
+                });
+                input_error(lookup, career, 14., "CareerFriendCodeError");
+            });
+        });
     if let Some(found) = &career.view.found_player {
         label(
             parent,
@@ -2236,20 +2331,6 @@ fn friends_body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
             );
         }
     }
-    parent.spawn(row_node()).with_children(|buttons| {
-        button(
-            buttons,
-            tr("career.button.find_player"),
-            Action::LookupFriend,
-            "CareerLookupProfile",
-        );
-        button(
-            buttons,
-            tr("career.button.refresh"),
-            Action::Friends,
-            "CareerFriendsRefresh",
-        );
-    });
     if career.view.loading {
         label(
             parent,
@@ -2566,87 +2647,44 @@ fn history_body(
     });
 }
 
-#[derive(Clone, PartialEq)]
-struct RenderKey {
-    career: CareerClient,
-    profile: UiProfile,
-    viewport: Vec2,
-    insets: [f32; 4],
-    show_entry: bool,
-    selection_recovery: bool,
-    mode: PlayerVisualMode,
-    in_match: bool,
-    /// A language change rebuilds the screen in the new language.
-    locale: u32,
+#[derive(SystemParam)]
+struct CareerArt<'w> {
+    mode: Option<Res<'w, PlayerVisualMode>>,
+    card: Option<Res<'w, crate::frontend::card::ProfileCard>>,
+    thumbnails: Option<Res<'w, crate::team::AvatarThumbnails>>,
+    face: Option<Res<'w, crate::face_picture::FacePicture>>,
+    assets: Option<Res<'w, AssetServer>>,
+    sprites: Option<Res<'w, SpriteVisualAssets>>,
 }
+
 fn render(
     mut commands: Commands,
     career: Res<CareerClient>,
     profile: Res<crate::ui::UiPlatform>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mobile: Option<Res<crate::mobile_controls::MobileControls>>,
-    (pause, practice): (
-        Option<Res<crate::pause_menu::PauseMenuState>>,
-        Option<Res<crate::debug::tools_page::PracticeSandboxState>>,
-    ),
+    menu: MenuViewport,
+    pause: Option<Res<crate::pause_menu::PauseMenuState>>,
+    practice: Option<Res<crate::debug::tools_page::PracticeSandboxState>>,
     game: Option<Res<GameStateSnapshot>>,
     session: Option<Res<crate::net::ClientSession>>,
-    // Grouped: a system takes at most 16 parameters.
-    (mode, locale): (Option<Res<PlayerVisualMode>>, Option<Res<Locale>>),
-    (card, thumbnails, face): (
-        Option<Res<crate::frontend::card::ProfileCard>>,
-        Option<Res<crate::team::AvatarThumbnails>>,
-        Option<Res<crate::face_picture::FacePicture>>,
-    ),
-    (assets, sprites): (Option<Res<AssetServer>>, Option<Res<SpriteVisualAssets>>),
+    locale: Option<Res<Locale>>,
+    art: CareerArt,
     screen: Option<Res<State<crate::frontend::AppScreen>>>,
-    (roots, pause_sections): (
-        Query<Entity, With<CareerRoot>>,
-        Query<Entity, With<crate::pause_menu::MainMenuSection>>,
-    ),
+    roots: ScreenRoots<CareerRoot>,
+    pause_sections: Query<Entity, With<crate::pause_menu::MainMenuSection>>,
     scrolls: Query<&ScrollPosition, With<CareerScroll>>,
-    mut previous: Local<Option<RenderKey>>,
-    mut texts: Query<(&Name, &mut Text)>,
+    mut previous: Local<Presentation>,
+    mut texts: Query<(&LiveField, &mut Text)>,
 ) {
     let locale = locale.as_ref().map_or(0, |locale| locale.generation());
-    // Keep focused widgets alive. Updating glyphs must never replace the modal,
-    // reset pointer capture/scroll, or dismiss the phone's IME.
-    for (name, mut text) in &mut texts {
-        let value = match name.as_str() {
-            "CareerFriendCodeFieldLabel" => Some(field_text(
-                &career.friend_code,
-                &career.preedit,
-                career.friend_code_focused,
-                tr("career.friends.placeholder"),
-            )),
-            "CareerNicknameFieldLabel" => Some(field_text(
-                &career.draft,
-                &career.preedit,
-                career.nickname_focused,
-                tr("career.friends.placeholder"),
-            )),
-            "DeviceRecoveryFieldLabel" => Some(devices::recovery_field(&career.devices)),
-            "DeviceInputError" => Some(career.form_error.clone().unwrap_or_default()),
-            "CareerNicknameError" | "CareerFriendCodeError" => {
-                Some(career.form_error.clone().unwrap_or_default())
-            }
-            _ => None,
-        };
-        if let Some(value) = value {
+    if career.is_changed() && career.modal_open() {
+        for (binding, mut text) in &mut texts {
+            let value = binding.value(&career);
             if text.0 != value {
                 text.0 = value;
             }
         }
     }
-    let viewport = windows.single().map_or(Vec2::new(1280.0, 720.0), |w| {
-        Vec2::new(w.width(), w.height())
-    });
-    let insets = mobile
-        .as_ref()
-        .filter(|_| profile.0 == UiProfile::Mobile)
-        .map_or([0.0; 4], |m| {
-            [m.safe.left, m.safe.top, m.safe.right, m.safe.bottom]
-        });
+    let viewport = menu.current();
     let selection_recovery = matches!(career.view.queue, QueueView::Idle)
         && career.view.error.is_some()
         && session
@@ -2666,76 +2704,32 @@ fn render(
         && pause.as_ref().is_none_or(|pause| !pause.in_settings)
         && !practice.as_ref().is_some_and(|practice| practice.open)
         && (selection_recovery
-            || queue_text(&career.view.queue).is_some()
+            || matches!(
+                career.view.queue,
+                QueueView::Waiting { .. } | QueueView::Full | QueueView::Selected
+            )
             || !game
                 .as_ref()
                 .is_some_and(|g| matches!(g.state, GameState::Running))
             || pause.as_ref().is_some_and(|p| p.open));
-    let mode = mode
-        .as_deref()
-        .copied()
-        .unwrap_or(PlayerVisualMode::Models3d);
-    let editing = career.nickname_editor_open()
-        || (career.modal == CareerModal::Friends && career.friend_code_focused)
-        || (career.modal == CareerModal::Devices && career.devices.focused);
-    if editing
-        && previous.as_ref().is_some_and(|p| {
-            p.career.modal == career.modal
-                && p.viewport == viewport
-                && p.insets == insets
-                && p.profile == profile.0
-                && p.locale == locale
-        })
-    {
-        return;
-    }
-    let mut render_state = career.clone();
-    render_state.draft.clear();
-    render_state.friend_code.clear();
-    render_state.devices.recovery_code.clear();
-    render_state.devices.focused = false;
-    render_state.preedit.clear();
-    render_state.form_error = None;
-    render_state.nickname_focused = false;
-    render_state.friend_code_focused = false;
-    render_state.ime_owned = false;
-    let key = RenderKey {
-        career: render_state,
-        profile: profile.0,
-        viewport,
-        insets,
-        show_entry,
-        selection_recovery,
-        mode,
-        in_match,
-        locale,
-    };
-    if previous.as_ref() == Some(&key) {
-        return;
-    }
-    let preserve_scroll = previous.as_ref().is_some_and(|previous| {
-        previous.career.modal == career.modal
-            && previous.career.history_before == career.history_before
-            && previous.career.selected_result == career.selected_result
-            && previous.career.visited_profile_id == career.visited_profile_id
-    });
-    let scroll_position = if preserve_scroll {
-        scrolls.single().cloned().unwrap_or_default()
-    } else {
-        ScrollPosition::default()
-    };
-    *previous = Some(key);
-    for entity in &roots {
-        commands.entity(entity).despawn();
-    }
     if !career.modal_open() {
+        let parent = pause
+            .as_ref()
+            .filter(|p| p.open)
+            .and_then(|_| pause_sections.single().ok());
+        let entry = show_entry.then_some(Entry {
+            parent,
+            locale,
+            safe: viewport.safe,
+            selection_recovery,
+            can_leave: matches!(career.view.queue, QueueView::Waiting { .. }),
+        });
+        if !previous.show_entry(entry, !roots.is_empty()) {
+            return;
+        }
+        roots.close(&mut commands);
         if show_entry {
-            // In-game navigation belongs to the menu's scrollable body, never
-            // an independent corner overlay competing with its fixed footer.
-            let parent = pause
-                .as_ref()
-                .filter(|p| p.open)
-                .and_then(|_| pause_sections.single().ok());
+            // The pause menu owns the navigation row when present.
             let node = if parent.is_some() {
                 Node {
                     width: Val::Percent(100.0),
@@ -2746,8 +2740,8 @@ fn render(
             } else {
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(insets[0] + 6.0),
-                    bottom: Val::Px(insets[3] + 8.0),
+                    left: Val::Px(viewport.safe.left + 6.0),
+                    bottom: Val::Px(viewport.safe.bottom + 8.0),
                     ..row_node()
                 }
             };
@@ -2801,28 +2795,64 @@ fn render(
         }
         return;
     }
-    let phone = profile.0 == UiProfile::Mobile;
+    let phone = profile.is_mobile();
+    let CareerArt {
+        mode,
+        card,
+        thumbnails,
+        face,
+        assets,
+        sprites,
+    } = art;
+    let mode = mode
+        .as_deref()
+        .copied()
+        .unwrap_or(PlayerVisualMode::Models3d);
+    let portrait = if career.modal == CareerModal::Profile {
+        card.as_deref()
+            .zip(thumbnails.as_deref())
+            .and_then(|(card, thumbnails)| {
+                card.display_portrait(thumbnails, face.as_deref().and_then(|f| f.profile_photo()))
+            })
+    } else {
+        None
+    };
+    let frame = Frame {
+        modal: career.modal,
+        viewport,
+        profile: profile.0,
+        locale,
+        mode,
+        in_match,
+        selection_recovery,
+        portrait: portrait.as_ref().map(Handle::id),
+    };
+    let scroll_position =
+        match previous.show_panel(frame, &career, career.is_changed(), !roots.is_empty()) {
+            None => return,
+            Some(Scroll::Preserve) => scrolls.single().cloned().unwrap_or_default(),
+            Some(Scroll::Reset) => ScrollPosition::default(),
+        };
+    let available = viewport.available();
+    // Profile, History and Friends share one frame, including on large windows.
     let compact = matches!(
         career.modal,
-        CareerModal::Profile
-            | CareerModal::WebLink
+        CareerModal::WebLink
             | CareerModal::SignIn
             | CareerModal::Devices
             | CareerModal::Protect
             | CareerModal::FriendProfile
     );
-    let width = (viewport.x - insets[0] - insets[2] - if phone { 12.0 } else { 48.0 })
+    let width = (available.x - if phone { 12.0 } else { 48.0 })
         .max(180.0)
         .min(if phone {
             f32::MAX
-        } else if career.modal == CareerModal::Profile {
-            960.0
         } else if compact {
             760.0
         } else {
             1120.0
         });
-    let height = (viewport.y - insets[1] - insets[3] - if phone { 12.0 } else { 40.0 })
+    let height = (available.y - if phone { 12.0 } else { 40.0 })
         .max(160.0)
         .min(if phone {
             f32::MAX
@@ -2830,31 +2860,27 @@ fn render(
             match career.modal {
                 CareerModal::WebLink | CareerModal::SignIn => 420.0,
                 CareerModal::Devices | CareerModal::FriendProfile => 560.0,
-                CareerModal::Profile | CareerModal::Protect => 640.0,
+                CareerModal::Protect => 640.0,
                 _ => f32::MAX,
             }
         });
-    commands
-        .spawn((
+    let backdrop = (!in_match).then(|| Backdrop::arena(ui::Form::of(phone), 104.0));
+    roots
+        .rebuild(&mut commands, CareerRoot, backdrop)
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 top: Val::Px(0.0),
                 bottom: Val::Px(0.0),
-                padding: UiRect {
-                    left: Val::Px(insets[0]),
-                    right: Val::Px(insets[2]),
-                    top: Val::Px(insets[1]),
-                    bottom: Val::Px(insets[3]),
-                },
+                padding: viewport.padding(0.),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
             BackgroundColor(ui::BACKDROP.with_alpha(0.94)),
             ZIndex(120),
-            CareerRoot,
             crate::ui::ModalRoot(crate::ui::ModalId::Career),
             Name::new(if phone {
                 "CareerMobileRoot"
@@ -2863,26 +2889,6 @@ fn render(
             }),
         ))
         .with_children(|outer| {
-            if !in_match {
-                living_background::spawn(
-                    outer,
-                    LivingScene::Arena,
-                    LivingBands {
-                        header: Some(if phone {
-                            56.0
-                        } else {
-                            match career.modal {
-                                CareerModal::WebLink | CareerModal::Devices => 190.0,
-                                CareerModal::History => 172.0,
-                                CareerModal::Result => 132.0,
-                                _ => 104.0,
-                            }
-                        }),
-                        footer: None,
-                    },
-                    ui::Form::of(phone),
-                );
-            }
             outer
                 .spawn((
                     Node {
@@ -3028,25 +3034,14 @@ fn render(
                                 );
                             }
                             match career.modal {
-                                CareerModal::Profile => profile_body(
-                                    body,
-                                    &career,
-                                    width,
-                                    card.as_deref().zip(thumbnails.as_deref()).and_then(
-                                        |(card, thumbnails)| {
-                                            card.display_portrait(
-                                                thumbnails,
-                                                face.as_deref()
-                                                    .and_then(|face| face.profile_photo()),
-                                            )
-                                        },
-                                    ),
-                                ),
+                                CareerModal::Profile => {
+                                    profile_body(body, &career, width, portrait)
+                                }
                                 CareerModal::WebLink => web::body(body, &career),
                                 CareerModal::SignIn => devices::sign_in_body(body, &career),
                                 CareerModal::Devices => devices::body(body, &career),
                                 CareerModal::Protect => protection::body(body, &career),
-                                CareerModal::Friends => friends_body(body, &career),
+                                CareerModal::Friends => friends_body(body, &career, width),
                                 CareerModal::FriendProfile => visited_profile_body(body, &career),
                                 CareerModal::History => history_body(
                                     body,
@@ -3508,6 +3503,177 @@ mod tests {
             .add_systems(Update, render);
         app
     }
+
+    #[test]
+    fn friend_lookup_actions_fit_the_short_phone_without_scrolling() {
+        use crate::ui::test_id::harness;
+        let mut app = render_app(UiProfile::Mobile, CareerModal::Friends);
+        harness::install_layout(&mut app, 791., 360.);
+        let mut mobile = crate::mobile_controls::MobileControls::default();
+        mobile.enabled = true;
+        app.insert_resource(mobile);
+        app.world_mut().resource_mut::<CareerClient>().view.profile =
+            Some(ProfileSummary::new("p1".into(), "Northstar#2104".into()));
+        app.finish();
+        app.cleanup();
+        for _ in 0..5 {
+            app.update();
+        }
+        for id in [
+            "CareerFriendCodeField",
+            "CareerLookupProfile",
+            "CareerFriendsRefresh",
+        ] {
+            let entity = harness::find(app.world_mut(), id).unwrap();
+            let node = app.world().get::<ComputedNode>(entity).unwrap();
+            let center = app
+                .world()
+                .get::<UiGlobalTransform>(entity)
+                .unwrap()
+                .translation;
+            let rect = Rect::from_center_size(center, node.size());
+            let visible =
+                crate::ui::clipped_ui_rect(rect, app.world().get::<CalculatedClip>(entity));
+            assert!(
+                visible.width() >= 44. && visible.height() >= 44.,
+                "{id} {visible:?}"
+            );
+            assert!(
+                (visible.size() - rect.size()).abs().max_element() < 1.,
+                "{id} {rect:?} {visible:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unrelated_snapshots_preserve_live_controls_and_a_new_scale_refits_the_panel() {
+        use crate::ui::test_id::harness;
+        let mut app = render_app(UiProfile::Desktop, CareerModal::Friends);
+        app.insert_resource(UiScale(1.0));
+        app.update();
+        let field = harness::find(app.world_mut(), "CareerFriendCodeField").unwrap();
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .view
+            .history_loaded = true;
+        app.update();
+        assert_eq!(
+            harness::find(app.world_mut(), "CareerFriendCodeField"),
+            Some(field)
+        );
+        app.world_mut().resource_mut::<UiScale>().0 = 2.;
+        app.update();
+        let world = app.world_mut();
+        let panel = world
+            .query::<(&Name, &Node)>()
+            .iter(world)
+            .find(|(n, _)| n.as_str() == "CareerPanel")
+            .unwrap()
+            .1;
+        assert_eq!(panel.width, Val::Px(592.));
+        assert_eq!(panel.height, Val::Px(320.));
+    }
+
+    #[test]
+    fn live_fields_use_bindings_and_ignore_unrelated_debug_names() {
+        let mut app = render_app(UiProfile::Mobile, CareerModal::WebLink);
+        let unrelated = app
+            .world_mut()
+            .spawn((
+                Text::new("unchanged"),
+                Name::new("CareerFriendCodeFieldLabel"),
+            ))
+            .id();
+        app.update();
+        let field = crate::ui::test_id::harness::find(app.world_mut(), "WebLinkCode").unwrap();
+        {
+            let mut c = app.world_mut().resource_mut::<CareerClient>();
+            c.web.focused = true;
+            c.web.code = "ZX32".into();
+            c.form_error = Some("input notice".into());
+        }
+        app.update();
+        assert!(app.world().get_entity(field).is_ok());
+        assert_eq!(app.world().get::<Text>(unrelated).unwrap().0, "unchanged");
+        assert!(texts(&mut app).iter().any(|value| value.contains("ZX32")));
+        assert!(texts(&mut app).contains(&"input notice".to_owned()));
+    }
+
+    #[test]
+    fn career_tabs_and_refresh_keep_the_painted_scene_until_close() {
+        use crate::ui::{
+            backdrop::single_layer, kit_assets::KitImage, living_background::LivingBackgroundPlugin,
+        };
+        for profile in [UiProfile::Mobile, UiProfile::Desktop] {
+            let mut app = render_app(profile, CareerModal::History);
+            app.init_resource::<Time>()
+                .add_plugins(LivingBackgroundPlugin);
+            app.world_mut().spawn((Window::default(), PrimaryWindow));
+            for _ in 0..20 {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(40));
+                app.update();
+            }
+            let backdrop = single_layer(&mut app);
+            let owner = app.world().get::<ChildOf>(backdrop).unwrap().parent();
+            let plate = app.world().get::<Children>(backdrop).unwrap()[0];
+            let panel_size = |app: &mut App| {
+                let world = app.world_mut();
+                let (_, node) = world
+                    .query::<(&Name, &Node)>()
+                    .iter(world)
+                    .find(|(name, _)| name.as_str() == "CareerPanel")
+                    .unwrap();
+                (node.width, node.height)
+            };
+            let size = panel_size(&mut app);
+            for modal in [
+                CareerModal::History,
+                CareerModal::Friends,
+                CareerModal::Profile,
+                CareerModal::History,
+            ] {
+                app.world_mut().resource_mut::<CareerClient>().modal = modal;
+                for loading in [true, false] {
+                    app.world_mut().resource_mut::<CareerClient>().view.loading = loading;
+                    app.update();
+                    assert_eq!(single_layer(&mut app), backdrop);
+                    assert_eq!(
+                        app.world().get::<ChildOf>(backdrop).unwrap().parent(),
+                        owner
+                    );
+                    assert_eq!(
+                        app.world().get::<KitImage>(plate).unwrap().tint.alpha(),
+                        1.0
+                    );
+                    assert_eq!(panel_size(&mut app), size);
+                }
+            }
+            app.world_mut().resource_mut::<CareerClient>().close();
+            app.update();
+            assert!(app.world().get_entity(backdrop).is_err());
+            assert!(app.world().get_entity(plate).is_err());
+            app.world_mut().resource_mut::<CareerClient>().modal = CareerModal::Friends;
+            app.update();
+            let reopened = single_layer(&mut app);
+            assert_ne!(reopened, backdrop);
+            app.insert_resource(GameStateSnapshot {
+                state: GameState::Running,
+                ..default()
+            });
+            app.update();
+            assert!(app.world().get_entity(reopened).is_err());
+            assert!(
+                app.world_mut()
+                    .query::<&Backdrop>()
+                    .iter(app.world())
+                    .next()
+                    .is_none()
+            );
+        }
+    }
+
     #[test]
     fn career_body_scrolls_by_wheel_on_desktop_and_by_touch_drag_on_a_phone() {
         use crate::ui::scroll::harness;
@@ -4284,8 +4450,7 @@ mod tests {
         assert_eq!(scroll(&mut app), 0.0);
     }
 
-    #[test]
-    fn career_presses_dispatch_once_social_gating_drops_them_and_disabled_do_nothing() {
+    fn action_app() -> App {
         use crate::ui::test_id::harness;
         let mut app = harness::kit_app();
         app.init_resource::<CareerClient>()
@@ -4298,6 +4463,28 @@ mod tests {
             .add_message::<NicknameChanged>()
             .add_ui_action::<Action>()
             .add_systems(Update, actions.after(UiSet::Dispatch));
+        app
+    }
+
+    #[test]
+    fn awaiting_a_reply_does_not_mark_the_page_changed() {
+        let mut app = action_app();
+        app.world_mut()
+            .resource_mut::<CareerClient>()
+            .begin_request(PendingKind::Friends);
+        app.update();
+        let before = app.world().resource_ref::<CareerClient>().last_changed();
+        app.update();
+        assert_eq!(
+            before,
+            app.world().resource_ref::<CareerClient>().last_changed()
+        );
+    }
+
+    #[test]
+    fn career_presses_dispatch_once_social_gating_drops_them_and_disabled_do_nothing() {
+        use crate::ui::test_id::harness;
+        let mut app = action_app();
         harness::spawn_ui(app.world_mut(), |p| {
             button(p, "Close", Action::Close, "CareerClose");
             button(p, "History", Action::History, "CareerHistoryButton");

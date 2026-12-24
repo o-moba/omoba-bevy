@@ -1,40 +1,52 @@
 // Matchmaking and battle states use local fixtures, with no game clock or network.
 const teammates = ["Northstar", "Zephyr", "Bamboo", "Rune", "Amber"];
 const lineup = () => [state.hero, "ranger", "cleric", "warden", "wildspark"];
+const onlineNames = [...teammates.slice(1), "Siren", "Comet", "Drift", "Mist", "Kite"];
 function party() {
-  const id = state.page;
-  const crowd = id === "party-lobby-members";
-  const rotated = id === "party-stage-rotated";
-  const slots = lineup()
-    .map((hero, i) =>
-      i >= state.party
-        ? btn("invite/" + i, "Fill open slot", `<b>＋</b><small>Invite</small>`, "empty-slot")
-        : btn(
-            i === 0 ? "go/favorite" : "remove/" + i,
-            i === 0 ? "Choose hero" : "Remove " + teammates[i],
-            `${figure(hero, "teammate")}<b>${teammates[i]}</b><small>${i === 0 ? "★ Leader" : "Ready"}</small>`,
-            "member",
-          ),
-    )
-    .join("");
-  const social = [...teammates.slice(1), "Siren", "Comet", "Drift", "Mist", "Kite"]
-    .map((name, i) =>
-      btn(
-        i + 1 < state.party ? "remove/" + (i + 1) : "invite/" + i,
-        "Invite " + name,
-        `${portrait(Object.keys(heroes)[i + 1], 26)}<strong>${name}</strong><span>${i + 1 < state.party ? "In party" : state.party === 5 ? "Full" : "Invite"}</span>`,
-        "entry",
-      ),
-    )
-    .join("");
+  const crowd = state.page === "party-lobby-members";
+  const rotated = state.page === "party-stage-rotated";
+  const social = onlineNames.map((name, i) =>
+    btn("invite/" + i, "Invite " + name,
+      `${portrait(Object.keys(heroes)[i + 1], 26)}<strong>${name}</strong><span></span>`, "entry"),
+  ).join("");
   frame(
     "Party",
-    `<div class="party-stage"><div class="platform ${rotated ? "rotated" : ""}"><div class="seats">${slots}</div>
- ${actions(link("career-friends-list", "Friends"), state.party === 5 ? link(rotated ? "party-stage-five" : "party-stage-rotated", "Rotate") : link("party-stage-five", "Fill party"), link("party-stage-draft", "Play vs bots", true))}
+    `<div class="party-stage"><div class="platform ${rotated ? "rotated" : ""}"><div class="seats"></div>
+ ${actions(link("career-friends-list", "Friends"), btn("go/party-stage-five", "Fill party", "Fill party", "choice fill-party"), link("party-stage-draft", "Play vs bots", true))}
  </div><div class="surface people">${badge(crowd ? "Invites" : "Online on this server")}${crowd ? listItem("invitation", "Zephyr", "Invite") : ""}<div class="scroll">${social}</div></div></div>`,
-    `<b>${state.party} / 5</b>　${link("server-entry", "Change server")}`,
+    `<b></b>　${link("server-entry", "Change server")}`,
   );
-  if (id === "party-stage-social-scroll") $(".people .scroll").scrollTop = 220;
+  updateParty();
+  if (state.page === "party-stage-social-scroll") $(".people .scroll").scrollTop = 220;
+}
+// Retain the rail and its rows across roster changes, including a focused invite.
+function updateParty() {
+  const full = state.party.length === 4;
+  $(".trail b").textContent = (state.party.length + 1) + " / 5";
+  const fill = $(".platform .fill-party");
+  fill.textContent = full ? "Rotate" : "Fill party";
+  fill.setAttribute("aria-label", fill.textContent);
+  fill.dataset.do = "go/" + (full && state.page !== "party-stage-rotated" ? "party-stage-rotated" : "party-stage-five");
+  const seats = $(".seats");
+  lineup().forEach((hero, i) => {
+    const member = i === 0 ? -1 : state.party[i - 1] ?? null;
+    const current = seats.children[i];
+    if (current?.dataset.member === String(member)) return;
+    const name = i === 0 ? teammates[0] : onlineNames[member];
+    const slot = member === null
+      ? btn("fillSeat", "Fill open slot", "<b>＋</b><small>Invite</small>", "empty-slot")
+      : btn(i === 0 ? "go/favorite" : "remove/" + member, i === 0 ? "Choose hero" : "Remove " + name,
+          `${figure(hero, "teammate")}<b>${name}</b><small>${i === 0 ? "★ Leader" : "Ready"}</small>`, "member");
+    if (current) current.outerHTML = slot;
+    else seats.insertAdjacentHTML("beforeend", slot);
+    seats.children[i].dataset.member = String(member);
+  });
+  game.querySelectorAll(".people .scroll button").forEach((row, i) => {
+    const joined = state.party.includes(i);
+    row.dataset.do = (joined ? "remove/" : "invite/") + i;
+    row.setAttribute("aria-label", (joined ? "Remove " : "Invite ") + onlineNames[i]);
+    row.querySelector("span").textContent = joined ? "In party" : full ? "Full" : "Invite";
+  });
 }
 function queue() {
   const real = state.page === "searching-real";
@@ -440,14 +452,13 @@ function result() {
     </section></div>`;
 }
 function matchAction(key, arg) {
-  if (key === "invite" || key === "remove") {
-    if (state.party === 5 && key === "invite") {
-      state.notice = "Party full";
-      draw();
-      return true;
-    }
-    state.party = Math.max(1, Math.min(5, state.party + (key === "invite" ? 1 : -1)));
-    navigate("party-lobby");
+  if (key === "invite" || key === "remove" || key === "fillSeat") {
+    const player = key === "fillSeat" ? onlineNames.findIndex((_, i) => !state.party.includes(i)) : Number(arg);
+    game.querySelector(".toast")?.remove();
+    if (key === "remove") state.party = state.party.filter(i => i !== player);
+    else if (state.party.length >= 4) showNotice("Party full");
+    else if (!state.party.includes(player)) state.party.push(player);
+    updateParty();
   } else if (key === "cycleLane") {
     const lanes = Object.keys(roles).slice(1);
     state.lane = lanes[(lanes.indexOf(state.lane) + 1) % lanes.length];

@@ -29,6 +29,7 @@ use crate::{
     ui::{
         Activated, Pressable, TestId, UiAction, UiActionAppExt, UiSet,
         action::UiActionT,
+        backdrop::{Backdrop, ScreenRoots},
         theme::{self, ButtonKind},
         widgets::ButtonStyle,
     },
@@ -1039,7 +1040,7 @@ fn render_draft(
     game: Res<GameStateSnapshot>,
     state: Res<DraftClient>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    roots: Query<Entity, With<DraftRoot>>,
+    roots: ScreenRoots<DraftRoot>,
     mut thumbnails: ResMut<AvatarThumbnails>,
     assets: Res<AssetServer>,
     scroll: Res<DraftScrollMemory>,
@@ -1114,9 +1115,6 @@ fn render_draft(
         return;
     }
     *last = key;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
     for entry in &catalogue.entries {
         if let Some(path) = crate::passport::thumbnail_asset_path(&entry.avatar) {
             thumbnails
@@ -1127,6 +1125,7 @@ fn render_draft(
     if draft.ranked_stage.is_some() {
         ranked::spawn(
             &mut commands,
+            &roots,
             draft,
             game.your_id,
             &state,
@@ -1160,8 +1159,9 @@ fn render_draft(
             composition_warning(&draft.players, game.your_id)
         }
     });
-    commands
-        .spawn((
+    roots
+        .rebuild(&mut commands, DraftRoot, Some(Backdrop::Terrace))
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -1181,12 +1181,9 @@ fn render_draft(
             BackgroundColor(theme::BACKDROP),
             ZIndex(theme::SCREEN_Z),
             DespawnOnExit(AppScreen::Draft),
-            DraftRoot,
             Name::new("DraftScreen"),
         ))
         .with_children(|root| {
-            crate::ui::terrace::layer(root, "terrace.webp");
-            crate::ui::terrace::layer(root, "sky-haze.png");
             root.spawn(Node {
                 height: Val::Px(44.0),
                 min_height: Val::Px(44.0),
@@ -2019,74 +2016,67 @@ mod tests {
 
     /// The draft screen laid out by Bevy's UI in a `width`x`height` window.
     fn draft_ui_app(profile: crate::platform::UiProfile, width: f32, height: f32) -> (App, Entity) {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         let mut app = request_app();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::text::TextPlugin,
-            bevy::transform::TransformPlugin,
-            bevy::input::InputPlugin,
-            bevy::ui::UiPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::picking::PickingPlugin,
-            bevy::picking::InteractionPlugin,
-        ))
-        .init_resource::<Assets<bevy::mesh::Mesh>>()
-        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-        .init_resource::<Assets<TextureAtlasLayout>>()
-        .init_resource::<DraftScrollMemory>()
-        .init_resource::<AvatarThumbnails>()
-        .insert_resource(crate::ui::UiPlatform(profile))
-        .init_resource::<crate::ui::GestureEpoch>()
-        .init_resource::<SentRequests>()
-        .add_message::<SessionUiCommand>()
-        .add_ui_action::<DraftAction>()
-        .add_systems(Update, record_requests.after(send_requests))
-        .add_systems(
-            Update,
-            crate::ui::gesture::recognize_presses.before(UiSet::Dispatch),
-        )
-        .add_systems(
-            Update,
-            draft_actions
-                .after(UiSet::Dispatch)
-                .after(sync_draft)
-                .before(send_requests),
-        )
-        .add_systems(
-            Update,
-            (render_draft, update_selection_clock)
-                .chain()
-                .after(draft_actions),
-        );
-        let mut window = Window {
-            focused: true,
-            ..default()
-        };
-        window.resolution.set_scale_factor_override(Some(1.0));
-        window.resolution.set(width, height);
-        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
-        app.world_mut().spawn((
-            Camera2d,
-            Camera {
-                computed: ComputedCameraValues {
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(width as u32, height as u32),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                ..default()
-            },
-        ));
+        let window = crate::ui::test_id::harness::install_layout(&mut app, width, height);
+        app.init_resource::<DraftScrollMemory>()
+            .init_resource::<AvatarThumbnails>()
+            .insert_resource(crate::ui::UiPlatform(profile))
+            .init_resource::<crate::ui::GestureEpoch>()
+            .init_resource::<SentRequests>()
+            .add_message::<SessionUiCommand>()
+            .add_ui_action::<DraftAction>()
+            .add_systems(Update, record_requests.after(send_requests))
+            .add_systems(
+                Update,
+                crate::ui::gesture::recognize_presses.before(UiSet::Dispatch),
+            )
+            .add_systems(
+                Update,
+                draft_actions
+                    .after(UiSet::Dispatch)
+                    .after(sync_draft)
+                    .before(send_requests),
+            )
+            .add_systems(
+                Update,
+                (render_draft, update_selection_clock)
+                    .chain()
+                    .after(draft_actions),
+            );
         app.finish();
         app.cleanup();
         for _ in 0..5 {
             app.update();
         }
         (app, window)
+    }
+
+    #[test]
+    fn draft_updates_retain_art_across_picks_and_replace_it_on_a_scene_change() {
+        use crate::ui::backdrop::single_layer;
+        let (mut app, _) = draft_ui_app(crate::platform::UiProfile::Mobile, 791.0, 360.0);
+        let terrace = single_layer(&mut app);
+        let advance = |app: &mut App, stage, locked| {
+            {
+                let mut game = app.world_mut().resource_mut::<GameStateSnapshot>();
+                let draft = game.prematch.as_mut().unwrap();
+                draft.ranked_stage = stage;
+                draft.players[0].locked = locked;
+            }
+            app.update();
+            single_layer(app)
+        };
+        assert_eq!(advance(&mut app, None, true), terrace);
+        let arena = advance(&mut app, Some(RankedDraftStage::Gathering), false);
+        assert_ne!(arena, terrace);
+        assert!(app.world().get_entity(terrace).is_err());
+        let picking = Some(RankedDraftStage::Picking { player_id: 7 });
+        assert_eq!(advance(&mut app, picking, false), arena);
+        assert_eq!(advance(&mut app, picking, true), arena);
+        assert_eq!(
+            advance(&mut app, Some(RankedDraftStage::Loadout), true),
+            arena
+        );
     }
 
     #[test]

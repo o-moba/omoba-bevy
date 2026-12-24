@@ -55,6 +55,21 @@ Choose **Flow map** in the header to explore the main journeys. Each row follows
 
 Use a single screen link such as [Scoreboard](index.html#scoreboard) for the view in isolation. Use [Practice → Mage → Scoreboard](index.html#flow/practice-score/4) when the incoming state matters. Close the score and you should return to practice as Mage. Try [a filtered favorite](index.html#flow/favorite/3), [the party countdown](index.html#flow/party/6) or [a shop purchase](index.html#flow/shop/3). The flow map covers representative paths. **Screens** also contains isolated fixtures, native capture gaps and less common states.
 
+Use [History → Refresh → Friends → Profile](index.html#flow/career-tabs/2) to check the transition between panels. Keep the scenery and the tab positions steady. In Bevy, check both the initial tap and the server response. Record a phone run and step through consecutive frames at the left and right edges of the panel. A screenshot taken after the response can miss a single dark frame. With reduced motion the exposed scenery should stay identical. With motion on, particles and drift should continue without a jump.
+
+Try [Home → Settings → Back → Settings → Close](index.html#flow/home-settings/1).
+Back opens the short game menu. Close goes straight to Home or the current
+match, depending on where the player opened Settings.
+
+On [Home](index.html#home), open the mode picker, then dismiss it or choose
+a mode. Focus returns to the same picker. The stage and shortcuts stay
+mounted. In [Party](index.html#party-lobby), scroll down before inviting a
+player. The local example fills a seat with that player and keeps the list
+position. The Bevy tests replay presence changes, reordering and leadership
+changes because the browser has no live party server.
+
+At [Friends lookup](index.html#flow/career-tabs/6), keep the field, **Find player** and **Refresh** fully visible before scrolling. Try the sample tag `Zephyr#4052`, change it to an unknown tag and refresh. The typed value should survive. The HTML uses local sample replies. See the [Bevy screen update rules](../../docs/ui-kit.md#updating-a-screen) for layout and state checks.
+
 To locate a screen in the checkout, follow the [HTML-first UI skill](../../.agents/skills/omoba-ui-html-first/SKILL.md) or search from the repository root. The output includes the renderer, native source, known control names and matching paths.
 
 ```sh
@@ -146,6 +161,20 @@ OMOBA_QA_WIDTH=791 OMOBA_QA_HEIGHT=360 OMOBA_QA_CLEAN_FRAME=1 \
 OMOBA_GALLERY_QA=1 OMOBA_GALLERY_SHARD=0 cargo run --locked -p client
 test -f "$out/passed.txt" && printf 'Review %s\n' "$out"
 ```
+
+To compare the actual Bevy and HTML controls on Profile, History and Friends, run the career fixture with a fresh test account and the same phone viewport. The sample account has a saved result, so the header includes **Last match**. The fixture is local.
+
+```sh
+out="$(mktemp -d)"
+PYTHONPATH=scripts python3 -c 'import sys, qa_account_fixture as qa; assert qa.prepare_capture_account(sys.argv[1])' "$out"
+OMOBA_CLIENT_CONFIG_DIR="$out/config" OMOBA_CAREER_QA_OUTPUT="$out" \
+OMOBA_ASSET_DIR="$PWD/client/assets" GAME_SERVER_ADDR=127.0.0.1:49999 \
+OMOBA_LANGUAGE=en OMOBA_TOUCH_CONTROLS=1 OMOBA_QA_OFFSCREEN=1 \
+OMOBA_QA_WIDTH=791 OMOBA_QA_HEIGHT=360 OMOBA_QA_CLEAN_FRAME=1 cargo run --locked -p client
+OMOBA_CAREER_QA_OUTPUT="$out" node prototypes/ui-mirror/verify.cjs
+```
+
+The browser check reads `qa-summary.json` and matches buttons and inputs by their native control IDs. It checks the native touch area against the panel or scrolling body. It compares the four edges relative to the panel, allowing eight logical pixels horizontally for font metrics and two vertically for rounding. A mismatch names the route and control. A normal browser run without the fixture checks only the mirror. Use the recording check above for animation continuity.
 
 For the wardrobe and communication tour, add `OMOBA_GALLERY_TERRACE=1` to the gallery command in a fresh directory. It opens the available appearance tabs, enters local practice, opens chat, hides the keyboard, visits Language and resumes play. The tour sends no messages.
 

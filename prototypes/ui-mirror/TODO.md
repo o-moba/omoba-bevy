@@ -7,7 +7,11 @@ The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This p
 ## Terrace follow-up
 
 - [x] Share colors, title styles, panels, stage art and button states across start, account, social, selection, queue, match, settings and results. Keep match colors and danger actions distinct.
-- [x] Link all 123 examples to Rust controls or visual anchors and check 17 interactive paths. Mark states without a separate comparison in the index.
+- [x] Link all 123 examples to Rust controls or visual anchors and check 19 interactive paths. Mark states without a separate comparison in the index.
+- [x] Keep Home mounted under the mode picker and retain the Party scroll position when inviting a player. Test reordered presence and leadership changes in Bevy.
+- [x] Match [Home → Settings → Back → Settings → Close](index.html#flow/home-settings/1) in both clients. Check that resizing or changing panels has a single layout owner.
+- [x] Keep the backdrop steady across [career tabs and refresh](index.html#flow/career-tabs/2), aura previews and draft changes. Checked both edges of 642 career frames, 557 aura frames and 643 Heroes frames on Android at 2374 × 1080. Draft coverage includes Bevy tests and the HTML walkthrough.
+- [x] Fit the [Friends lookup](index.html#flow/career-tabs/6) actions above the fold on short phones. Checked the clipped touch targets in Bevy at 791 × 360 and verified both buttons on Android at 2374 × 1080 in English.
 - [x] Keep the identity panel next to account controls when space permits. Scroll the card editor under its header and keep appearance tabs in native order.
 - [x] Check short phone layouts for game settings, both scoreboards, voting, the ready check, draft, ten-player loading, results, history and replay.
 - [x] Protect the sending area from coaching hints and the FPS readout. Check both keyboard states in a local match.

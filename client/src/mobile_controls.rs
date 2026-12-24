@@ -33,7 +33,7 @@ pub(crate) enum MobileControlsSet {
 
 /// Conservative logical-pixel safe area until native OS insets are available.
 /// The edge gutter reserves room for camera cutouts and the home indicator.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct MobileSafeInsets {
     pub left: f32,
     pub right: f32,

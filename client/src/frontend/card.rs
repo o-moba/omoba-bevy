@@ -22,7 +22,7 @@ use super::widgets;
 use crate::face_picture::FacePicture;
 use crate::i18n::{Locale, data, tr, trf};
 use crate::team::AvatarThumbnails;
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{ButtonStyle, screen_button, screen_tile};
 use crate::ui::{Activated, Pressable, TestId, UiAction, UiActionAppExt, UiSet};
@@ -369,7 +369,7 @@ enum CardAction {
 #[derive(Component)]
 struct CardPreviewSlot;
 
-/// The customization screen's root, rebuilt on a language change.
+/// The customization screen's root. A language change replaces its controls.
 #[derive(Component)]
 struct CardScreenRoot;
 
@@ -420,6 +420,7 @@ fn spawn_editable_card(
 
 fn spawn_card_screen(
     mut commands: Commands,
+    roots: ScreenRoots<CardScreenRoot>,
     card: Res<ProfileCard>,
     career: Res<crate::career::CareerClient>,
     thumbnails: Res<AvatarThumbnails>,
@@ -433,21 +434,14 @@ fn spawn_card_screen(
         .profile
         .as_ref()
         .map_or(0, |profile| profile.wins);
-    commands
-        .spawn((
-            widgets::screen_root(AppScreen::Card, "CardScreen"),
+    roots
+        .rebuild(
+            &mut commands,
             CardScreenRoot,
-        ))
+            Some(Backdrop::arena(form, 104.0)),
+        )
+        .insert(widgets::screen_root(AppScreen::Card, "CardScreen"))
         .with_children(|root| {
-            living_background::spawn(
-                root,
-                LivingScene::Arena,
-                LivingBands {
-                    header: Some(if phone { 56.0 } else { 104.0 }),
-                    footer: None,
-                },
-                form,
-            );
             root.spawn(Node {
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
@@ -692,7 +686,7 @@ fn relocalize_card_screen(
     face: Res<FacePicture>,
     platform: Res<crate::ui::UiPlatform>,
     locale: Option<Res<Locale>>,
-    roots: Query<Entity, With<CardScreenRoot>>,
+    roots: ScreenRoots<CardScreenRoot>,
     mut last: Local<Option<u32>>,
 ) {
     let Some(generation) = locale.as_ref().map(|locale| locale.generation()) else {
@@ -702,11 +696,7 @@ fn relocalize_card_screen(
     if last.replace(generation) == Some(generation) || first {
         return;
     }
-    let mut commands = commands;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
-    spawn_card_screen(commands, card, career, thumbnails, face, platform);
+    spawn_card_screen(commands, roots, card, career, thumbnails, face, platform);
 }
 
 #[cfg(test)]
@@ -831,6 +821,7 @@ mod tests {
             );
         app.update();
         assert!(harness::find(app.world_mut(), "CardChoosePhoto").is_some());
+        let backdrop = crate::ui::backdrop::single_layer(&mut app);
         assert!(harness::find(app.world_mut(), "CardUseAvatarPortrait").is_none());
         let mage = format!("CardClass-{}", HeroClass::Mage.id());
         harness::press(app.world_mut(), &mage);
@@ -866,5 +857,9 @@ mod tests {
         harness::press(app.world_mut(), "CardAccent-Ember");
         app.update();
         assert_eq!(app.world().resource::<ProfileCard>().accent, 1);
+        // Relocalization uses the full screen builder, unlike a tile press.
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut().run_system_once(spawn_card_screen).unwrap();
+        assert_eq!(crate::ui::backdrop::single_layer(&mut app), backdrop);
     }
 }

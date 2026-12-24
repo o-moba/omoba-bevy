@@ -290,6 +290,87 @@
   border: 0;
   border-bottom: 1px solid var(--line);
 }
+#game .entry strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#game .career-panel .frame {
+  inset: 18px 38px 26px;
+  grid-template-rows: 44px minmax(0, 1fr);
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tc-window);
+}
+#game .career-panel .frame > header,
+#game .career-panel .tabs {
+  gap: 4px;
+}
+#game .career-panel .friend-lookup .choice,
+#game .career-panel header .choice {
+  font: inherit;
+  font-size: 15px;
+  padding-inline: 12px;
+}
+#game .career-panel header button {
+  padding-inline: 10px;
+  font-size: 15px;
+}
+#game .career-panel header [data-do="back"] {
+  margin-left: auto;
+}
+#game .career-panel .split {
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  gap: 16px;
+}
+#game .career-panel .split > .surface {
+  padding: 8px;
+  min-height: 0;
+}
+#game .career-panel .player-card {
+  gap: 6px;
+}
+#game .career-panel .friend-lookup > .surface {
+  justify-content: start;
+  align-items: start;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  gap: 8px;
+}
+#game .friend-lookup h2 {
+  font-size: 26px;
+  color: var(--gold);
+}
+#game .friend-lookup h3 {
+  font-size: 20px;
+  color: var(--jade);
+}
+#game .friend-lookup p {
+  font-size: 14px;
+}
+#game .friend-lookup label {
+  width: 100%;
+  font-size: 15px;
+  line-height: 22px;
+}
+#game .friend-lookup .field {
+  margin-top: 8px;
+  height: 52px;
+  text-align: center;
+  border-color: var(--line);
+  background: var(--tc-surface-2);
+}
+#game .lookup-result {
+  min-height: 48px;
+  color: var(--text);
+}
+#game .lookup-result .entry {
+  width: 100%;
+}
 #game .entry svg,
 #game .product strong {
   color: var(--gold);
@@ -736,21 +817,127 @@
 #game .outcome .choice {
   min-width: 160px;
 }
-#game .settings-pane .rail {
-  background: #071c31db;
-  border: 1px solid #40637b;
-  padding: 0 4px;
-  min-height: 0;
-  border-radius: 7px;
+/* The phone menu and settings share the Bevy panel and fixed header. */
+#game :is(.settings-window, .home-menu) .frame {
+  inset: 20px 44px 28px;
+  border: 1px solid var(--tc-gold-700);
+  background: var(--tc-window);
+  border-radius: 12px;
+  padding: 12px 16px;
+  grid-template-rows: 46px minmax(0, 1fr);
+  gap: 6px;
 }
-#game .setting input {
-  height: 22px;
+#game :is(.settings-window, .home-menu) .frame h1 {
+  color: var(--gold);
+  font-size: 24px;
+}
+#game :is(.settings-window, .home-menu) .frame h1::after {
+  display: none;
+}
+#game :is(.settings-window, .home-menu) .frame .trail .hit {
+  background: var(--tc-surface-2);
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+}
+#game .settings-window .frame header {
+  gap: 16px;
+}
+#game .settings-window .frame [data-do="back"] {
+  background: var(--tc-surface-2);
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+#game .home-menu .frame {
+  inset: 62px auto auto 50%;
+  transform: translateX(-50%);
+  width: min(650px, 100% - 32px);
+  height: 228px;
+}
+#game .home-menu .frame .game-panel {
+  height: 100%;
+  padding: 12px 23px 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  grid-template-rows: 46px 1fr;
+}
+#game .home-menu .game-panel .actions {
+  align-self: end;
+}
+#game .settings-pane {
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 16px;
+  padding-right: 12px;
+}
+#game .settings-pane .rail {
+  background: none;
+  align-content: start;
+  gap: 4px;
+  min-height: 0;
+}
+#game .settings-pane .rail button {
+  justify-content: flex-start;
+  font-size: 14px;
+  padding: 0 8px;
+  gap: 10px;
+}
+#game .settings-pane .rail button.active {
+  border-radius: 7px;
+  box-shadow: none;
+  background: var(--tc-surface-selected);
+}
+#game .settings-pane .rail svg {
+  width: 18px;
+  height: 18px;
+  color: currentColor;
+  flex-shrink: 0;
 }
 #game .settings-pane .surface {
+  padding: 10px;
   justify-content: flex-start;
+  gap: 4px;
+}
+#game .settings-pane .surface > * {
+  flex-shrink: 0;
+}
+#game .settings-pane .surface h2 {
+  color: var(--gold);
+  font: 700 20px/24px var(--serif);
+  margin: 0 0 5px;
 }
 #game .settings-pane .actions {
   justify-content: flex-start;
+}
+#game .settings-pane .setting {
+  grid-template-columns: 106px minmax(0, 1fr) 60px;
+  gap: 10px;
+  height: 44px;
+  font: 600 14px Inter;
+}
+#game .settings-pane input[type="range"] {
+  appearance: none;
+  margin: 0;
+  min-width: 0;
+  height: 44px;
+  background: linear-gradient(to right, #2eae86 var(--fill), #06162a var(--fill)) center / 100% 6px no-repeat;
+}
+#game .settings-pane input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #896031;
+  background: var(--gold);
+  border-radius: 50%;
+}
+#game .settings-pane input::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 2px solid #896031;
+  background: var(--gold);
+  border-radius: 50%;
+}
+#game .settings-pane output {
+  color: var(--secondary);
 }
 #game .settings-pane .setting,
 .breakdown > div {
@@ -827,15 +1014,6 @@
 #game .frame h1 {
   font-size: 20px;
 }
-#game .settings-pane .rail button {
-  justify-content: flex-start;
-  gap: 10px;
-}
-#game .settings-pane .rail svg {
-  width: 18px;
-  height: 18px;
-  color: currentColor;
-}
 #game .outcome {
   background-image:
     linear-gradient(180deg, #09172988, #031123cb),
@@ -877,6 +1055,11 @@
   margin-top: 9px;
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+#game .game-panel .actions:last-child .choice:only-child {
+  grid-column: 1/-1;
+  justify-self: center;
+  width: min(100%, 400px);
 }
 #game .panel-caption {
   grid-column: 1/-1;
@@ -942,4 +1125,8 @@
   padding: 12px;
   background-color: var(--tc-surface-0);
   border-radius: 5px;
+}
+
+#game .home-signature[hidden] {
+  display: none;
 }

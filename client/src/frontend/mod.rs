@@ -105,7 +105,9 @@ impl Plugin for FrontendPlugin {
             )
             .add_systems(
                 Update,
-                scale_menus_to_the_window.after(crate::pause_menu::PauseMenuSet::Visuals),
+                scale_menus_to_the_window
+                    .after(crate::pause_menu::PauseMenuSet::Visuals)
+                    .in_set(crate::ui::viewport::ScaleMenus),
             )
             .add_systems(
                 Update,
@@ -414,8 +416,8 @@ fn scale_menus_to_the_window(
     let Ok(window) = windows.single() else {
         return;
     };
-    // The phone picker is laid out in real screen pixels by `mobile_ui`,
-    // like the match HUD: scaling it would misplace every part.
+    // Phone pickers and overlays own their layout in logical window
+    // pixels, like the match HUD. Leave the UI scale at one.
     let phone = mobile.as_ref().is_some_and(|mobile| mobile.enabled);
     let phone_picker = phone
         && (*screen.get() == AppScreen::HeroSelect

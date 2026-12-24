@@ -21,6 +21,7 @@ impl Plugin for FrontendWidgetsPlugin {
             (
                 adapt_phone_menu_readability.before(bevy::ui::UiSystems::Layout),
                 fit_single_line_labels
+                    .after(adapt_phone_menu_readability)
                     .after(crate::i18n::I18nSystems::Font)
                     .before(bevy::ui::UiSystems::Layout),
             ),
@@ -28,32 +29,84 @@ impl Plugin for FrontendWidgetsPlugin {
     }
 }
 
+/// Single-span text. Keep the original only while it is elided. On a wider
+/// layout (or new font), the shaper gets the full source again.
 #[derive(Component)]
+#[require(LabelFit)]
 pub(crate) struct FittedLabel;
 
-/// The initial single-line glyph budget is only an estimate: W and other wide letters
-/// can exceed it. Use the production shaper's previous layout to elide before
-/// this frame's layout, retaining the readable font size and real profile name.
+#[derive(Component, Default)]
+struct LabelFit {
+    original: Option<String>,
+    width: f32,
+    scale: f32,
+}
+
 fn fit_single_line_labels(
-    mut names: Query<(&mut Text, &bevy::text::TextLayoutInfo, &ComputedNode), With<FittedLabel>>,
+    mut labels: Query<(
+        &mut Text,
+        &mut LabelFit,
+        Ref<TextFont>,
+        Ref<bevy::text::TextLayoutInfo>,
+        &bevy::text::ComputedTextBlock,
+        Ref<ComputedNode>,
+    )>,
 ) {
-    for (mut text, layout, node) in &mut names {
-        if node.size().x <= 2.0 || layout.glyphs.is_empty() {
+    for (mut text, mut fit, font, layout, block, node) in &mut labels {
+        // A data or locale writer has replaced the source. The glyphs still
+        // describe the previous frame, so wait for the new shaped line.
+        if text.is_changed() {
+            fit.original = None;
             continue;
         }
-        let ink_right = layout
-            .glyphs
-            .iter()
-            .map(|g| g.position.x + g.atlas_info.rect.width() * 0.5)
-            .fold(0.0_f32, f32::max);
-        if layout.size.x.max(ink_right) <= node.size().x - 2.0 {
+        if !layout.is_changed() && !node.is_changed() && !font.is_changed() {
             continue;
         }
-        let mut prefix = text.0.strip_suffix('…').unwrap_or(&text.0).to_owned();
-        if prefix.pop().is_some() {
-            prefix.push('…');
-            text.0 = prefix;
+        let width = node.size().x;
+        if fit.original.is_some()
+            && (width > fit.width + 0.5 || font.is_changed() || layout.scale_factor != fit.scale)
+        {
+            text.0 = fit.original.take().unwrap();
+            continue;
         }
+        if width <= 2. || layout.glyphs.is_empty() {
+            continue;
+        }
+        let shaped = block.buffer();
+        let available = width - 2.;
+        if shaped.width() <= available {
+            continue;
+        }
+
+        // Measure clusters in the actual typeface. Reserve one em for the
+        // ellipsis. Never guess width from script or drop a byte of UTF-8.
+        let Some(line) = shaped.lines().next() else {
+            continue;
+        };
+        let mut end = 0;
+        let mut used = 0.;
+        'runs: for run in line.runs() {
+            for cluster in run.clusters() {
+                used += cluster.advance();
+                if used + run.font_size() > available {
+                    break 'runs;
+                }
+                end = cluster.text_range().end;
+            }
+        }
+        let source = text.0.strip_suffix('…').unwrap_or(&text.0);
+        if end >= source.len() || !source.is_char_boundary(end) {
+            continue;
+        }
+        let mut short = source[..end].trim_end().to_owned();
+        short.push('…');
+        if fit.original.is_none() {
+            fit.original = Some(std::mem::replace(&mut text.0, short));
+        } else {
+            text.0 = short;
+        }
+        fit.width = width;
+        fit.scale = layout.scale_factor;
     }
 }
 
@@ -130,4 +183,58 @@ pub fn heading(text: impl crate::i18n::UiLabel, size: f32) -> impl Bundle {
 /// A front-end label; `text` is a literal or a `crate::i18n::Localized` key.
 pub fn label(text: impl crate::i18n::UiLabel, size: f32, color: Color) -> impl Bundle {
     crate::ui::widgets::screen_label(text, size, color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measured_names_recover_on_resize_and_never_restore_stale_player_text() {
+        let mut app = App::new();
+        crate::ui::test_id::harness::install_layout(&mut app, 791., 360.);
+        app.add_plugins(FrontendWidgetsPlugin);
+        let font = app
+            .world_mut()
+            .resource_mut::<Assets<Font>>()
+            .add(Font::from_bytes(
+                include_bytes!("../../assets/ui/Inter.ttf").to_vec(),
+            ));
+        let full = "WWWWWWWWWWWWWW#5123";
+        let label = app
+            .world_mut()
+            .spawn((
+                Text::new(full),
+                FittedLabel,
+                TextLayout::no_wrap(),
+                TextFont {
+                    font: font.into(),
+                    font_size: 16.0.into(),
+                    ..default()
+                },
+                Node {
+                    width: Val::Px(88.),
+                    ..default()
+                },
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        let settle = |app: &mut App| {
+            for _ in 0..5 {
+                app.update()
+            }
+            app.world().get::<Text>(label).unwrap().0.clone()
+        };
+        let short = settle(&mut app);
+        assert!(short.ends_with('…') && short.len() < full.len(), "{short}");
+        assert_eq!(settle(&mut app), short);
+        app.world_mut().get_mut::<Node>(label).unwrap().width = Val::Px(440.);
+        assert_eq!(settle(&mut app), full);
+        app.world_mut().get_mut::<Node>(label).unwrap().width = Val::Px(88.);
+        assert_eq!(settle(&mut app), short);
+        app.world_mut().get_mut::<Text>(label).unwrap().0 = "Pip".into();
+        app.world_mut().get_mut::<Node>(label).unwrap().width = Val::Px(440.);
+        assert_eq!(settle(&mut app), "Pip");
+    }
 }

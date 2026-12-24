@@ -790,6 +790,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                     },
                     crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
+                    crate::mobile_ui::PhoneLayout::ShopPanel,
                     Name::new("ShopPanel"),
                 ))
                 .with_children(|panel| {
@@ -822,6 +823,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                 ButtonStyle::new(ButtonKind::Secondary),
                                 BorderColor::all(ui::EDGE),
                                 UiAction(ShopAction::Close),
+                                crate::mobile_ui::PhoneLayout::ShopClose,
                                 TestId::new("ShopCloseButton"),
                             ))
                             .with_children(|button| {
@@ -861,6 +863,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                     overflow: Overflow::scroll_y(),
                                     ..default()
                                 },
+                                crate::mobile_ui::PhoneLayout::ShopCards,
                                 Name::new("ShopCards"),
                                 crate::ui::ScrollArea::menu(28.0),
                             ))
@@ -884,6 +887,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                             },
                                             BackgroundColor(ui::TILE),
                                             BorderColor::all(ui::EDGE),
+                                            crate::mobile_ui::PhoneLayout::ShopBuy,
                                             ShopBuy(definition.id),
                                             Tooltip {
                                                 title: None,
@@ -962,6 +966,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                 },
                                 BackgroundColor(ui::TILE),
                                 BorderColor::all(ui::EDGE),
+                                crate::mobile_ui::PhoneLayout::ShopEquipment,
                                 Name::new("ShopEquipment"),
                             ))
                             .with_children(|equipment| {
@@ -995,6 +1000,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                     ui::text(15.0),
                                     TextColor(ui::IVORY),
                                     ShopSummary::Advice,
+                                    crate::mobile_ui::PhoneLayout::ShopSummary,
                                     Name::new("ShopSummary"),
                                 ));
                                 equipment
@@ -1062,6 +1068,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                         ShopText::Footer,
                         ui::text(13.0),
                         TextColor(ui::MUTED),
+                        crate::mobile_ui::PhoneLayout::ShopFooter,
                         Name::new("ShopFooter"),
                     ));
                 });

@@ -1,10 +1,11 @@
 //! Welcome screen: profile, navigation and match entry points.
 //!
-//! Text comes from the `home` dictionary; the render key includes the locale
-//! generation, so a language change rebuilds the screen.
+//! The stage, navigation, account, notices and match controls have independent
+//! lifetimes. A locale change refreshes every section in the same canvas.
 // i18n-strict
 
 mod announcements;
+use crate::ui::viewport::MenuCanvas;
 use announcements::News;
 use bevy::prelude::*;
 
@@ -44,7 +45,7 @@ impl Plugin for HomeScreenPlugin {
             .add_ui_action::<HomeAction>()
             .add_message::<ToastRequest>()
             .add_systems(OnEnter(AppScreen::InMatch), remember_mode)
-            .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, spawn_home))
+            .add_systems(OnEnter(AppScreen::Home), (spawn_home_backdrop, sync_home))
             .add_systems(
                 Update,
                 layout_home_chrome
@@ -56,7 +57,7 @@ impl Plugin for HomeScreenPlugin {
                 (
                     home_actions,
                     announcements::refresh.run_if(crate::legal::bound_and_accepted),
-                    refresh_home,
+                    sync_home,
                 )
                     .chain()
                     .in_set(HomeViews)
@@ -105,7 +106,71 @@ enum HomeAction {
 }
 
 #[derive(Component)]
-struct HomeRoot;
+struct HomeRoot {
+    view: HomeView,
+    slots: HomeSlots,
+    last_mode: Option<String>,
+}
+
+/// Independent absolute layers keep the original paint order even when a
+/// notice arrives between pointer down and pointer up.
+#[derive(Clone, Copy)]
+struct HomeSlots {
+    utility: Entity,
+    identity: Entity,
+    stage: Entity,
+    caption: Entity,
+    entry: Entity,
+    modes: Entity,
+    links: Entity,
+    brand: Entity,
+    banner: Entity,
+}
+
+impl HomeSlots {
+    fn mount(commands: &mut Commands) -> (Entity, Self) {
+        let root = commands
+            .spawn(widgets::screen_root(AppScreen::Home, "HomeScreen"))
+            .id();
+        let mut layer = || {
+            commands
+                .spawn((terrace::fill(), Pickable::IGNORE, ChildOf(root)))
+                .id()
+        };
+        (
+            root,
+            Self {
+                utility: layer(),
+                identity: layer(),
+                stage: layer(),
+                caption: layer(),
+                entry: layer(),
+                modes: layer(),
+                links: layer(),
+                brand: layer(),
+                banner: layer(),
+            },
+        )
+    }
+}
+
+fn replace_section(
+    commands: &mut Commands,
+    slot: Entity,
+    build: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    commands
+        .entity(slot)
+        .despawn_related::<Children>()
+        .with_children(build);
+}
+
+#[derive(Component)]
+struct ModeSheet;
+#[derive(Component)]
+struct ModePicker;
+#[derive(Component)]
+struct StatusPill;
 
 /// Selection is a preview until a match is admitted. Only remember_mode persists it.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,22 +336,10 @@ fn spawn_home_backdrop(mut commands: Commands) {
 
 // Fit the compact design once, then give each column the remaining height.
 // The stage, utilities and bottom controls follow different anchors.
-fn home_canvas(mobile: bool, viewport: Vec2, ui_scale: f32) -> (bool, Node, UiTransform) {
-    let fit = (viewport.x / 844.).min(viewport.y / 390.).max(0.1);
-    let scale = ui_scale.max(0.1);
-    let width = (viewport.x / fit).min(1080.);
-    let height = viewport.y / fit;
+fn home_canvas(mobile: bool, viewport: Vec2, scale: f32) -> (bool, MenuCanvas) {
     (
         mobile && viewport.y < 600.,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px((viewport.x / scale - width) * 0.5),
-            top: Val::Px((viewport.y / scale - height) * 0.5),
-            width: Val::Px(width),
-            height: Val::Px(height),
-            ..default()
-        },
-        UiTransform::from_scale(Vec2::splat(fit / scale)),
+        MenuCanvas::fit(viewport, scale, MenuCanvas::PHONE, Some(1080.)),
     )
 }
 
@@ -391,101 +444,74 @@ fn title(text: impl Into<String>, size: f32, tint: Color) -> impl Bundle {
     )
 }
 
-/// What the home screen renders from. When it changes, the screen is rebuilt.
-#[derive(PartialEq, Clone)]
-struct HomeSignature {
-    mode: ModeMenu,
-    resume_available: bool,
-    local_modes_available: bool,
-    nickname: String,
-    rating: i32,
-    rated_matches: u32,
-    completed_public_matches: u32,
-    ranked_season_open: Option<bool>,
-    matches: u32,
-    wins: u32,
-    losses: u32,
-    connection: ClientConnectionState,
-    compatibility_issue: Option<shared::compatibility::CompatibilityIssue>,
-    directory_notice: Option<crate::net::directory::DirectoryNotice>,
-    card: ProfileCard,
-    portrait: Option<AssetId<Image>>,
-    preferred_skin: Option<String>,
-    last_result: Option<String>,
-    public_matchmaking: bool,
-    /// (party id, inviter) of the newest pending party invite.
-    invite: Option<(u64, String)>,
-    /// Party size and leader, when in a party.
-    party: Option<(usize, String, bool)>,
-    /// What the update path offers (LR-14, `crate::update`).
-    update: Option<crate::update::UpdateOffer>,
-    /// The protect-progress card is due (LR-18).
-    protect: bool,
-    news: Option<(u64, String)>,
-    /// The locale generation: a language change rebuilds the screen.
-    locale: u32,
-    /// Phone menu scaling settles after the window exists; rebuild once it
-    /// does so screen-owned redline geometry uses the final scale.
-    ui_scale_bits: u32,
-    viewport_bits: (u32, u32),
+#[derive(PartialEq)]
+struct HomeView {
+    layout: HomeLayout,
+    hero: shared::HeroClass,
+    skin: Option<String>,
+    crowded: bool,
+    identity: Identity,
+    status: (String, Color, Color),
+    offers_connection: bool,
+    entry: HomeEntry,
+    choices: ModeChoices,
+    last_match: Option<String>,
+    banner: Option<Banner>,
 }
 
-fn signature(
-    career: &CareerClient,
-    session: &ClientSession,
-    card: &ProfileCard,
-    party: &crate::party::PartyClient,
-    locale: Option<&Locale>,
-    ui_scale: f32,
+#[derive(PartialEq)]
+struct HomeLayout {
     viewport: Vec2,
-) -> HomeSignature {
-    let profile = career.view.profile.as_ref();
-    HomeSignature {
-        mode: ModeMenu::default(),
-        resume_available: false,
-        update: None,
-        protect: false,
-        news: None,
-        local_modes_available: !session.has_committed_join(),
-        locale: locale.map_or(0, Locale::generation),
-        ui_scale_bits: ui_scale.to_bits(),
-        viewport_bits: (viewport.x.to_bits(), viewport.y.to_bits()),
-        invite: party
-            .view
-            .invites
-            .last()
-            .map(|i| (i.party_id, i.from_nickname.clone())),
-        party: party.view.party.as_ref().map(|p| {
-            let leader = p
-                .members
-                .iter()
-                .find(|m| m.leader)
-                .map_or_else(String::new, |m| m.nickname.clone());
-            (p.members.len(), leader, p.leader == party.view.you)
-        }),
-        nickname: profile.map_or_else(
-            || career.nickname.clone(),
-            |profile| profile.nickname.clone(),
-        ),
-        rating: profile.map_or(0, |profile| profile.rating),
-        rated_matches: profile.map_or(0, |profile| profile.placement_matches()),
-        completed_public_matches: profile.map_or(0, |profile| profile.completed_public_matches),
-        ranked_season_open: career.view.ranked_season_open,
-        matches: profile.map_or(0, |profile| profile.matches_played),
-        wins: profile.map_or(0, |profile| profile.wins),
-        losses: profile.map_or(0, |profile| profile.losses),
-        connection: session.state(),
-        compatibility_issue: session.compatibility_issue,
-        directory_notice: session.directory_notice,
-        card: card.clone(),
-        portrait: None,
-        preferred_skin: None,
-        public_matchmaking: career.view.match_service.is_some(),
-        last_result: career
-            .view
-            .last_result
-            .as_ref()
-            .map(|result| result.result_id.clone()),
+    mobile: bool,
+    scale: f32,
+    locale: u32,
+}
+
+#[derive(PartialEq)]
+struct Identity {
+    nickname: String,
+    level: u64,
+    rating: String,
+    portrait: Option<Handle<Image>>,
+}
+
+#[derive(PartialEq)]
+struct ModeChoices {
+    primary: HomeAction,
+    available_locally: bool,
+    public: bool,
+    online: bool,
+    ranked: String,
+    offline_detail: Option<String>,
+}
+
+#[derive(PartialEq)]
+enum Banner {
+    UpdateRequired(Option<String>, bool),
+    Admission(String, bool),
+    Invite(u64, String),
+    Update(String),
+    Protect,
+    News(u64, String),
+}
+
+fn ranked_label(career: &CareerClient) -> String {
+    if career.view.ranked_season_open == Some(false) {
+        return tr("home.ranked.between_seasons").to_owned();
+    }
+    let Some(p) = career.view.profile.as_ref() else {
+        return tr(mode_key(HomeAction::Ranked)).to_owned();
+    };
+    if p.ranked_unlocked() {
+        trf("home.ranked.rating", &[("rating", &p.rating)])
+    } else {
+        trf(
+            "home.ranked.locked",
+            &[
+                ("played", &p.completed_public_matches),
+                ("total", &shared::career::RANKED_REQUIRED_PUBLIC_MATCHES),
+            ],
+        )
     }
 }
 
@@ -558,156 +584,262 @@ pub(crate) fn connection_line(session: &ClientSession) -> (String, Color) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_home(
+#[derive(bevy::ecs::system::SystemParam)]
+struct HomeData<'w, 's> {
+    career: Res<'w, CareerClient>,
+    session: Res<'w, ClientSession>,
+    card: Res<'w, ProfileCard>,
+    thumbnails: Res<'w, AvatarThumbnails>,
+    face: Res<'w, FacePicture>,
+    platform: Res<'w, crate::ui::UiPlatform>,
+    ui_scale: Option<Res<'w, UiScale>>,
+    party: Res<'w, crate::party::PartyClient>,
+    locale: Option<Res<'w, Locale>>,
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    resume: Option<Res<'w, crate::net::recovery::ResumeMatchState>>,
+    connection: Option<Res<'w, crate::connection_profile::ActiveConnection>>,
+    update: Option<Res<'w, crate::update::ClientUpdate>>,
+    prompt: Option<Res<'w, crate::career::protection::ProtectPrompt>>,
+    news: Option<Res<'w, News>>,
+    modes: Option<Res<'w, ModeMenu>>,
+}
+
+impl HomeData<'_, '_> {
+    fn changed(&self) -> bool {
+        self.career.is_changed()
+            || self.session.is_changed()
+            || self.card.is_changed()
+            || self.face.is_changed()
+            || self.thumbnails.is_changed()
+            || self.party.is_changed()
+            || self.resume.as_ref().is_some_and(|r| r.is_changed())
+            || self.connection.as_ref().is_some_and(|c| c.is_changed())
+            || self.update.as_ref().is_some_and(|u| u.is_changed())
+            || self.prompt.as_ref().is_some_and(|p| p.is_changed())
+            || self.news.as_ref().is_some_and(|n| n.is_changed())
+            || self.modes.as_ref().is_some_and(|m| m.is_changed())
+    }
+
+    fn view(&self, layout: HomeLayout, last_mode: Option<&str>, fit: f32) -> HomeView {
+        let career = &self.career;
+        let session = &self.session;
+        let profile = career.view.profile.as_ref();
+        let party = self.party.view.party.as_ref();
+        let can_resume = self.resume.as_ref().is_some_and(|r| r.saved.is_some());
+        let local = !session.has_committed_join();
+        let public = career.view.match_service.is_some();
+        let offer = self
+            .update
+            .as_ref()
+            .and_then(|update| update.offer(session));
+        let required = matches!(offer, Some(crate::update::UpdateOffer::Required { .. }));
+        let online = session.is_connected()
+            && !required
+            && session.directory_notice.is_none()
+            && session.compatibility_issue.is_none();
+        let quiet = session.compatibility_verdict()
+            == Some(crate::net::CompatibilityVerdict::Unverified)
+            && local
+            && !session.is_connected();
+        let download = !can_resume
+            && matches!(
+                &offer,
+                Some(crate::update::UpdateOffer::Required { link: Some(_), .. })
+            );
+        let banner = if let Some(crate::update::UpdateOffer::Required { latest, link }) = offer {
+            Some(Banner::UpdateRequired(latest, link.is_some()))
+        } else if session.directory_notice.is_some()
+            || (session.compatibility_issue.is_some() && !quiet)
+        {
+            let status = crate::net::link_status(session);
+            Some(Banner::Admission(
+                status.detail().unwrap_or_default(),
+                session.directory_notice.is_some() && status.can_retry(),
+            ))
+        } else if let Some(invite) = self.party.view.invites.last() {
+            Some(Banner::Invite(
+                invite.party_id,
+                invite.from_nickname.clone(),
+            ))
+        } else if let Some(crate::update::UpdateOffer::Available { version, .. }) = offer {
+            Some(Banner::Update(version))
+        } else if crate::career::protection::home_card(career, self.prompt.as_deref()) {
+            Some(Banner::Protect)
+        } else if !can_resume && session.compatibility_issue.is_none() {
+            self.news
+                .as_ref()
+                .and_then(|n| n.visible.clone())
+                .map(|(id, message)| Banner::News(id, message))
+        } else {
+            None
+        };
+        let can_rank = career.view.ranked_season_open != Some(false)
+            && profile.is_some_and(|p| p.ranked_unlocked());
+        let primary = if can_resume || required {
+            HomeAction::Play
+        } else {
+            let suggested = if party.is_some() {
+                HomeAction::Play
+            } else {
+                suggested_mode(
+                    last_mode,
+                    profile.is_none_or(|p| p.matches_played == 0),
+                    local,
+                    public && online,
+                    can_rank,
+                )
+            };
+            available_mode(
+                self.modes.as_ref().and_then(|m| m.selected),
+                suggested,
+                local && party.is_none(),
+                online,
+                public,
+                can_rank,
+            )
+        };
+        let play_label = match party {
+            Some(p) if p.leader == self.party.view.you => {
+                trf("home.play.party", &[("size", &p.members.len())])
+            }
+            Some(_) => tr("home.play.party_lobby").to_owned(),
+            None => tr("home.play.play").to_owned(),
+        };
+        let (status, ink) = if quiet {
+            (tr("career.presence.offline").to_owned(), GOLD)
+        } else {
+            connection_line(session)
+        };
+        HomeView {
+            layout,
+            hero: self.card.main_class,
+            skin: self
+                .face
+                .preferred_skin(self.card.main_class)
+                .map(str::to_owned),
+            crowded: banner.is_some() || fit < 0.84,
+            identity: Identity {
+                nickname: profile.map_or(&career.nickname, |p| &p.nickname).clone(),
+                level: profile.map_or(1, shared::career::ProfileSummary::level),
+                rating: rating_line(profile),
+                portrait: self
+                    .card
+                    .display_portrait(&self.thumbnails, self.face.profile_photo()),
+            },
+            status: (
+                status,
+                if online { MINT } else { ink },
+                if online { PAPER } else { ink },
+            ),
+            offers_connection: crate::mobile_ui::offers_connection(self.connection.as_deref()),
+            entry: HomeEntry {
+                primary,
+                play_label,
+                can_resume,
+                download,
+                party: party.is_some(),
+                disabled: !can_resume && !download && !local_mode(primary) && !online,
+            },
+            choices: ModeChoices {
+                primary,
+                available_locally: local && party.is_none(),
+                public,
+                online,
+                ranked: if public {
+                    ranked_label(career)
+                } else {
+                    String::new()
+                },
+                offline_detail: quiet.then(|| {
+                    crate::net::link_status(session)
+                        .detail()
+                        .unwrap_or_default()
+                }),
+            },
+            last_match: career
+                .view
+                .last_result
+                .as_ref()
+                .map(|result| last_match_line(result, career.public_profile_id.as_deref())),
+            banner,
+        }
+    }
+}
+
+fn sync_home(
     mut commands: Commands,
-    career: Res<CareerClient>,
-    session: Res<ClientSession>,
-    card: Res<ProfileCard>,
-    (thumbnails, face): (Res<AvatarThumbnails>, Res<FacePicture>),
+    data: HomeData,
     mut preview: ResMut<super::preview::AvatarPreview>,
-    platform: Res<crate::ui::UiPlatform>,
-    ui_scale: Option<Res<UiScale>>,
-    party: Res<crate::party::PartyClient>,
-    locale: Option<Res<Locale>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    resume: Option<Res<crate::net::recovery::ResumeMatchState>>,
-    connection: Option<Res<crate::connection_profile::ActiveConnection>>,
-    update: Option<Res<crate::update::ClientUpdate>>,
-    prompt: Option<Res<crate::career::protection::ProtectPrompt>>,
-    (news, modes): (Option<Res<News>>, Option<Res<ModeMenu>>),
+    roots: Query<(Entity, &HomeRoot)>,
+    mut sheets: Query<&mut Node, With<ModeSheet>>,
+    pills: Query<Entity, With<StatusPill>>,
+    pickers: Query<Entity, With<ModePicker>>,
+    play_buttons: Query<Entity, With<PlayButton>>,
 ) {
-    let can_resume = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
-    let connection = connection.as_deref();
-    let offers_connection = crate::mobile_ui::offers_connection(connection);
     if automation_bypass() {
         return;
     }
-    // A profile portrait is not a match skin. Keep the stage on the favorite hero.
-    preview.show_portrait(
-        face.preferred_skin(card.main_class)
-            .unwrap_or(card.main_class.default_avatar_slug()),
-    );
-    let preview_image = preview.image.clone();
-    let ui_scale_value = ui_scale.as_ref().map_or(1.0, |scale| scale.0);
-    let viewport = windows.single().map_or(Vec2::new(1280.0, 720.0), |w| {
-        Vec2::new(w.width(), w.height())
-    });
-    let (phone, canvas, transform) = home_canvas(platform.is_mobile(), viewport, ui_scale_value);
-    let form = theme::Form::of(phone);
-    let unit = 1.0;
-    let fit = transform.scale.x * ui_scale_value.max(0.1);
-    let reference = Vec2::new((viewport.x / fit).min(1080.), viewport.y / fit);
-    let party_line = signature(
-        &career,
-        &session,
-        &card,
-        &party,
-        locale.as_deref(),
-        ui_scale_value,
-        viewport,
-    );
-    let offer = update.as_ref().and_then(|update| update.offer(&session));
-    // A party invite is time-bound: it keeps the banner slot first.
-    let update_banner = match &offer {
-        Some(crate::update::UpdateOffer::Available { version, .. })
-            if party_line.invite.is_none() =>
-        {
-            Some(version.clone())
-        }
-        _ => None,
+    let layout = HomeLayout {
+        viewport: data
+            .windows
+            .single()
+            .map_or(Vec2::new(1280., 720.), Window::size),
+        scale: data.ui_scale.as_ref().map_or(1., |s| s.0),
+        mobile: data.platform.is_mobile(),
+        locale: data.locale.as_deref().map_or(0, Locale::generation),
     };
-    let required = match &offer {
-        Some(crate::update::UpdateOffer::Required { latest, link }) => {
-            Some((latest.clone(), link.is_some()))
+    let mounted = roots.single().ok();
+    let old = mounted.map(|(_, root)| &root.view);
+    let layout_changed = old.is_none_or(|v| v.layout != layout);
+    let open = data.modes.as_ref().is_some_and(|menu| menu.open);
+    if let Ok(mut sheet) = sheets.single_mut() {
+        let display = if open { Display::Flex } else { Display::None };
+        if sheet.display != display {
+            sheet.display = display;
         }
-        _ => None,
-    };
-    // Protect progress (LR-18) waits for a free banner slot.
-    let protect_banner = party_line.invite.is_none()
-        && update_banner.is_none()
-        && crate::career::protection::home_card(&career, prompt.as_deref());
-    let announcement = news.as_ref().and_then(|n| n.visible.as_ref()).filter(|_| {
-        required.is_none()
-            && session.compatibility_issue.is_none()
-            && session.directory_notice.is_none()
-            && !can_resume
-    });
-    let has_banner = party_line.invite.is_some()
-        || update_banner.is_some()
-        || protect_banner
-        || announcement.is_some();
-    let (status, status_color) = connection_line(&session);
-    let profile = career.view.profile.clone();
-    let last_mode = crate::platform::settings_directory()
-        .and_then(|dir| std::fs::read_to_string(dir.join("last-played-mode")).ok());
-    let primary = if can_resume || required.is_some() || party_line.party.is_some() {
-        HomeAction::Play
+    }
+    if !layout_changed && !data.changed() {
+        return;
+    }
+    let (root, slots, last_mode) = if let Some((id, mounted)) = mounted {
+        (id, mounted.slots, mounted.last_mode.clone())
     } else {
-        suggested_mode(
-            last_mode.as_deref(),
-            party_line.matches == 0,
-            party_line.local_modes_available,
-            party_line.public_matchmaking
-                && session.is_connected()
-                && session.directory_notice.is_none()
-                && session.compatibility_issue.is_none(),
-            party_line.ranked_season_open != Some(false)
-                && profile.as_ref().is_some_and(|p| p.ranked_unlocked()),
-        )
+        let (id, slots) = HomeSlots::mount(&mut commands);
+        let saved = crate::platform::settings_directory()
+            .and_then(|dir| std::fs::read_to_string(dir.join("last-played-mode")).ok());
+        (id, slots, saved)
     };
-    let online = session.is_connected()
-        && required.is_none()
-        && session.directory_notice.is_none()
-        && session.compatibility_issue.is_none();
-    let can_rank = party_line.ranked_season_open != Some(false)
-        && profile.as_ref().is_some_and(|p| p.ranked_unlocked());
-    let menu = modes.as_deref().copied().unwrap_or_default();
-    let primary = if can_resume || required.is_some() {
-        HomeAction::Play
+    let mobile = layout.mobile;
+    let (
+        phone,
+        MenuCanvas {
+            node,
+            transform,
+            size: reference,
+            fit,
+        },
+    ) = home_canvas(mobile, layout.viewport, layout.scale);
+    let view = data.view(layout, last_mode.as_deref(), fit);
+    if old == Some(&view) {
+        return;
+    }
+    let prior = old.filter(|_| !layout_changed);
+    let side = home_control_size(48., mobile, fit);
+    let base = if phone {
+        (20. / fit).max(21.)
     } else {
-        available_mode(
-            menu.selected,
-            if party_line.party.is_some() {
-                HomeAction::Play
-            } else {
-                primary
-            },
-            party_line.local_modes_available && party_line.party.is_none(),
-            online,
-            party_line.public_matchmaking,
-            can_rank,
-        )
+        reference.y * 0.065
     };
-    let emphasis = |action| {
-        if primary == action {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        }
-    };
-    let last_match = career
-        .view
-        .last_result
-        .as_ref()
-        .map(|result| last_match_line(result, career.public_profile_id.as_deref()));
-    commands
-        .spawn((
-            widgets::screen_root(AppScreen::Home, "HomeScreen"),
-            HomeRoot,
-        ))
-        .insert((canvas, transform, BackgroundColor(Color::NONE)))
-        .with_children(|root| {
-            let mobile = platform.is_mobile();
-            let side = home_control_size(48., mobile, fit);
-            let quiet_offline = session.compatibility_verdict()
-                == Some(crate::net::CompatibilityVerdict::Unverified)
-                && party_line.local_modes_available
-                && !session.is_connected();
-            let admission = required.is_some()
-                || session.directory_notice.is_some()
-                || (session.compatibility_issue.is_some() && !quiet_offline);
-            let crowded = has_banner || admission || fit < 0.84;
+    if layout_changed {
+        commands
+            .entity(root)
+            .insert((node, transform, BackgroundColor(Color::NONE)));
+        commands
+            .entity(slots.entry)
+            .insert((play_column(base), Name::new("HomePlayColumn")));
+    }
+    if prior.is_none_or(|v| v.offers_connection != view.offers_connection) {
+        replace_section(&mut commands, slots.utility, |root| {
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -720,7 +852,7 @@ fn spawn_home(
                 Name::new("HomeUtilityButtons"),
             ))
             .with_children(|buttons| {
-                crate::contour_badge::spawn(buttons, connection);
+                crate::contour_badge::spawn(buttons, data.connection.as_deref());
                 buttons
                     .spawn((
                         Node {
@@ -733,270 +865,279 @@ fn spawn_home(
                             ..default()
                         },
                         BackgroundColor(INK.with_alpha(0.87)),
+                        StatusPill,
                         Name::new("HomeConnectionPill"),
                     ))
-                    .with_children(|pill| {
-                        let (status, status_color) = if quiet_offline {
-                            (tr("career.presence.offline").to_owned(), GOLD)
-                        } else {
-                            (status, status_color)
-                        };
-                        pill.spawn(terrace::icon(
-                            Glyph::Signal,
-                            15.,
-                            if online { MINT } else { status_color },
-                        ));
-                        pill.spawn((
-                            widgets::label(status, 12., if online { PAPER } else { status_color }),
-                            Name::new("HomeConnectionStatus"),
-                        ));
-                    });
-                spawn_home_utilities(buttons, mobile, fit, offers_connection);
+                    .with_children(|pill| paint_status(pill, &view.status));
+                spawn_home_utilities(buttons, mobile, fit, view.offers_connection);
             });
-            spawn_home_identity(
-                root,
-                &career.nickname,
-                profile.as_ref(),
-                card.display_portrait(&thumbnails, face.profile_photo()),
-                side,
-            );
-            let base = if phone {
-                (20. / fit).max(21.)
-            } else {
-                reference.y * 0.065
-            };
-            spawn_showcase(
-                root,
-                card.main_class,
-                preview_image,
-                reference,
-                side,
-                base,
-                crowded,
-            );
-            let play_label = match &party_line.party {
-                Some((size, _, true)) => trf("home.play.party", &[("size", size)]),
-                Some(_) => tr("home.play.party_lobby").to_owned(),
-                _ => tr("home.play.play").to_owned(),
-            };
-            let download = required.as_ref().is_some_and(|(_, link)| *link) && !can_resume;
-            spawn_match_entry(
-                root,
-                side,
-                base,
-                HomeEntry {
-                    primary,
-                    play_label,
-                    can_resume,
-                    download,
-                    party: party_line.party.is_some(),
-                    disabled: !can_resume && !download && !local_mode(primary) && !online,
-                },
-            );
-            if !can_resume {
-                let side = home_control_size(46., platform.is_mobile(), fit);
-                root.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(-reference.x),
-                                top: Val::Px(-reference.y),
-                                width: Val::Px(reference.x * 3.),
-                                height: Val::Px(reference.y * 3.),
-                                display: if menu.open {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                },
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                ..default()
-                            },
-                            BackgroundColor(crate::ui::theme::BACKDROP.with_alpha(0.82)),
-                            ModalRoot(ModalId::GameMode),
-                            GlobalZIndex(ModalId::GameMode.layer()),
-                            Name::new("HomeModeSheet"),
-                        ))
-                        .with_children(|veil| {
-                            veil.spawn((
-                                Node {
-                                    width: Val::Px(if phone { 428. } else { 480. }),
-                                    max_height: Val::Px(reference.y - 20.),
-                                    padding: UiRect::all(Val::Px(10.)),
-                                    border: UiRect::all(Val::Px(1.)),
-                                    border_radius: BorderRadius::all(Val::Px(14.)),
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: Val::Px(6.),
-                                    ..default()
-                                },
-                                crate::ui::terrace::window_wash(),
-                                BorderColor::all(theme::EDGE),
-                            ))
-                            .with_children(|sheet| {
-                                sheet
-                                    .spawn(Node {
-                                        height: Val::Px(side),
-                                        flex_shrink: 0.,
-                                        align_items: AlignItems::Center,
-                                        justify_content: JustifyContent::SpaceBetween,
-                                        ..default()
-                                    })
-                                    .with_children(|header| {
-                                        header.spawn(widgets::heading(tr("home.modes.title"), 22.));
-                                        let close = kit::controls::sized_icon_button(
-                                            header,
-                                            Icon::NavChevronLeft,
-                                            form,
-                                            ButtonKind::Secondary,
-                                            HomeAction::CloseModes,
-                                            "HomeModeClose",
-                                        );
-                                        header.commands().entity(close).insert((
-                                            kit::controls::icon_button_node(side, radius::PILL),
-                                            AccessibleLabel(tr("team.back").into()),
-                                        ));
-                                    });
-                                if quiet_offline{spawn_compatibility_detail(sheet,&session,true,mobile,fit);}
-                                if party_line.local_modes_available && party_line.party.is_none() {
-                                    sheet.spawn(widgets::label(
-                                        tr("home.modes.local_hint"),
-                                        13.,
-                                        theme::IVORY,
-                                    ));
-                                }
-                                sheet
-                                    .spawn((
-                                        Node {
-                                            overflow: Overflow::scroll_y(),
-                                            min_height: Val::ZERO,
-                                            flex_direction: FlexDirection::Column,
-                                            row_gap: Val::Px(5.),
-                                            ..default()
-                                        },
-                                        crate::ui::ScrollArea::menu(36.),
-                                        ScrollPosition::default(),
-                                    ))
-                                    .with_children(|list| {
-                                        for (action, id) in [
-                                            (HomeAction::OfflinePractice, "HomeOfflinePractice"),
-                                            (HomeAction::Aram, "HomeAram"),
-                                            (HomeAction::Play, "HomeCasual"),
-                                            (HomeAction::BotPractice, "HomeBotPractice"),
-                                            (HomeAction::Ranked, "HomeRanked"),
-                                        ] {
-                                            if matches!(action, HomeAction::Ranked | HomeAction::BotPractice)
-                                                && !party_line.public_matchmaking
-                                            {
-                                                continue;
-                                            }
-                                            let name = if action == HomeAction::Ranked
-                                                && party_line.ranked_season_open == Some(false)
-                                            {
-                                                tr("home.ranked.between_seasons").to_owned()
-                                            } else if action == HomeAction::Ranked
-                                                && let Some(p) = profile.as_ref()
-                                            {
-                                                if p.ranked_unlocked() {
-                                                    trf("home.ranked.rating", &[("rating", &p.rating)])
-                                                } else {
-                                                    trf(
-                                                        "home.ranked.locked",
-                                                        &[
-                                                            ("played", &p.completed_public_matches),
-                                                            (
-                                                                "total",
-                                                                &shared::career::RANKED_REQUIRED_PUBLIC_MATCHES,
-                                                            ),
-                                                        ],
-                                                    )
-                                                }
-                                            } else {
-                                                tr(mode_key(action)).to_owned()
-                                            };
-                                            let button = kit::spawn_button(
-                                                list,
-                                                Node {
-                                                    width: Val::Percent(100.),
-                                                    height: Val::Px(side),
-                                                    flex_shrink: 0.,
-                                                    align_items: AlignItems::Center,
-                                                    justify_content: JustifyContent::Center,
-                                                    column_gap: Val::Px(10.),
-                                                    ..default()
-                                                },
-                                                name,
-                                                TextStyle::keep_case(TextRole::Button).sized(Metric::new(16., 14.)),
-                                                emphasis(action),
-                                                (action == primary).then_some(Icon::NavCheck),
-                                                action,
-                                                id.into(),
-                                                (),
-                                            );
-                                            let disabled = if local_mode(action) {
-                                                !party_line.local_modes_available || party_line.party.is_some()
-                                            } else {
-                                                !online
-                                            };
-                                            if disabled {
-                                                list.commands().entity(button).insert(Pressable {
-                                                    disabled: true,
-                                                    ..default()
-                                                });
-                                            }
-                                        }
-                                    });
-                            });
-                        });
-            }
-
-            spawn_home_links(root, fit, reference, crowded, last_match.as_deref());
-            if admission {
-                // Long admission/update copy has its own left-hand slot. It
-                // cannot displace Offline practice onto the bottom navigation.
-                root.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(HOME_INSET * unit),
-                        top: Val::Px(84.0 * unit),
-                        width: Val::Px(300.0 * unit),
-                        flex_direction: FlexDirection::Column,
-                        ..default()
-                    },
-                    Name::new("HomeAdmissionNotice"),
-                ))
-                .with_children(|notice| {
-                    if let Some((latest, link)) = &required {
-                        spawn_update_required(notice, latest.as_deref(), *link, true, unit);
-                    } else {
-                        spawn_compatibility_detail(
-                            notice,
-                            &session,
-                            true,
-                            platform.is_mobile(),
-                            fit,
-                        );
-                    }
-                });
-            } else if let Some((party_id, from)) = &party_line.invite {
-                spawn_invite_banner(root, *party_id, from, phone, platform.is_mobile(), fit);
-            } else if let Some(version) = &update_banner {
-                spawn_update_banner(root, version, phone, platform.is_mobile(), fit);
-            } else if protect_banner {
-                spawn_protect_banner(root, phone, platform.is_mobile(), fit);
-            } else if let Some((id, message)) = announcement {
-                announcements::banner(root, *id, message, phone, platform.is_mobile(), fit);
+        });
+    } else if prior.is_some_and(|v| v.status != view.status)
+        && let Ok(pill) = pills.single()
+    {
+        replace_section(&mut commands, pill, |p| paint_status(p, &view.status));
+    }
+    if prior.is_none_or(|v| v.identity != view.identity) {
+        replace_section(&mut commands, slots.identity, |p| {
+            spawn_home_identity(p, &view.identity, side)
+        });
+    }
+    if old.is_none_or(|v| v.hero != view.hero || v.skin != view.skin) {
+        preview.show_portrait(
+            view.skin
+                .as_deref()
+                .unwrap_or(view.hero.default_avatar_slug()),
+        );
+    }
+    if layout_changed {
+        replace_section(&mut commands, slots.stage, |p| {
+            spawn_showcase(p, preview.image.clone(), reference)
+        });
+    }
+    if prior.is_none_or(|v| v.hero != view.hero || v.crowded != view.crowded) {
+        replace_section(&mut commands, slots.caption, |p| {
+            spawn_caption(p, view.hero, reference.x * 0.5, side, base, view.crowded)
+        });
+    }
+    if prior.is_none_or(|v| v.entry != view.entry) {
+        let reset = prior.is_none_or(|v| v.entry.can_resume != view.entry.can_resume);
+        if reset {
+            commands.entity(slots.entry).despawn_related::<Children>();
+        } else if let Ok(play) = play_buttons.single() {
+            // The command may now mean Resume or Download. Never repurpose
+            // a button while a press on the previous action is in flight.
+            commands.entity(play).despawn();
+        }
+        let picker = pickers.single().ok().filter(|_| !reset);
+        commands
+            .entity(slots.entry)
+            .with_children(|column| spawn_match_entry(column, side, view.entry.clone(), picker));
+    }
+    if prior
+        .is_none_or(|v| v.choices != view.choices || v.entry.can_resume != view.entry.can_resume)
+    {
+        replace_section(&mut commands, slots.modes, |p| {
+            if !view.entry.can_resume {
+                spawn_mode_sheet(p, &view.choices, mobile, phone, fit, reference, open);
             }
         });
+    }
+    if prior.is_none_or(|v| v.crowded != view.crowded) {
+        replace_section(&mut commands, slots.links, |p| {
+            spawn_home_links(p, fit, reference, view.crowded)
+        });
+    }
+    if prior.is_none_or(|v| v.crowded != view.crowded || v.last_match != view.last_match) {
+        replace_section(&mut commands, slots.brand, |p| {
+            spawn_brand(p, view.crowded, view.last_match.as_deref())
+        });
+    }
+    if prior.is_none_or(|v| v.banner != view.banner) {
+        replace_section(&mut commands, slots.banner, |p| {
+            if let Some(banner) = &view.banner {
+                spawn_banner(p, banner, mobile, phone, fit);
+            }
+        });
+    }
+    commands.entity(root).insert(HomeRoot {
+        view,
+        slots,
+        last_mode,
+    });
 }
 
-fn spawn_showcase(
+fn paint_status(pill: &mut ChildSpawnerCommands, (text, signal, ink): &(String, Color, Color)) {
+    pill.spawn(terrace::icon(Glyph::Signal, 15., *signal));
+    pill.spawn((
+        widgets::label(text.clone(), 12., *ink),
+        Name::new("HomeConnectionStatus"),
+    ));
+}
+
+fn spawn_mode_sheet(
     root: &mut ChildSpawnerCommands,
-    hero: shared::HeroClass,
-    preview_image: Handle<Image>,
+    choices: &ModeChoices,
+    mobile: bool,
+    phone: bool,
+    fit: f32,
     reference: Vec2,
-    side: f32,
-    base: f32,
-    crowded: bool,
+    open: bool,
 ) {
+    let form = theme::Form::of(phone);
+    let side = home_control_size(46., mobile, fit);
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(-reference.x),
+            top: Val::Px(-reference.y),
+            width: Val::Px(reference.x * 3.),
+            height: Val::Px(reference.y * 3.),
+            display: if open { Display::Flex } else { Display::None },
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(crate::ui::theme::BACKDROP.with_alpha(0.82)),
+        ModalRoot(ModalId::GameMode),
+        GlobalZIndex(ModalId::GameMode.layer()),
+        ModeSheet,
+        Name::new("HomeModeSheet"),
+    ))
+    .with_children(|veil| {
+        veil.spawn((
+            Node {
+                width: Val::Px(if phone { 428. } else { 480. }),
+                max_height: Val::Px(reference.y - 20.),
+                padding: UiRect::all(Val::Px(10.)),
+                border: UiRect::all(Val::Px(1.)),
+                border_radius: BorderRadius::all(Val::Px(14.)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.),
+                ..default()
+            },
+            crate::ui::terrace::window_wash(),
+            BorderColor::all(theme::EDGE),
+        ))
+        .with_children(|sheet| {
+            sheet
+                .spawn(Node {
+                    height: Val::Px(side),
+                    flex_shrink: 0.,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|header| {
+                    header.spawn(widgets::heading(tr("home.modes.title"), 22.));
+                    let close = kit::controls::sized_icon_button(
+                        header,
+                        Icon::NavChevronLeft,
+                        form,
+                        ButtonKind::Secondary,
+                        HomeAction::CloseModes,
+                        "HomeModeClose",
+                    );
+                    header.commands().entity(close).insert((
+                        kit::controls::icon_button_node(side, radius::PILL),
+                        AccessibleLabel(tr("team.back").into()),
+                    ));
+                });
+            if let Some(detail) = &choices.offline_detail {
+                spawn_compatibility_detail(sheet, detail, false, true, mobile, fit);
+            }
+            if choices.available_locally {
+                sheet.spawn(widgets::label(
+                    tr("home.modes.local_hint"),
+                    13.,
+                    theme::IVORY,
+                ));
+            }
+            sheet
+                .spawn((
+                    Node {
+                        overflow: Overflow::scroll_y(),
+                        min_height: Val::ZERO,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(5.),
+                        ..default()
+                    },
+                    crate::ui::ScrollArea::menu(36.),
+                    ScrollPosition::default(),
+                ))
+                .with_children(|list| {
+                    for (action, id) in [
+                        (HomeAction::OfflinePractice, "HomeOfflinePractice"),
+                        (HomeAction::Aram, "HomeAram"),
+                        (HomeAction::Play, "HomeCasual"),
+                        (HomeAction::BotPractice, "HomeBotPractice"),
+                        (HomeAction::Ranked, "HomeRanked"),
+                    ] {
+                        if matches!(action, HomeAction::Ranked | HomeAction::BotPractice)
+                            && !choices.public
+                        {
+                            continue;
+                        }
+                        let name = if action == HomeAction::Ranked {
+                            choices.ranked.clone()
+                        } else {
+                            tr(mode_key(action)).to_owned()
+                        };
+                        let button = kit::spawn_button(
+                            list,
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(side),
+                                flex_shrink: 0.,
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                column_gap: Val::Px(10.),
+                                ..default()
+                            },
+                            name,
+                            TextStyle::keep_case(TextRole::Button).sized(Metric::new(16., 14.)),
+                            if action == choices.primary {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Secondary
+                            },
+                            (action == choices.primary).then_some(Icon::NavCheck),
+                            action,
+                            id.into(),
+                            (),
+                        );
+                        let disabled = if local_mode(action) {
+                            !choices.available_locally
+                        } else {
+                            !choices.online
+                        };
+                        if disabled {
+                            list.commands().entity(button).insert(Pressable {
+                                disabled: true,
+                                ..default()
+                            });
+                        }
+                    }
+                });
+        });
+    });
+}
+
+fn spawn_banner(
+    root: &mut ChildSpawnerCommands,
+    banner: &Banner,
+    mobile: bool,
+    phone: bool,
+    fit: f32,
+) {
+    match banner {
+        Banner::Invite(id, from) => spawn_invite_banner(root, *id, from, phone, mobile, fit),
+        Banner::Update(version) => spawn_update_banner(root, version, phone, mobile, fit),
+        Banner::Protect => spawn_protect_banner(root, phone, mobile, fit),
+        Banner::News(id, message) => announcements::banner(root, *id, message, phone, mobile, fit),
+        Banner::UpdateRequired(..) | Banner::Admission(..) => {
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(HOME_INSET),
+                    top: Val::Px(84.),
+                    width: Val::Px(300.),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                Name::new("HomeAdmissionNotice"),
+            ))
+            .with_children(|notice| {
+                if let Banner::UpdateRequired(latest, link) = banner {
+                    spawn_update_required(notice, latest.as_deref(), *link, true, 1.);
+                } else if let Banner::Admission(detail, retry) = banner {
+                    spawn_compatibility_detail(notice, detail, *retry, true, mobile, fit);
+                }
+            });
+        }
+    }
+}
+
+fn spawn_showcase(root: &mut ChildSpawnerCommands, preview_image: Handle<Image>, reference: Vec2) {
     // Both poses share the same ground point. Only the camera has transparent foot padding.
     let stage_y = reference.y * 0.763;
     let poster_h = (reference.y * 0.73).min(reference.x * 0.425);
@@ -1044,6 +1185,16 @@ fn spawn_showcase(
         ));
         super::stage_art::poster(stage);
     });
+}
+
+fn spawn_caption(
+    root: &mut ChildSpawnerCommands,
+    hero: shared::HeroClass,
+    center: f32,
+    side: f32,
+    base: f32,
+    crowded: bool,
+) {
     let name = data::hero_name(hero);
     let long = name.chars().count() > 8;
     let plate = if crowded { 220. } else { 240. };
@@ -1094,6 +1245,7 @@ fn spawn_showcase(
     });
 }
 
+#[derive(Clone, PartialEq)]
 struct HomeEntry {
     primary: HomeAction,
     play_label: String,
@@ -1103,7 +1255,26 @@ struct HomeEntry {
     disabled: bool,
 }
 
-fn spawn_match_entry(root: &mut ChildSpawnerCommands, side: f32, base: f32, entry: HomeEntry) {
+#[derive(Component)]
+struct PlayButton;
+
+fn play_column(base: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        right: Val::Px(HOME_INSET),
+        bottom: Val::Px(base),
+        width: Val::Px(224.),
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(6.),
+        ..default()
+    }
+}
+fn spawn_match_entry(
+    column: &mut ChildSpawnerCommands,
+    side: f32,
+    entry: HomeEntry,
+    picker: Option<Entity>,
+) {
     let HomeEntry {
         primary,
         play_label,
@@ -1112,30 +1283,28 @@ fn spawn_match_entry(root: &mut ChildSpawnerCommands, side: f32, base: f32, entr
         party,
         disabled,
     } = entry;
-    root.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(HOME_INSET),
-            bottom: Val::Px(base),
-            width: Val::Px(224.),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.),
-            ..default()
-        },
-        Name::new("HomePlayColumn"),
-    ))
-    .with_children(|column| {
-        if !can_resume {
-            let mode = tr(mode_key(primary));
-            let context = tr(if party {
-                "home.play.party_lobby"
-            } else {
-                match primary {
-                    HomeAction::OfflinePractice => "home.modes.classic",
-                    HomeAction::Aram => "home.modes.bridge",
-                    _ => "home.modes.online",
-                }
-            });
+    if !can_resume {
+        let mode = tr(mode_key(primary));
+        let context = tr(if party {
+            "home.play.party_lobby"
+        } else {
+            match primary {
+                HomeAction::OfflinePractice => "home.modes.classic",
+                HomeAction::Aram => "home.modes.bridge",
+                _ => "home.modes.online",
+            }
+        });
+        let label = AccessibleLabel(trf(
+            "home.modes.label",
+            &[("mode", &mode), ("context", &context)],
+        ));
+        if let Some(id) = picker {
+            let mut p = column.commands();
+            let mut picker = p.entity(id);
+            picker.despawn_related::<Children>().insert(label);
+            // Add the new caption to the existing focus target.
+            picker.with_children(|b| paint_mode(b, mode, context));
+        } else {
             column
                 .spawn((
                     terrace::button(
@@ -1150,105 +1319,99 @@ fn spawn_match_entry(root: &mut ChildSpawnerCommands, side: f32, base: f32, entr
                         HomeAction::Modes,
                         "HomeModePicker",
                     ),
-                    AccessibleLabel(trf(
-                        "home.modes.label",
-                        &[("mode", &mode), ("context", &context)],
-                    )),
+                    ModePicker,
+                    label,
                 ))
-                .with_children(|b| {
-                    terrace::layer(b, "mode.png");
-                    b.spawn(terrace::icon(Glyph::Arena, 25., GOLD));
-                    b.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        min_width: Val::ZERO,
-                        flex_grow: 1.,
-                        row_gap: Val::Px(2.),
-                        ..default()
-                    })
-                    .with_children(|text| {
-                        let size = if mode.chars().count() > 17 { 12. } else { 15. };
-                        text.spawn((
-                            Text::new(mode),
-                            theme::styled_text(
-                                TextStyle::keep_case(TextRole::Label)
-                                    .sized(Metric::new(size, size)),
-                            ),
-                            TextColor(PAPER),
-                            Name::new("HomeModeName"),
-                        ));
-                        text.spawn((
-                            widgets::label(context, 12., Color::srgb(0.70, 0.92, 0.91)),
-                            Name::new("HomeModeScope"),
-                        ));
-                    });
-                    b.spawn(terrace::icon(Glyph::Up, 14., GOLD));
-                });
+                .with_children(|b| paint_mode(b, mode, context));
         }
-        let (action, label) = if can_resume {
-            (HomeAction::Resume, tr("home.play.resume").to_owned())
-        } else if download {
-            (HomeAction::Update, tr("update.button.download").to_owned())
-        } else {
-            (primary, play_label)
-        };
-        let dark = Color::srgb(0.19, 0.128, 0.07);
+    }
+    let (action, label) = if can_resume {
+        (HomeAction::Resume, tr("home.play.resume").to_owned())
+    } else if download {
+        (HomeAction::Update, tr("update.button.download").to_owned())
+    } else {
+        (primary, play_label)
+    };
+    let dark = Color::srgb(0.19, 0.128, 0.07);
 
-        let play = column
-            .spawn((
-                terrace::button(
-                    Node {
-                        width: Val::Percent(100.),
-                        height: Val::Px(side.max(59.)),
-                        padding: UiRect::horizontal(Val::Px(9.)),
-                        column_gap: Val::Px(9.),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    action,
-                    if download { "HomeUpdate" } else { "HomePlay" },
-                ),
-                Art::layer("play.png"),
-                AccessibleLabel(label.clone()),
-            ))
-            .with_children(|b| {
-                let len = label.chars().count();
-                if len < 13 {
-                    b.spawn(terrace::icon(Glyph::Swords, 25., dark));
-                }
-                if len <= 7 {
-                    b.spawn(title(label, 24., dark));
-                } else {
-                    b.spawn((
-                        Text::new(label),
-                        theme::styled_text(
-                            TextStyle::keep_case(TextRole::Label).sized(Metric::new(15., 15.)),
-                        ),
-                        TextColor(dark),
-                        TextLayout::justify(Justify::Center),
-                    ));
-                }
-            })
-            .id();
-        if disabled {
-            column.commands().entity(play).insert(Pressable {
-                disabled: true,
-                ..default()
-            });
-        }
-    });
+    let play = column
+        .spawn((
+            terrace::button(
+                Node {
+                    width: Val::Percent(100.),
+                    height: Val::Px(side.max(59.)),
+                    padding: UiRect::horizontal(Val::Px(9.)),
+                    column_gap: Val::Px(9.),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                action,
+                if download { "HomeUpdate" } else { "HomePlay" },
+            ),
+            PlayButton,
+            Art::layer("play.png"),
+            AccessibleLabel(label.clone()),
+        ))
+        .with_children(|b| {
+            let len = label.chars().count();
+            if len < 13 {
+                b.spawn(terrace::icon(Glyph::Swords, 25., dark));
+            }
+            if len <= 7 {
+                b.spawn(title(label, 24., dark));
+            } else {
+                b.spawn((
+                    Text::new(label),
+                    theme::styled_text(
+                        TextStyle::keep_case(TextRole::Label).sized(Metric::new(15., 15.)),
+                    ),
+                    TextColor(dark),
+                    TextLayout::justify(Justify::Center),
+                ));
+            }
+        })
+        .id();
+    if disabled {
+        column.commands().entity(play).insert(Pressable {
+            disabled: true,
+            ..default()
+        });
+    }
 }
 
-fn spawn_home_identity(
-    root: &mut ChildSpawnerCommands,
-    fallback: &str,
-    profile: Option<&shared::career::ProfileSummary>,
-    portrait: Option<Handle<Image>>,
-    side: f32,
-) {
+fn paint_mode(b: &mut ChildSpawnerCommands, mode: &'static str, context: &'static str) {
+    terrace::layer(b, "mode.png");
+    b.spawn(terrace::icon(Glyph::Arena, 25., GOLD));
+    b.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        min_width: Val::ZERO,
+        flex_grow: 1.,
+        row_gap: Val::Px(2.),
+        ..default()
+    })
+    .with_children(|text| {
+        let size = if mode.chars().count() > 17 { 12. } else { 15. };
+        text.spawn((
+            Text::new(mode),
+            theme::styled_text(
+                TextStyle::keep_case(TextRole::Label).sized(Metric::new(size, size)),
+            ),
+            TextColor(PAPER),
+            Name::new("HomeModeName"),
+        ));
+        text.spawn((
+            widgets::label(context, 12., Color::srgb(0.70, 0.92, 0.91)),
+            Name::new("HomeModeScope"),
+        ));
+    });
+    b.spawn(terrace::icon(Glyph::Up, 14., GOLD));
+}
+
+fn spawn_home_identity(root: &mut ChildSpawnerCommands, identity: &Identity, side: f32) {
     let side = side.max(54.);
-    let name = profile.map_or(fallback, |p| p.nickname.as_str());
-    let level = profile.map_or(1, shared::career::ProfileSummary::level);
+    let name = identity.nickname.as_str();
+    let level = identity.level;
     let slot = |left, width| Node {
         position_type: PositionType::Absolute,
         left: Val::Px(left),
@@ -1283,7 +1446,7 @@ fn spawn_home_identity(
             Name::new("HomeIdentityPortrait"),
             Pickable::IGNORE,
         ));
-        if let Some(image) = portrait {
+        if let Some(image) = identity.portrait.clone() {
             avatar.insert(ImageNode::new(image));
         }
     });
@@ -1301,6 +1464,7 @@ fn spawn_home_identity(
             Node {
                 flex_direction: FlexDirection::Column,
                 min_width: Val::ZERO,
+                flex_grow: 1.,
                 row_gap: Val::Px(2.),
                 ..default()
             },
@@ -1308,7 +1472,13 @@ fn spawn_home_identity(
         ))
         .with_children(|text| {
             text.spawn((
-                Text::new(super::lobby::plate_name(name, 200., 16.)),
+                Text::new(name),
+                Node {
+                    width: Val::Percent(100.),
+                    min_width: Val::ZERO,
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
                 theme::styled_text(
                     TextStyle::keep_case(TextRole::Label).sized(Metric::new(18., 18.)),
                 ),
@@ -1330,7 +1500,7 @@ fn spawn_home_identity(
                 ));
                 line.spawn(terrace::icon(Glyph::Rank, 16., GOLD));
                 line.spawn((
-                    widgets::label(rating_line(profile), 12., Color::srgb(0.82, 0.94, 0.96)),
+                    widgets::label(identity.rating.clone(), 12., Color::srgb(0.82, 0.94, 0.96)),
                     Name::new("HomeRating"),
                 ));
             });
@@ -1338,13 +1508,7 @@ fn spawn_home_identity(
     });
 }
 
-fn spawn_home_links(
-    root: &mut ChildSpawnerCommands,
-    fit: f32,
-    size: Vec2,
-    crowded: bool,
-    last: Option<&str>,
-) {
+fn spawn_home_links(root: &mut ChildSpawnerCommands, fit: f32, size: Vec2, crowded: bool) {
     let gap = if crowded { 6. } else { 2. };
     let height = home_control_size(if crowded { 62. } else { 51. }, true, fit);
     let width = if crowded { 244. } else { 210. };
@@ -1461,6 +1625,9 @@ fn spawn_home_links(
             });
         }
     });
+}
+
+fn spawn_brand(root: &mut ChildSpawnerCommands, crowded: bool, last: Option<&str>) {
     if !crowded {
         root.spawn((
             Node {
@@ -1815,83 +1982,6 @@ fn home_actions(
     }
 }
 
-/// The career view arrives over the network after the screen is already up, so
-/// the screen rebuilds itself when the facts it renders change.
-fn refresh_home(
-    mut commands: Commands,
-    career: Res<CareerClient>,
-    session: Res<ClientSession>,
-    card: Res<ProfileCard>,
-    (thumbnails, face): (Res<AvatarThumbnails>, Res<FacePicture>),
-    preview: ResMut<super::preview::AvatarPreview>,
-    platform: Res<crate::ui::UiPlatform>,
-    ui_scale: Option<Res<UiScale>>,
-    party: Res<crate::party::PartyClient>,
-    roots: Query<Entity, With<HomeRoot>>,
-    locale: Option<Res<Locale>>,
-    mut last: Local<Option<HomeSignature>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    resume: Option<Res<crate::net::recovery::ResumeMatchState>>,
-    connection: Option<Res<crate::connection_profile::ActiveConnection>>,
-    // Grouped: a system takes at most 16 parameters.
-    (update, prompt, news, modes): (
-        Option<Res<crate::update::ClientUpdate>>,
-        Option<Res<crate::career::protection::ProtectPrompt>>,
-        Option<Res<News>>,
-        Option<Res<ModeMenu>>,
-    ),
-) {
-    let mut current = signature(
-        &career,
-        &session,
-        &card,
-        &party,
-        locale.as_deref(),
-        ui_scale.as_ref().map_or(1.0, |scale| scale.0),
-        windows.single().map_or(Vec2::new(1280.0, 720.0), |w| {
-            Vec2::new(w.width(), w.height())
-        }),
-    );
-    current.resume_available = resume.as_ref().is_some_and(|resume| resume.saved.is_some());
-    current.mode = modes.as_deref().copied().unwrap_or_default();
-    current.news = news.as_ref().and_then(|n| n.visible.clone());
-    current.update = update.as_ref().and_then(|update| update.offer(&session));
-    current.protect = crate::career::protection::home_card(&career, prompt.as_deref());
-    current.preferred_skin = face.preferred_skin(card.main_class).map(str::to_owned);
-    current.portrait = card
-        .display_portrait(&thumbnails, face.profile_photo())
-        .map(|image| image.id());
-    if last.as_ref() == Some(&current) {
-        return;
-    }
-    *last = Some(current);
-    let Ok(root) = roots.single() else {
-        return;
-    };
-    commands
-        .entity(root)
-        .despawn_related::<Children>()
-        .despawn();
-    spawn_home(
-        commands,
-        career,
-        session,
-        card,
-        (thumbnails, face),
-        preview,
-        platform,
-        ui_scale,
-        party,
-        locale,
-        windows,
-        resume,
-        connection,
-        update,
-        prompt,
-        (news, modes),
-    );
-}
-
 /// A bounded invitation in the left column. On phones it replaces the recent
 /// match chip, leaving both the top utility row and the hero stage clear.
 fn spawn_invite_banner(
@@ -1982,16 +2072,15 @@ fn spawn_protect_banner(parent: &mut ChildSpawnerCommands, phone: bool, mobile: 
 
 fn spawn_compatibility_detail(
     parent: &mut ChildSpawnerCommands,
-    session: &ClientSession,
+    detail: &str,
+    retry: bool,
     phone: bool,
     mobile: bool,
     fit: f32,
 ) {
     parent.spawn((
         widgets::label(
-            crate::net::link_status(session)
-                .detail()
-                .unwrap_or_default(),
+            detail.to_owned(),
             if phone { 12.0 } else { 13.0 },
             color::TEXT_DANGER,
         ),
@@ -2003,7 +2092,7 @@ fn spawn_compatibility_detail(
         BackgroundColor(theme::perceptual(color::SURFACE_GLASS_STRONG)),
         Name::new("HomeCompatibilityDetail"),
     ));
-    if session.directory_notice.is_some() && crate::net::link_status(session).can_retry() {
+    if retry {
         kit::spawn_button(
             parent,
             Node {
@@ -2197,13 +2286,22 @@ mod tests {
 
     use super::*;
 
+    fn sample_identity() -> Identity {
+        Identity {
+            nickname: "Player".into(),
+            level: 1,
+            rating: rating_line(None),
+            portrait: None,
+        }
+    }
+
     #[test]
     fn compact_home_photo_and_rating_are_separate_touch_targets() {
         use crate::ui::test_id::harness;
         let mut app = harness::kit_app();
         app.add_ui_action::<HomeAction>();
         harness::spawn_ui(app.world_mut(), |root| {
-            spawn_home_identity(root, "Player", None, None, 48.);
+            spawn_home_identity(root, &sample_identity(), 48.);
         });
         app.update();
         let mut right = 0.0;
@@ -2236,11 +2334,11 @@ mod tests {
             Vec2::new(1180.0, 820.0),
             Vec2::new(1366.0, 1024.0),
         ] {
-            let fit = home_canvas(true, viewport, 1.).2.scale.x;
+            let fit = home_canvas(true, viewport, 1.).1.fit;
             let mut app = harness::kit_app();
             harness::spawn_ui(app.world_mut(), |root| {
                 spawn_home_utilities(root, true, fit, true);
-                spawn_home_identity(root, "Player", None, None, 54.);
+                spawn_home_identity(root, &sample_identity(), 54.);
                 spawn_invite_banner(root, 1, "AReallyLongInviterName1234", false, true, fit);
             });
             for id in [
@@ -2321,7 +2419,12 @@ mod tests {
             Vec2::new(1180.0, 820.0),
             Vec2::new(1366.0, 1024.0),
         ] {
-            let (phone, node, transform) = home_canvas(true, viewport, 1.0);
+            let (
+                phone,
+                MenuCanvas {
+                    node, transform, ..
+                },
+            ) = home_canvas(true, viewport, 1.0);
             assert!(!phone, "tablet must not use the fixed phone composition");
             let (Val::Px(left), Val::Px(top)) = (node.left, node.top) else {
                 panic!()
@@ -2374,7 +2477,14 @@ mod tests {
             Vec2::new(2560., 1080.),
         ] {
             for scale in [0.8, 1., 1.5] {
-                let (_, canvas, transform) = home_canvas(true, viewport, scale);
+                let (
+                    _,
+                    MenuCanvas {
+                        node: canvas,
+                        transform,
+                        ..
+                    },
+                ) = home_canvas(true, viewport, scale);
                 let (Val::Px(w), Val::Px(h)) = (canvas.width, canvas.height) else {
                     panic!()
                 };
@@ -2425,7 +2535,7 @@ mod tests {
             .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
-            .add_systems(Startup, spawn_home);
+            .add_systems(Startup, sync_home);
         app.update();
         let names: Vec<String> = app
             .world_mut()
@@ -2466,7 +2576,7 @@ mod tests {
                 .init_resource::<crate::party::PartyClient>()
                 .insert_resource(ActiveConnection::for_contour(contour, None))
                 .insert_resource(crate::ui::UiPlatform(profile))
-                .add_systems(Startup, spawn_home);
+                .add_systems(Startup, sync_home);
             app.update();
             let names: Vec<String> = app
                 .world_mut()
@@ -2541,7 +2651,7 @@ mod tests {
             .add_message::<NetworkCommand>()
             .add_message::<crate::net::SessionUiCommand>()
             .add_ui_action::<HomeAction>()
-            .add_systems(Startup, spawn_home)
+            .add_systems(Startup, sync_home)
             .add_systems(Update, home_actions.after(UiSet::Dispatch));
         app.world_mut()
             .resource_mut::<CareerClient>()
@@ -2662,7 +2772,7 @@ mod tests {
                 .add_ui_action::<HomeAction>()
                 .add_systems(
                     Update,
-                    (home_actions, refresh_home).chain().after(UiSet::Dispatch),
+                    (home_actions, sync_home).chain().after(UiSet::Dispatch),
                 );
             app.world_mut()
                 .resource_mut::<Locale>()
@@ -2678,7 +2788,7 @@ mod tests {
                 shared::career::ProfileSummary::new("a".repeat(64), "Qualified".into());
             qualified.completed_public_matches = 10;
             app.world_mut().resource_mut::<CareerClient>().view.profile = Some(qualified);
-            app.add_systems(Startup, spawn_home);
+            app.add_systems(Startup, sync_home);
             app.update();
             app
         };
@@ -2835,8 +2945,8 @@ mod tests {
             .init_resource::<FacePicture>()
             .init_resource::<crate::party::PartyClient>()
             .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Desktop))
-            .add_systems(Startup, (spawn_home_backdrop, spawn_home))
-            .add_systems(Update, refresh_home);
+            .add_systems(Startup, (spawn_home_backdrop, sync_home))
+            .add_systems(Update, sync_home);
         app.update();
         let backdrop = app
             .world_mut()
@@ -2922,12 +3032,72 @@ mod tests {
             .add_message::<NetworkCommand>()
             .add_message::<crate::net::SessionUiCommand>()
             .add_ui_action::<HomeAction>()
-            .add_systems(Startup, spawn_home)
+            .add_systems(Startup, sync_home)
             .add_systems(
                 Update,
-                (home_actions, refresh_home).chain().after(UiSet::Dispatch),
+                (home_actions, sync_home).chain().after(UiSet::Dispatch),
             );
         app
+    }
+
+    #[test]
+    fn home_updates_keep_unaffected_focus_and_preview_entities() {
+        use crate::ui::test_id::harness;
+        let mut app = update_home(
+            crate::update::ClientUpdate::for_test(None, || Ok(vec![])),
+            ClientSession::default(),
+        );
+        app.init_resource::<ModeMenu>();
+        app.update();
+        let stable = ["HomeHistory", "HomeModePicker", "HomeHelp", "HomeFavorite"]
+            .map(|id| (id, harness::find(app.world_mut(), id).unwrap()));
+        let model = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<Entity, With<super::super::preview::InteractivePreview>>()
+                .single(app.world())
+                .unwrap()
+        };
+        let stage = model(&mut app);
+        let sheet = app
+            .world_mut()
+            .query_filtered::<Entity, With<ModeSheet>>()
+            .single(app.world())
+            .unwrap();
+        let play = harness::find(app.world_mut(), "HomePlay").unwrap();
+        app.world_mut().resource_mut::<ModeMenu>().open = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(sheet).unwrap().display,
+            Display::Flex
+        );
+        app.world_mut().resource_mut::<CareerClient>().nickname = "New player".into();
+        app.update();
+        assert_eq!(harness::find(app.world_mut(), "HomePlay"), Some(play));
+        assert_eq!(
+            named_text(&mut app, "HomeNickname").as_deref(),
+            Some("New player")
+        );
+        *app.world_mut().resource_mut::<ModeMenu>() = ModeMenu {
+            open: false,
+            selected: Some(HomeAction::Aram),
+        };
+        app.update();
+        let changed = harness::find(app.world_mut(), "HomePlay").unwrap();
+        assert_eq!(
+            app.world()
+                .get::<crate::ui::UiAction<HomeAction>>(changed)
+                .unwrap()
+                .0,
+            HomeAction::Aram
+        );
+        app.world_mut()
+            .resource_mut::<ClientSession>()
+            .set_state_for_test(ClientConnectionState::Connected);
+        app.update();
+        for (id, entity) in stable {
+            assert_eq!(harness::find(app.world_mut(), id), Some(entity), "{id}");
+        }
+        assert_eq!(model(&mut app), stage);
     }
 
     #[test]

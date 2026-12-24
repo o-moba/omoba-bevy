@@ -20,8 +20,9 @@ use crate::{
     team::AvatarThumbnails,
     ui::{
         Pressable, TestId,
+        backdrop::{Backdrop, ScreenRoots},
         kit_assets::CoverImage,
-        living_background::{self, LivingBands, LivingScene},
+        living_background::{LivingBands, LivingScene},
         theme::{self, ButtonKind, Form},
         widgets::{self as kit, ButtonStyle, KitParts, KitSkin},
     },
@@ -65,6 +66,7 @@ impl Layout {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn(
     commands: &mut Commands,
+    roots: &ScreenRoots<DraftRoot>,
     draft: &PrematchSnapshot,
     local_id: u64,
     state: &DraftClient,
@@ -93,8 +95,17 @@ pub(super) fn spawn(
     let your_turn = active == Some(local_id) && local.is_some_and(|player| !player.locked);
     let picked_class = state.choice.as_ref().map(|choice| choice.hero_class);
     let picked_taken = picked_class.is_some_and(|class| class_pick_taken(draft, local_id, class));
-    commands
-        .spawn((
+    let backdrop = Backdrop::Living(
+        LivingScene::Arena,
+        LivingBands {
+            header: Some(102.0),
+            footer: Some(74.0),
+        },
+        Form::of(layout.compact),
+    );
+    roots
+        .rebuild(commands, DraftRoot, Some(backdrop))
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::ZERO,
@@ -109,20 +120,10 @@ pub(super) fn spawn(
             BackgroundColor(theme::BACKDROP),
             ZIndex(theme::SCREEN_Z),
             DespawnOnExit(AppScreen::Draft),
-            DraftRoot,
             Name::new("DraftScreen"),
             TestId::new("RankedDraft"),
         ))
         .with_children(|root| {
-            living_background::spawn(
-                root,
-                LivingScene::Arena,
-                LivingBands {
-                    header: Some(102.0),
-                    footer: Some(74.0),
-                },
-                Form::of(layout.compact),
-            );
             spawn_header(root, draft, active, loadout, your_turn, layout.compact);
             root.spawn(Node {
                 flex_grow: 1.0,

@@ -11,7 +11,7 @@ const quick = {
 const hints = {
   picker:
     "Filter by role or switch to the full roster. Tap an ability to inspect it. The side star saves a favorite. Play starts the selected mode.",
-  home: "Tap your profile, open the party, or choose a mode above Play. The menu is next to Help.",
+  home: "Tap your profile, open the party, or choose a mode above Play. The menu beside Help opens Settings.",
   score: "Both teams stay in view. Tap the information icon for gold rules. Close returns to play.",
   battle:
     "Tap the score ribbon, shop, chat or skills. Try the target controls, then open the menu for the match result.",
@@ -173,6 +173,8 @@ function navigate(id, fromHome = false, direct = false) {
     if (id === "offline-practice-controls") state.matchMenu = "offline-game-menu";
   }
   const view = screens[id].view;
+  if (view === "career" && (direct || screens[old]?.view !== "career"))
+    state.careerOrigin = direct || !old ? "home" : old;
   Object.assign(state, {
     page: id,
     skill: null,
@@ -195,15 +197,11 @@ function navigate(id, fromHome = false, direct = false) {
   if (id === "collection") state.look = state.profile ?? 0;
   if (view === "home" && isOffline(id)) state.mode = "practice";
   if (view === "party") {
-    if (direct || id !== "party-lobby")
-      state.party =
-        {
-          "party-stage-three": 3,
-          "party-stage-five": 5,
-          "party-stage-rotated": 5,
-          "party-stage-social-scroll": 3,
-          "party-lobby-members": 2,
-        }[id] || 1;
+    if (direct || id !== "party-lobby") {
+      const count = { "party-stage-three": 3, "party-stage-five": 5, "party-stage-rotated": 5,
+        "party-stage-social-scroll": 3, "party-lobby-members": 2 }[id] || 1;
+      state.party = Array.from({ length: count - 1 }, (_, i) => i);
+    }
   }
   if (id === "searching") {
     state.hero = pickerIds.includes(old) ? state.pick : state.favorite;
@@ -238,7 +236,8 @@ function navigate(id, fromHome = false, direct = false) {
   )
     state.hud = id === "in-match-first" ? "hud" : id;
   if (view === "menu" && id !== "offline-practice-controls") state.matchMenu = id;
-  if (direct && view === "settings") state.matchMenu = "game-menu";
+  if (view === "settings" && (direct || screens[old]?.view === "home"))
+    state.matchMenu = "game-menu";
   if (id === "shard-score") state.hud = "shard-hud";
   state.online = !isOffline(state.hud);
   state.scoreSize = state.hud === "shard-hud" ? 3 : 5;
@@ -255,9 +254,14 @@ function navigate(id, fromHome = false, direct = false) {
 }
 function draw(reveal = false) {
   const entry = screens[state.page];
+  // Keep the painted layer during panel updates, but clear old overlays.
+  const scene = game.querySelector(":scope > .vista > .frame")?.parentElement;
+  if (scene && game.dataset.view === entry.view) {
+    scene.inert = false;
+    for (const child of [...game.children]) if (child !== scene) child.remove();
+  } else game.replaceChildren();
   game.dataset.screen = state.page;
   game.dataset.view = entry.view;
-  game.innerHTML = "";
   renderers[entry.view](reveal);
   if (state.modal) overlay();
   for (const [name, [selector]] of Object.entries(entry.controls || {})) {
@@ -268,10 +272,13 @@ function draw(reveal = false) {
 
   if ($(".veil")) game.querySelector(".scene").inert = true;
   if ($(".comms")) game.querySelector(".field-view").inert = true;
-  if (state.notice)
-    game.insertAdjacentHTML("beforeend", `<div class="toast" role="status">${esc(state.notice)}</div>`);
+  if (state.notice) showNotice(state.notice);
   if (!replaying) toolbar();
   scale();
+}
+function showNotice(text) {
+  game.querySelector(":scope > .toast")?.remove();
+  game.insertAdjacentHTML("beforeend", `<div class="toast" role="status">${esc(text)}</div>`);
 }
 function toolbar() {
   const key = state.page,
@@ -458,6 +465,7 @@ function handleMirror(key, arg) {
 }
 function backDestination() {
   const { page, matchMenu, hud } = state;
+  if (isCareerTab(page)) return state.careerOrigin || "home";
   if (pickerIds.includes(page) || page === "collection") return state.returnTo;
   const view = screens[page].view;
   return (
@@ -475,7 +483,7 @@ function backDestination() {
     }[page] ||
     {
       settings: matchMenu,
-      career: page === "career-profile" ? "home" : "career-profile",
+      career: "career-profile",
       appearance: page === "collection" ? "home" : "collection",
       battle: state.online ? "match-menu" : "offline-game-menu",
       score: hud,

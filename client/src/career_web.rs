@@ -19,6 +19,15 @@ pub(super) struct Worker {
     pending: Option<Mutex<mpsc::Receiver<(u64, Result<Option<WebPairChallenge>, String>)>>>,
 }
 impl WebState {
+    pub(super) fn presentation(&self) -> Self {
+        Self {
+            challenge: self.challenge.clone(),
+            message: self.message.clone(),
+            busy: self.busy,
+            ..default()
+        }
+    }
+
     pub(super) fn dismiss(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.challenge = None;
@@ -166,11 +175,7 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     );
     button(
         parent,
-        &format!(
-            "{}{}",
-            trf("web.code_field", &[("code", &career.web.code)]),
-            if career.web.focused { " |" } else { "" }
-        ),
+        &LiveField::Website.value(career),
         Action::WebEdit,
         "WebLinkCode",
     );
@@ -226,9 +231,7 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     if let Some(message) = &career.web.message {
         label(parent, message, 15., ui::GOLD, "WebLinkMessage");
     }
-    if let Some(error) = &career.form_error {
-        label(parent, error, 14., ui::GOLD, "WebLinkInputError");
-    }
+    input_error(parent, career, 14., "WebLinkInputError");
 }
 
 /// What the website may do: a build without Supporter has no Supporter to manage.

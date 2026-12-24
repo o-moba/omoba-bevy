@@ -17,7 +17,6 @@ use crate::{
     ui::{
         Activated, ModalId, ModalRoot, ScrollArea, TestId, UiAction, UiActionAppExt,
         kit_assets::{Icon, KitImage},
-        test_id::node_key,
         theme::{self as ui, ButtonKind, Form, TextStyle},
         tokens::{TextRole, border, color, radius, size, space},
         widgets::{
@@ -54,7 +53,25 @@ enum EdgeAction {
     Close,
 }
 #[derive(Component)]
-struct EdgePart;
+enum EdgePart {
+    Match,
+    Target,
+    Board,
+    Info,
+}
+
+#[derive(Component)]
+enum ScorePart {
+    TargetColumn,
+    Root,
+    Panel,
+    Heading,
+    Rows,
+    Player,
+    Class,
+    Portrait,
+}
+
 /// The team kill totals of the score strip.
 #[derive(Component, Clone, Copy)]
 enum ScoreLabel {
@@ -318,7 +335,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                 ..default()
             },
             HudRegion::ScoreStrip,
-            EdgePart,
+            EdgePart::Match,
             ZIndex(14),
             Name::new("MatchScoreStrip"),
         ))
@@ -352,7 +369,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                 )
             };
             root.commands().entity(menu).insert((
-                EdgePart,
+                EdgePart::Match,
                 Tooltip {
                     title: None,
                     body: "pause.title",
@@ -376,6 +393,8 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
             BackgroundColor(Color::srgba(0.0, 0.015, 0.02, 0.72)),
             ZIndex(90),
             ModalRoot(ModalId::Scoreboard),
+            EdgePart::Board,
+            ScorePart::Root,
             Name::new("ScoreboardRoot"),
         ))
         .with_children(|overlay| {
@@ -406,6 +425,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                     crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
                     ZIndex(1),
+                    ScorePart::Panel,
                     Name::new("ScoreboardPanel"),
                 ))
                 .with_children(|panel| {
@@ -500,6 +520,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                         ui::text(13.0),
                         TextColor(ui::GOLD),
                         ScoreDetail,
+                        EdgePart::Info,
                         Name::new("ScoreboardDetail"),
                     ));
                     panel
@@ -533,6 +554,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                             // drag from the first pixel.
                                             ScrollArea::wheel(28.0).hover_only().touch_drag(0.0),
                                             ScoreRows(team),
+                                            ScorePart::Rows,
                                             ScoreScroll,
                                             Name::new(if team == Team::Green {
                                                 "ScoreboardGreenRows"
@@ -562,7 +584,7 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
         .spawn((
             game::hud_plate(true),
             HudRegion::TargetFrame,
-            EdgePart,
+            EdgePart::Target,
             ZIndex(14),
             Pickable::IGNORE,
             Name::new("TargetHealthRoot"),
@@ -605,6 +627,7 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
                         ..absolute(anatomy.column_x, anatomy.name_top)
                     },
                     TargetNameRow,
+                    ScorePart::TargetColumn,
                     Name::new("TargetHealthNameRow"),
                     Pickable::IGNORE,
                 ))
@@ -687,9 +710,11 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
                         true,
                     );
                     let mut commands = slot.commands();
-                    commands
-                        .entity(bar)
-                        .insert((TargetBar, Name::new("TargetHealthBar")));
+                    commands.entity(bar).insert((
+                        TargetBar,
+                        ScorePart::TargetColumn,
+                        Name::new("TargetHealthBar"),
+                    ));
                     if let Some(fill) = parts.fill {
                         commands
                             .entity(fill)
@@ -1111,7 +1136,7 @@ fn update(
         Without<TargetBadgeText>,
     >,
     mut nodes: Query<
-        (Option<&Name>, Option<&TestId>, &mut Node),
+        (&EdgePart, &mut Node),
         (
             Without<TargetFill>,
             Without<TargetKindIcon>,
@@ -1195,22 +1220,16 @@ fn update(
     }
     let resting =
         session.join_confirmed() && matches!(game.state, GameState::Running) && !context.modal_open;
-    for (name, id, mut node) in &mut nodes {
-        let Some(name) = node_key(name, id) else {
-            continue;
+    for (part, mut node) in &mut nodes {
+        let show = match part {
+            EdgePart::Match => resting,
+            EdgePart::Target => resting && details.is_some(),
+            EdgePart::Board => state.open,
+            EdgePart::Info => state.open && state.show_info,
         };
-        let show = match name {
-            "MatchScoreStrip" | "MatchMenuButton" => Some(resting),
-            "TargetHealthRoot" => Some(resting && details.is_some()),
-            "ScoreboardRoot" => Some(state.open),
-            "ScoreboardDetail" => Some(state.open && state.show_info),
-            _ => None,
-        };
-        if let Some(show) = show {
-            let display = if show { Display::Flex } else { Display::None };
-            if node.display != display {
-                node.display = display;
-            }
+        let display = if show { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
         }
     }
     let Some(details) = details else {
@@ -1374,6 +1393,7 @@ fn spawn_score_row(parent: &mut ChildSpawnerCommands, team: Team) {
                 align_items: AlignItems::Center,
                 ..default()
             },
+            ScorePart::Heading,
             Name::new("ScoreboardHeading"),
         ))
         .with_children(|row| {
@@ -1422,6 +1442,7 @@ fn spawn_live_score_row(
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
+            ScorePart::Player,
             Name::new("ScoreboardPlayer"),
             BackgroundColor(if own {
                 color::SURFACE_SELECTED
@@ -1441,6 +1462,7 @@ fn spawn_live_score_row(
                     ..default()
                 },
                 BackgroundColor(color::SURFACE_3),
+                ScorePart::Portrait,
                 Name::new("ScoreboardPortrait"),
             ))
             .with_children(|portrait| {
@@ -1491,6 +1513,7 @@ fn spawn_live_score_row(
                 ));
                 identity.spawn((
                     Text::new(data::hero_name(player.hero_class)),
+                    ScorePart::Class,
                     Name::new("ScoreboardClass"),
                     ui::text(11.),
                     TextColor(color::TEXT_MUTED),
@@ -1615,7 +1638,7 @@ fn layout(
     game: Res<GameStateSnapshot>,
     state: Res<ScoreboardState>,
     detail: Query<&ComputedNode, With<ScoreDetail>>,
-    mut nodes: Query<(Option<&Name>, Option<&TestId>, &mut Node)>,
+    mut nodes: Query<(&ScorePart, &mut Node)>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -1669,13 +1692,15 @@ fn layout(
     } else {
         TargetAnatomy::of(Form::Desktop).column_w
     };
-    for (name, id, mut node) in &mut nodes {
-        match node_key(name, id).unwrap_or_default() {
-            "TargetHealthNameRow" | "TargetHealthBar" if mobile.enabled => {
-                node.width = Val::Px(target_column_width);
+    for (part, mut node) in &mut nodes {
+        match part {
+            ScorePart::TargetColumn => {
+                if mobile.enabled && node.width != Val::Px(target_column_width) {
+                    node.width = Val::Px(target_column_width);
+                }
             }
             _ if !state.open => continue,
-            "ScoreboardRoot" => {
+            ScorePart::Root => {
                 node.padding = UiRect {
                     left: Val::Px(left),
                     right: Val::Px(right),
@@ -1683,34 +1708,34 @@ fn layout(
                     bottom: Val::Px(bottom),
                 };
             }
-            "ScoreboardPanel" => {
+            ScorePart::Panel => {
                 node.max_width = Val::Percent(100.);
                 node.max_height = Val::Percent(100.);
                 node.width = Val::Px((width - if phone { 24. } else { 48. }).clamp(1., 1088.));
                 node.padding = UiRect::all(Val::Px(board.inset));
             }
-            "ScoreboardHeading" => node.height = Val::Px(board.heading),
-            "ScoreboardGreenRows" | "ScoreboardBlueRows" => node.height = Val::Px(board.body),
-            "ScoreboardPlayer" => node.height = Val::Px(board.row),
-            "ScoreboardClass" => {
+            ScorePart::Heading => node.height = Val::Px(board.heading),
+            ScorePart::Rows => node.height = Val::Px(board.body),
+            ScorePart::Player => node.height = Val::Px(board.row),
+            ScorePart::Class => {
                 node.display = if board.row < 35. || width < 560. {
                     Display::None
                 } else {
                     Display::Flex
                 }
             }
-            "ScoreboardPortrait" => {
+            ScorePart::Portrait => {
                 let side = Val::Px((board.row - 5.).min(36.));
                 node.width = side;
                 node.height = side;
             }
-            _ => {}
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_id::node_key;
     use bevy::input::{
         mouse::{MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},

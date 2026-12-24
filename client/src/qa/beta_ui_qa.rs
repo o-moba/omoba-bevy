@@ -766,7 +766,7 @@ fn capture(
         return;
     }
     let primary_nodes: Vec<_> = scene.nodes.iter().filter(|(name, _, _, _)| edge::tracked(name.as_str()) || matches!(name.as_str(),
-        "FindMatchButton" | "AvatarGrid" | "PracticeRoster" | "HelpDismissButton" | "HelpOverlayRoot" | "GameStateLabel" | "ConnectionStatusPanel" | "MinimapRoot" | "MatchObjectivePanel" | "MatchHudColumn" | "SkillBarRoot" | "SkillSlot-Q" | "SkillSlot-R" | "EquipmentHud" | "ShopOpenButton" | "ShopPanel" | "ShopCloseButton" | "ShopBuy-EB" | "ShopBuy-GC" | "ShopSummary" | "ShopFeedback" | "MobileJoystick" | "MobileAttack" | "MobileAbility-0" | "MobileAbility-1" | "MobileAbility-2" | "MobileAbility-3" | "MobileUpgrade-0" | "MobileUpgrade-1" | "MobileUpgrade-2" | "MobileUpgrade-3" | "PhoneMenuBar" | "QaSkillUpgradeFixtureLabel" | "SocialEntry" | "SocialStatus" | "CareerEntryActions" | "HudProgressionText" | "HudXpText" | "MatchStatusText" | "MatchBuffText" | "EquipmentGold" | "PostMatchScreen" | "PostMatchPlayAgain" | "PostMatchBackToMenu" | "SkillUpgradeChip" | "MatchBuffChips" | "BrushStatus" | "OfflinePracticeBanner")
+        "FindMatchButton" | "AvatarGrid" | "PracticeRoster" | "HelpDismissButton" | "HelpOverlayRoot" | "GameStateLabel" | "ConnectionStatusPanel" | "MinimapRoot" | "MatchObjectivePanel" | "MatchHudColumn" | "SkillBarRoot" | "SkillSlot-Q" | "SkillSlot-R" | "EquipmentHud" | "ShopOpenButton" | "ShopPanel" | "ShopCloseButton" | "ShopBuy-EB" | "ShopBuy-GC" | "ShopSummary" | "ShopFeedback" | "MobileJoystick" | "MobileAttack" | "MobileAbility-0" | "MobileAbility-1" | "MobileAbility-2" | "MobileAbility-3" | "MobileUpgrade-0" | "MobileUpgrade-1" | "MobileUpgrade-2" | "MobileUpgrade-3" | "QaSkillUpgradeFixtureLabel" | "SocialEntry" | "SocialStatus" | "CareerEntryActions" | "HudProgressionText" | "HudXpText" | "MatchStatusText" | "MatchBuffText" | "EquipmentGold" | "PostMatchScreen" | "PostMatchPlayAgain" | "PostMatchBackToMenu" | "SkillUpgradeChip" | "MatchBuffChips" | "BrushStatus" | "OfflinePracticeBanner")
             || name.as_str().starts_with("ShopBuy-") || name.as_str().starts_with("ShopDescription-") || name.as_str().starts_with("ShopDetails-") || name.as_str().starts_with("SkillName-") || name.as_str().starts_with("SkillRank-") || name.as_str().starts_with("SkillSlot-") || name.as_str().starts_with("SkillIcon-"))
         .map(|(name, node, transform, visible)| {
             let center = transform.translation;
@@ -780,23 +780,9 @@ fn capture(
                     && center.x+size.x/2.0 <= qa.width as f32 + 1.0 && center.y+size.y/2.0 <= qa.height as f32 + 1.0})
         }).collect();
     let stage = qa.stage;
-    let shop_close_clear = !matches!(stage, 3 | 4)
-        || primary_nodes
-            .iter()
-            .find(|node| node["name"] == "ShopCloseButton" && node["visible"] == true)
-            .and_then(measured_rect)
-            .is_some_and(|close| {
-                primary_nodes
-                    .iter()
-                    .find(|node| node["name"] == "PhoneMenuBar" && node["visible"] == true)
-                    .and_then(measured_rect)
-                    .is_none_or(|bar| {
-                        let overlap = close.intersect(bar);
-                        overlap.width() <= 0.5 || overlap.height() <= 0.5
-                    })
-            });
+    let shop_close_clear = !matches!(stage, 3 | 4) || shop_close_fits(&primary_nodes, phone);
     if !shop_close_clear {
-        error!("BETA_UI_QA failed: shop Close is missing or obscured by phone utility controls");
+        error!("BETA_UI_QA failed: shop Close is missing, clipped or below touch size");
         exit.write(AppExit::error());
         return;
     }
@@ -1068,7 +1054,6 @@ fn capture(
         "MobileHaste",
         "MobileRecall",
         "MobileRankMode",
-        "PhoneMenuBar",
         "SocialEntry",
         "SocialStatus",
         "CareerEntryActions",
@@ -1177,7 +1162,6 @@ fn persistent_hud_panel(name: &str) -> bool {
             | "MatchHudColumn"
             | "SkillBarRoot"
             | "EquipmentHud"
-            | "PhoneMenuBar"
             | "SocialEntry"
             | "SocialStatus"
             | "CareerEntryActions"
@@ -1202,6 +1186,28 @@ fn measured_rect(node: &serde_json::Value) -> Option<Rect> {
     );
     (center.is_finite() && size.is_finite() && size.min_element() > 0.0)
         .then(|| Rect::from_center_size(center, size))
+}
+
+/// Check what the player can actually tap, including the panel clip.
+fn shop_close_fits(nodes: &[serde_json::Value], phone: bool) -> bool {
+    let visible = |name: &str| {
+        nodes
+            .iter()
+            .find(|n| n["name"] == name && n["visible"] == true)
+    };
+    let Some(panel) = visible("ShopPanel").and_then(measured_logical_rect) else {
+        return false;
+    };
+    let Some(close) = visible("ShopCloseButton")
+        .filter(|n| n["fits_viewport"] == true)
+        .and_then(measured_logical_rect)
+    else {
+        return false;
+    };
+    let usable = close.intersect(panel).size();
+    // Allow half a logical pixel for rounding at fractional display scales.
+    (usable + Vec2::splat(0.5)).cmpge(close.size()).all()
+        && (!phone || usable.min_element() + 0.5 >= crate::ui::theme::metric::TOUCH_MIN)
 }
 
 fn measured_logical_rect(node: &serde_json::Value) -> Option<Rect> {
@@ -1304,6 +1310,25 @@ fn compact_controls_clear_playfield(
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+    #[test]
+    fn shop_close_needs_a_visible_unclipped_target_inside_the_panel() {
+        let mut nodes = [
+            serde_json::json!({"name":"ShopPanel", "visible":true, "logical_min":[10,10], "logical_size":[300,150]}),
+            serde_json::json!({"name":"ShopCloseButton", "visible":true, "fits_viewport":true,
+                              "logical_min":[250,15], "logical_size":[60,44]}),
+        ];
+        assert!(shop_close_fits(&nodes, true));
+        nodes[1]["logical_min"] = serde_json::json!([251, 15]);
+        assert!(!shop_close_fits(&nodes, true));
+        nodes[1]["logical_min"] = serde_json::json!([250, 15]);
+        nodes[1]["logical_size"] = serde_json::json!([60, 36]);
+        assert!(!shop_close_fits(&nodes, true));
+        assert!(shop_close_fits(&nodes, false));
+        nodes[1]["fits_viewport"] = false.into();
+        assert!(!shop_close_fits(&nodes, false));
+        assert!(!shop_close_fits(&nodes[..1], false));
+    }
+
     #[test]
     fn scene_lane_accepts_lane_and_bounded_progress_only() {
         assert_eq!(

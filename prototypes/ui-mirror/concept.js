@@ -57,7 +57,7 @@ const initial = () => ({
   profile: null,
   scoreSize: 5,
   returnTo: "home",
-  party: 1,
+  party: [],
   hero: "mage",
   lane: "mid",
   settings: {},
@@ -300,6 +300,22 @@ const modes = {
   bots: ["VS Bots", "Online · 5 vs 5"],
   ranked: ["Ranked", "Online · Ranked draft"],
 };
+// Opening the picker must keep the Home scene and the button that opened it.
+function homeMode(open) {
+  const scene = game.querySelector(".home");
+  const trigger = scene.querySelector(".mode");
+  scene.inert = open;
+  scene.querySelector(".home-signature").hidden = open;
+  if (open) {
+    overlay();
+    game.querySelector(".mode-list [data-do=hide]").focus({ preventScroll: true });
+  } else {
+    game.querySelector(".veil").remove();
+    const [name, detail] = modes[state.mode];
+    trigger.querySelector("span").innerHTML = `${name}<small>${detail}</small>`;
+    trigger.focus({ preventScroll: true });
+  }
+}
 function home() {
   const id = state.favorite,
     h = heroes[id],
@@ -333,7 +349,7 @@ function home() {
     </div>
     <div class="utility">
       <span class="connection ${online ? "" : "away"}">${emblem("signal")} ${location}</span>
-      ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/game-menu", "menu", "Game menu")}
+      ${hit("go/career-profile","account","Account")}${hit("go/home-help", "info", "How to play")}${hit("go/settings-sound", "menu", "Settings")}
     </div>
     ${state.page === "gamepad" ? '<div class="pad-hint">Ⓐ Select　Ⓑ Back　Ⓨ Heroes</div>' : ""}
     ${state.page === "offline-return-home" ? '<div class="pad-hint">Practice ended · Left the arena</div>' : ""}
@@ -447,12 +463,15 @@ function act(action) {
   }
   if (key === "hide") {
     if (state.page === "mode-select") return navigate("home");
+    const closingMode = state.modal === "modes" && game.querySelector(".home");
     state.modal = null;
     state.skill = null;
+    if (closingMode) return homeMode(false);
     return draw();
   }
   if (key === "modal") {
     state.modal = arg === "gold" && state.modal === arg ? null : arg;
+    if (arg === "modes" && game.querySelector(".home")) return homeMode(true);
     return draw();
   }
   if (key === "mode") {
@@ -462,6 +481,7 @@ function act(action) {
     state.mode = arg;
     state.modal = null;
     if (state.page === "mode-select") return navigate("home");
+    if (game.querySelector(".home .mode") && game.querySelector(".mode-list")) return homeMode(false);
     return draw();
   }
   if (key === "launch") {

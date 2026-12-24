@@ -611,7 +611,7 @@ fn observe(
             || name.as_str().starts_with("Server")
             || name.as_str().starts_with("Connection")
             || name.as_str().starts_with("Help")
-            || name.as_str() == "PhoneMenuBar"
+            || matches!(name.as_str(), "PhoneHelpButton" | "PhoneMenuButton")
             || name.as_str().starts_with("HeroSelect")
             || matches!(name.as_str(), "FindMatchButton")
             || name.as_str().starts_with("PauseMenu")
@@ -709,6 +709,14 @@ fn observe(
         13 => &["LobbyBack"],
         _ => &[],
     };
+    let mut required = required.to_vec();
+    if matches!(qa.stage, 0 | 12) {
+        required.extend(if mobile.enabled {
+            ["PhoneHelpButton", "PhoneMenuButton"]
+        } else {
+            ["HomeHelp", "HomeSettings"]
+        });
+    }
     let controls_fit = required.iter().all(|required| {
         nodes_json.iter().any(|record| {
             record["name"] == *required
@@ -764,8 +772,9 @@ fn observe(
             .is_some_and(|help_z| {
                 nodes_json
                     .iter()
-                    .filter(|node| node["name"] == "HomeScreen" || node["name"] == "PhoneMenuBar")
-                    .all(|node| node["z_index"].as_i64().is_some_and(|z| help_z > z))
+                    .find(|node| node["name"] == "HomeScreen")
+                    .and_then(|node| node["z_index"].as_i64())
+                    .is_some_and(|home_z| help_z > home_z)
             });
     let record = serde_json::json!({
         "file": VIEWS[qa.stage].0,

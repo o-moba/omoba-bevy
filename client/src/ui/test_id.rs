@@ -3,11 +3,13 @@
 //! Policy: every kit button and rewritable value label gets a `TestId`;
 //! layout-only nodes keep a plain `Name`. The two are independent (a
 //! `TestId` no longer mirrors itself into `Name`): QA presses look buttons up
-//! by `TestId` (`crate::qa::TestIdPresses`), and layout passes and QA dumps
-//! that address both kinds of node read [`NodeKey`].
+//! by `TestId` (`crate::qa::TestIdPresses`). Only tests and QA dumps have
+//! the combined `NodeKey` lookup. Runtime layout uses typed components.
 use std::borrow::Cow;
 
-use bevy::{ecs::query::QueryData, prelude::*};
+#[cfg(any(test, feature = "qa"))]
+use bevy::ecs::query::QueryData;
+use bevy::prelude::*;
 
 #[derive(Component, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TestId(pub Cow<'static, str>);
@@ -17,6 +19,7 @@ impl TestId {
         Self(id.into())
     }
 
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -39,19 +42,21 @@ impl From<String> for TestId {
     }
 }
 
-/// The string a layout pass or a QA dump matches a node by: a kit control's
-/// `TestId`, otherwise its `Name`.
+/// Diagnostic identifier for kit controls and layout-only nodes.
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn node_key<'a>(name: Option<&'a Name>, id: Option<&'a TestId>) -> Option<&'a str> {
     id.map(TestId::as_str).or(name.map(Name::as_str))
 }
 
 /// Query data for [`node_key`]: a node's `Name` and `TestId`, either absent.
+#[cfg(any(test, feature = "qa"))]
 #[derive(QueryData)]
 pub(crate) struct NodeKey {
     name: Option<&'static Name>,
     id: Option<&'static TestId>,
 }
 
+#[cfg(any(test, feature = "qa"))]
 impl NodeKeyItem<'_, '_> {
     /// The `TestId`, else the `Name`; empty for a node that has neither.
     pub(crate) fn as_str(&self) -> &str {
@@ -127,6 +132,51 @@ pub(crate) mod harness {
                 ),
             );
         app
+    }
+
+    /// Real shaping, picking and UI layout with a deterministic camera target.
+    /// The caller can still register screen systems before finishing the app.
+    pub(crate) fn install_layout(app: &mut App, width: f32, height: f32) -> Entity {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::text::TextPlugin,
+            bevy::transform::TransformPlugin,
+            bevy::input::InputPlugin,
+            bevy::ui::UiPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::picking::PickingPlugin,
+            bevy::picking::InteractionPlugin,
+        ))
+        .init_resource::<Assets<bevy::mesh::Mesh>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .init_resource::<Assets<TextureAtlasLayout>>();
+        let mut window = Window {
+            focused: true,
+            ..default()
+        };
+        window.resolution.set_scale_factor_override(Some(1.0));
+        window.resolution.set(width, height);
+        let entity = app
+            .world_mut()
+            .spawn((window, bevy::window::PrimaryWindow))
+            .id();
+        app.world_mut().spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(width as u32, height as u32),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ));
+        entity
     }
 
     /// Spawns `children` under a fresh root node and applies the commands.

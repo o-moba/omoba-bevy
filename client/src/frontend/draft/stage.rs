@@ -272,23 +272,8 @@ pub(crate) fn spawn_team_stage(
                             .into_iter()
                             .enumerate()
                             {
-                                let size: f32 = size;
-                                // Menu typography raises phone labels to its
-                                // readable minimum. Budget at that actual
-                                // size, not the smaller design size, so a
-                                // centred line never loses its beginning.
-                                let measured_size = if compact {
-                                    size.max(theme::metric::PHONE_LABEL_MIN)
-                                } else {
-                                    size
-                                };
-                                let fitted = super::super::lobby::plate_name(
-                                    text,
-                                    plate_width,
-                                    measured_size,
-                                );
                                 plate.spawn((
-                                    widgets::label(fitted, size, ink),
+                                    widgets::label(text, size, ink),
                                     TextLayout::justify(Justify::Center)
                                         .with_linebreak(LineBreak::NoWrap),
                                     Node {

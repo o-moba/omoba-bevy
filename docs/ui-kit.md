@@ -16,6 +16,8 @@ buttons onto the kit. Every button the client draws is now a kit button (see
 | Module | Holds |
 | --- | --- |
 | `ui/mod.rs` | `UiKitPlugin`, `UiPlatform`, `UiSet` |
+| `ui/viewport.rs` | `MenuViewport`, `Viewport`, `ScaleMenus` and the authored Home and Lobby stage transform (`MenuCanvas`) |
+| `ui/backdrop.rs` | `ScreenRoots` and `Backdrop` for screens that replace their contents while keeping their scenery |
 | `ui/tokens.rs` | Verdant Crown design tokens, generated from `client/ui/tokens/verdant-crown.json` by `client/build.rs` (`color`, `space`, `radius`, `border`, `size`, `motion` modules; `Metric`, `FontFamily`, `TextRole`/`TypeStyle`, `CubicBezier`; round-trip tables) — see [Verdant Crown foundation](#verdant-crown-foundation-0270) |
 | `ui/kit_assets.rs` | the installed UI textures as types (`Icon`, `Frame`, `Sprite`, `Background`, generated from `client/assets/ui/verdant/manifest.json`), `KitImage` → `ImageNode` at the right density (`UiDensity`, 9-slice `slicer`), `CoverImage` |
 | `ui/font_cmap.rs` | a face's characters from its `cmap` (display-face fallback) |
@@ -150,7 +152,7 @@ A tap and a scroll never share a gesture on phone menus: their threshold is
 | `PauseMenuMainSection`, `PauseMenuSettingsSection` | `pause_menu` | 32/line, desktop | – | `TAP_SLOP`, phone |
 | `CareerBody` | `career` | 28/line, desktop | – | `TAP_SLOP`, phone |
 | `HelpBody` (phone help cards) | `help_overlay` (also kept by `adapt_phone_layout`) | – | – | `TAP_SLOP`, phone |
-| `ShopCards` | `mobile_ui` (inserted by `adapt_phone_layout`) | – | – | `TAP_SLOP`, phone |
+| `ShopCards` | `shop` (preserved by `adapt_phone_layout`) | 28/line | – | `TAP_SLOP` |
 | `SocialChatLog` | `social` | 28/line, desktop | – | – |
 | `CombatTestBody` | `sandbox::ui` | 32/line, all | – | – |
 | `DraftTeamRoster`, `DraftAvatarCatalogue`, `LoadingTeam-*` | `frontend::draft`, `loading` (`draft_pane`) | 24 per notch in either unit, under the cursor | – | from 0 px, keyed by pane |
@@ -319,15 +321,23 @@ runs in `PostUpdate` (`I18nSystems::Font`, before UI and `Text2d` layout)
 and picks the CJK font for UI and world text. `TestId`s and `Name`s are never
 translated. `docs/i18n.md` has the patterns and the glossary.
 
+For a bounded, single-span player name, add `frontend::widgets::FittedLabel`
+to a no-wrap text node and give it the full value. The fitter uses the
+shaped glyph clusters and restores the source when space grows. Only write
+the source when the data changes. Reassigning it on every frame will keep
+invalidating the measurement. Keep the complete name in the model.
+
 ## TestId policy
 
-`TestId(Cow<'static, str>)` identifies every kit control and rewritable
-value label; layout-only nodes keep a plain `Name`. The two are independent:
-a `TestId` no longer mirrors itself into `Name` (item 6). Code that addresses
-both kinds of node by string, the phone layout pass (`adapt_phone_layout`,
-`phone_family`), the edge HUD layout and the QA node dumps, reads the
-`NodeKey` query data (`key.as_str()`: the `TestId`, else the `Name`, empty
-for neither); `crate::qa::QaName` is the same type. Under `cfg(test)`
+`TestId(Cow<'static, str>)` identifies kit controls and rewritable labels.
+Layout-only nodes keep a plain `Name`. Runtime systems select the components
+they own. Examples include `PhoneLayout` for phone panels, `PickerPart`
+for the direct hero picker and `EdgePart` and `ScorePart` for the HUD
+and scoreboard. Renaming a diagnostic ID must leave layout unchanged.
+
+`NodeKey` and `node_key` are compiled only for tests and the `qa` feature.
+QA dumps read the `TestId` when present, otherwise the `Name`. The
+`crate::qa::QaName` alias has the same behavior. Under `cfg(test)`,
 `ui::test_id::harness` offers `find(world, id)`, `press(world, id)` (queues a
 `SyntheticPress`) and the `TestIds` system param, plus `kit_app()`
 (recognizer, dispatch sets, painter), `spawn_ui`, `set_disabled` and
@@ -365,7 +375,40 @@ nothing while a modal in front blocks it. The ids are the names the
 harnesses always pressed. The harnesses' node dumps and lookups read
 `QaName`, so a kit control is listed under its `TestId`.
 
+## Updating a screen
+
+- Start with the [clickable mirror](../prototypes/ui-mirror/README.md).
+  Record the path into the screen and what should survive a refresh.
+- Give the controls that change a typed component or keep their entity
+  handles. Reserve `Name` and `TestId` for inspection and tests. See
+  `LiveField` in `career.rs` and `CollectionPart` in `frontend/collection.rs`.
+- Compare the inputs the visible page draws. Keep typed text out of the
+  page snapshot. Use a shared borrow while waiting for a reply. Taking a
+  mutable borrow of a Bevy resource can trigger change detection.
+- Keep scroll on an update of the same page. Reset on a new account, tab,
+  page cursor or inspected player. Drop the saved page on close. See
+  `career_presentation.rs` for the cases covered by the career screens.
+- On Home, keep the stage and unrelated controls mounted. `HomeSlots`
+  separates the status, identity, mode picker and entry action from each
+  other. When the command under a press changes, replace its button so
+  releasing a finger cannot trigger the new command.
+- In Lobby, update the affected `LobbySlot`. Preserve the scroll container
+  and reorder matching `SocialRow` entities under it. Compare player
+  identity and allowed actions as well as visible text. For example,
+  transferring leadership must revoke the original launch and invite actions.
+- Test which entities survive the action and use
+  `ui::test_id::harness::install_layout` for bounds. Check the clipped
+  rectangle of each required action, including its touch target, after
+  layout. Exercise a resize with the same controls mounted.
+
 ## Responsive metrics (9b item 5)
+
+For a menu panel, run after `ui::viewport::ScaleMenus` and get
+`MenuViewport::current()`. Its size and safe insets are already in Bevy UI
+units. Use `available()` for the content budget and `padding()` on the outer
+container. Subtract each gutter once. Home and Lobby have a reference
+canvas for the artwork and use `MenuCanvas::fit` for the whole stage.
+The gameplay HUD keeps its world projection and mobile control layout.
 
 `ui::theme::metric` is the one place that decides a phone or desktop size.
 `Form::{Desktop, Phone}` (`Form::from_mobile(MobileControls)`) picks the
@@ -376,17 +419,23 @@ inline, unchanged:
 | --- | --- | --- | --- |
 | `menu_font(form, size, heading, ui_scale)` | designed size | at least 20 (heading) / 12 px ÷ `UiScale` | `frontend::widgets::adapt_phone_menu_readability` |
 | `menu_control_height(form, height, ui_scale)` | designed height | at least `TOUCH_MIN` (44) ÷ `UiScale` | same |
-| `pause_panel_height(form, in_settings, available)` | 560 settings / 380 main (`PAUSE_PANEL` 480×560 as spawned) | safe-area height / `min(height, 360)` | `pause_menu::size_desktop_pause_panel`, `mobile_ui::adapt_phone_layout` |
-| `phone_class_column(width)` | – | `0.26 × width` in 150..=210 | `adapt_phone_layout` (hero select) |
-| `phone_shop_card(width)` | – | `((width − 36) / 3, 103)` | `adapt_phone_layout` |
-| `phone_font(PhoneText, original, width, ui_scale)` | – | the per-panel font table (bar ÷ `UiScale`, entry 11..=16, shop cards 12/15 below 650 px, shop 12..=18, summary 14, result 20, pause 14..=22) | `adapt_phone_layout` |
-| `PHONE_PAUSE_W`, `PHONE_SERVER_W`, `PHONE_RESULT_W` | – | 650, 860, 640 caps | `adapt_phone_layout` |
-| `PHONE_BAR_{HELP,MENU,SERVER,MIN}_W`, `TOUCH_MIN` | – | 48, 64, 88, 48 wide × 44 ÷ `UiScale` | `mobile_ui::sync_phone_ui` |
+| Main pause menu | 560 high in match | safe height capped at 560 in match, max width 650 | `pause_menu::layout_pause_contents` |
+| Home menu | 228 high on compact windows, otherwise 332 | same, bounded by safe height | `PauseGeometry::size_panel` |
+| Settings | 94% wide up to 1120, 92% high | safe width less 24, safe height less 16 | `PauseGeometry::size_panel` |
+| `phone_class_column(width)` | – | `0.26 × width` in 150..=210 | connection hint offset |
+| `phone_shop_card(width)` | – | 100% below 575 px, otherwise 48%, minimum height 110 | `mobile_ui::adapt_phone_layout` |
+| `phone_font(PhoneText, original, width)` | – | unstyled shop cards 12/15 below 650 px, shop 12..=18, summary 14, result 20, pause 14..=22 | `adapt_phone_layout` |
+| `PHONE_RESULT_W` | – | 640 cap | `adapt_phone_layout` |
 
-`theme::tests::metric_policy_keeps_the_phone_and_desktop_sizes` pins them.
-The phone layout pass still positions each named node itself (safe-area
-anchors and offsets are layout, not a size policy), and the gameplay HUD
-docking (`match_hud::adapt_desktop_dock`, `minimap::adapt_minimap_edge`,
+`theme::tests::metric_policy_keeps_the_phone_and_desktop_sizes` checks the
+shared metrics. Assign a `PhoneLayout` role at the spawn site to opt into a
+phone rule. Only that node receives its geometry. Unstyled text uses the
+nearest role with a font policy. Pickers own their grids and each screen
+owns its header. The pause panel is a font scope. `PauseGeometry` controls
+its size, and `PauseLayout` identifies the sections and controls. The
+connection panel gets its visibility from `net::status_ui` alone.
+
+Gameplay HUD docking (`match_hud::adapt_desktop_dock`, `minimap::adapt_minimap_edge`,
 `shop::adapt_desktop_equipment_width`, `mobile_controls` layout) keeps its
 world-relative geometry, which scales with `MobileControls::scale()`.
 
@@ -396,7 +445,7 @@ world-relative geometry, which scales with `MobileControls::scale()`.
 | --- | --- | --- | --- |
 | `combat/hotbar.rs` | `HotbarAction::{Cast(slot), Upgrade(slot)}` | `skill_button_system`, `skill_upgrade_input_system` (`InputContextSet::Actions`) | `ButtonKind::Skill` (slot: `PANEL`/`HOVER`/`TILE` pressed), `SkillUpgrade` (ready green) |
 | `shop.rs` | `ShopAction::{Toggle, Close, Buy(item), QuickBuy(slot)}` | `toggle_shop` (after `Dispatch`), `purchase_buttons` (`Actions`) | item cards `ButtonKind::ShopItem` (`selected` = owned, `SHOP_OWNED`); gold button, quick-buy slots, OPEN SHOP and CLOSE keep their fixed colours |
-| `mobile_ui.rs` | `PhoneAction` (bar and server entry) | `phone_menu_actions` (after `Dispatch`, before help) | fixed `TILE` |
+| `mobile_ui.rs` | `PhoneAction` (connection panel) | `phone_menu_actions` (after `Dispatch`, before help) | fixed `TILE` |
 | `edge_hud.rs` | `EdgeAction::{Score, Menu, Close}` | `actions` (after `Dispatch`) | fixed panel colours; the backdrop is a `Close` |
 | `net/status_ui.rs` | `RetryPressed` | `handle_connection_retry_button` (`SessionRetryInput`, after `Dispatch`) | fixed green |
 | `debug/hud.rs` | `DebugHudAction::{GodMode, SpeedBoost}` | `handle_debug_buttons` (after `Dispatch`) | `ButtonKind::Debug(DebugToggle)`, `selected` = on |
@@ -699,11 +748,19 @@ The match HUD is built from `omoba-ui/handoff/screens/hud.md` (+ the
 
 ## Living backgrounds (F11)
 
-`ui::living_background::spawn(parent, scene, bands, form)` must be the first
-child of a screen root. `LivingScene` selects Arena, Stage, Victory or Defeat;
+Paint the background before foreground controls. The screen identifies
+its layer by component and parent. `LivingScene` selects Arena, Stage, Victory or Defeat.
 `LivingBands` adds the full-width contrast gradients required by that screen.
 The component owns the plate, rays/fog/rune, deterministic back particles,
 foreground, front particles, vignette and bands in paint order.
+
+For screens rebuilt from changing data, use `ui::backdrop::ScreenRoots`.
+Its `rebuild` method keeps the root and its matching `Backdrop` child in
+place, independent of sibling order. It replaces the other children. Moving the artwork to
+a new root can leave one frame without a backdrop on Android.
+Call `close` on dismissal and pass `None` for in-match menus. Keep the
+same backdrop and header height when switching tabs. Mobile taps leave
+parallax at its idle position until a drag exceeds the menu tap threshold.
 
 Only the plate and foreground use the physical-height density override:
 desktop windows above 800 px load 1080 layers and every other desktop window
@@ -714,8 +771,10 @@ post-layout `UiTransform`/tint work.
 `MotionSettings::reduce` is persisted as `reduce_motion` in preferences schema
 6. Reduce motion keeps plate + foreground + vignette and screen fades while
 hiding every decorative effect. `LivingQuality` samples mobile menu frame time
-and switches the session to plate + vignette when p90 exceeds 25 ms for three
-seconds. Set `OMOBA_UI_LOW_END=1` to force that path in QA.
+and fades out decorative effects when p90 exceeds 25 ms for three seconds.
+The current scene keeps its foreground to avoid a sudden brightness change.
+New scenes use just the plate and vignette for the rest of the session.
+Set `OMOBA_UI_LOW_END=1` to force that path in QA.
 
 While a living root exists, the ordinary focus halo becomes a 7 px dark
 keyline under the unchanged gold ring. Menus opened during a running match do
@@ -775,7 +834,7 @@ In the order the roadmap intends, each a PR of its own:
    (`crate::qa::TestIdPresses`), dumps through `QaName`, and the `Name`
    mirror is gone (see [TestId policy](#testid-policy)).
 7. **Colours and the last own buttons** – done: the combat skill bar, the
-   shop, the phone bar and server entry, the edge HUD and scoreboard, the
+   shop, the connection panel, the edge HUD and scoreboard, the
    connection Retry button and the debug HUD toggles are kit buttons (see
    [HUD buttons on the kit](#hud-buttons-on-the-kit-9b-item-7)). None
    needed hold semantics: the desktop skill bar casts on press, and the
