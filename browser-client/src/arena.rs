@@ -36,9 +36,14 @@ fn load_motion() -> Vec<HashMap<String, Vec<Quat>>> {
         "../../client/assets/animations/humanoid-motion-v1.json"
     ))
     .unwrap();
+    let capes: HashMap<String, [Vec<[f32; 4]>; 12]> = serde_json::from_str(include_str!(
+        "../../client/assets/animations/warrior-cape-v1.json"
+    ))
+    .unwrap();
     ["idle", "run", "cast"]
         .map(|name| {
-            library["clips"][name]["world_rotation_deltas"]
+            let clip = &library["clips"][name];
+            let mut tracks: HashMap<String, Vec<Quat>> = clip["world_rotation_deltas"]
                 .as_object()
                 .unwrap()
                 .iter()
@@ -58,7 +63,18 @@ fn load_motion() -> Vec<HashMap<String, Vec<Quat>>> {
                             .collect(),
                     )
                 })
-                .collect()
+                .collect();
+            for (index, track) in capes[name].iter().enumerate() {
+                assert_eq!(track.len(), clip["times"].as_array().unwrap().len());
+                tracks.insert(
+                    format!("Cape.{index:02}"),
+                    track
+                        .iter()
+                        .map(|&q| Quat::from_array(q).normalize())
+                        .collect(),
+                );
+            }
+            tracks
         })
         .into()
 }
@@ -144,6 +160,16 @@ pub struct Actor {
     moving: bool,
     sequence: u32,
     cast: f32,
+    blend_remaining: f32,
+}
+impl Actor {
+    fn motion(&self) -> usize {
+        if self.cast > 0. {
+            2
+        } else {
+            usize::from(self.moving)
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Pose {
@@ -342,6 +368,7 @@ pub fn render(
             continue;
         };
         poses.remove(&actor.key);
+        let previous_motion = actor.motion();
         actor.moving = transform.translation.distance_squared(p.position) > 0.00001;
         if actor.sequence != p.sequence {
             actor.sequence = p.sequence;
@@ -349,6 +376,11 @@ pub fn render(
         }
         if !practice.paused {
             actor.cast = (actor.cast - time.delta_secs()).max(0.);
+            if actor.class == Some(HeroClass::Warrior) && actor.motion() != previous_motion {
+                actor.blend_remaining = 0.12;
+            } else {
+                actor.blend_remaining = (actor.blend_remaining - time.delta_secs()).max(0.);
+            }
         }
         *transform = p.transform();
     }
@@ -360,6 +392,7 @@ pub fn render(
                 moving: false,
                 sequence: p.sequence,
                 cast: 0.,
+                blend_remaining: 0.,
             },
             p.transform(),
         ));
@@ -455,11 +488,7 @@ pub fn animate(
         else {
             continue;
         };
-        let mode = if actor.cast > 0. {
-            2
-        } else {
-            usize::from(actor.moving)
-        };
+        let mode = actor.motion();
         let clip = &art.motion[mode];
         let t = if mode == 2 {
             0.48 - actor.cast
@@ -469,14 +498,32 @@ pub fn animate(
         let sample = |name: &str| {
             clip.get(name).map_or(Quat::IDENTITY, |q| {
                 let f = t * 24.;
-                let i = f as usize % q.len();
-                q[i].slerp(q[(i + 1) % q.len()], f.fract())
+                // The final locomotion key closes the loop. Counting it twice
+                // would stall both the stride and the cape for one frame.
+                let period = if mode != 2 && actor.class == Some(HeroClass::Warrior) {
+                    q.len() - 1
+                } else {
+                    q.len()
+                };
+                let i = f as usize % period;
+                q[i].slerp(q[(i + 1) % period], f.fract())
             })
         };
-        let parent_rotation = names
-            .get(parent.parent())
-            .map_or(Quat::IDENTITY, |n| sample(n.as_str()));
-        transform.rotation = parent_rotation.inverse() * sample(name.as_str());
+        let mut rotation = sample(name.as_str());
+        // Cape tracks are already local to each articulated panel in the GLB.
+        if !name.as_str().starts_with("Cape.") {
+            let parent_rotation = names
+                .get(parent.parent())
+                .map_or(Quat::IDENTITY, |n| sample(n.as_str()));
+            rotation = parent_rotation.inverse() * rotation;
+        }
+        // Blend the whole rig so the cape's attachment follows the chest smoothly.
+        if actor.blend_remaining > time.delta_secs() {
+            rotation = transform
+                .rotation
+                .slerp(rotation, time.delta_secs() / actor.blend_remaining);
+        }
+        transform.rotation = rotation;
     }
 }
 

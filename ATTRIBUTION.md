@@ -104,9 +104,17 @@ The 17 class avatars and their portraits use Wotori's original OMOBA
 character designs and were made with Codex and Blender. Cherry is a separate
 practice avatar built for OMOBA from the original `cherry-turnaround.png`.
 Its source export credits `OMOBA local asset build` and uses a 19-bone rig.
-The class avatars use 52-bone rigs. The `set01-*.glb`
-files under `client/assets/avatars/` come from the Set 01 v2 exports. They
-retain the original meshes, rigs, textures and personal-avatar face material.
+The class avatars share a 52-bone humanoid mapping. The
+`set01-*.glb` files under `client/assets/avatars/` derive from the Set 01 v2 exports. They
+retain the original humanoid joints and personal-avatar face material.
+Crimson Warrior has revised geometry, fabric and metal finishes, and a new roster portrait.
+The [editable Warrior model](assets-src/avatars/set01-warrior.blend) uses
+the same terms as the avatar and adds 12 cape joints. The
+[cape tracks](client/assets/animations/warrior-cape-v1.json) use the timing
+of the shared motion library. Rebuild them with
+`python3 scripts/bake_warrior_cape.py` after changing those motions.
+The [Forge Sword](assets-src/weapons/README.md)
+remains a separately equipped prop.
 The game supplies its shared motion library, so the distributed files omit
 the studio animation clips. The JPG portraits come from the corresponding
 512 × 512 Blender renders. `asset_policy.json` pins the distributed model

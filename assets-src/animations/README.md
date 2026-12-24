@@ -138,25 +138,40 @@ small source export seams are removed. Hips sway remains, but each loop has
 zero net displacement. Gameplay remains responsible for moving the hero's
 world root.
 
+## Warrior cape
+
+`scripts/bake_warrior_cape.py` uses the shared clip times and upper chest
+rotations to bake `client/assets/animations/warrior-cape-v1.json`. Each clip
+contains 12 local rotation tracks, one for each joint in the three cape
+chains. Their order follows `skins[0].extras.omobaCapeV1` in
+`client/assets/avatars/set01-warrior.glb`. The shoulders anchor the cloth
+while the outer folds trail the movement. Walk and Run lift the hem and
+carry it farther behind the hero.
+
+Both clients embed the bake at compile time. Regenerate it after changing
+the shared motions or the cape motion script, then rebuild the client.
+
 ## Regeneration and validation
 
-Run from any directory (Python standard library only):
+Run these commands from the repository root with the Python standard library.
 
 ```sh
 python3 scripts/export_humanoid_motion.py
+python3 scripts/bake_warrior_cape.py
 python3 scripts/export_humanoid_motion.py --check --audit /tmp/omoba-motion-audit.json
+python3 scripts/bake_warrior_cape.py --check
 python3 -m unittest discover -s scripts -p test_humanoid_motion.py -v
 ```
 
-`--check` regenerates in memory and compares exact bytes without changing the
-committed asset. The test module also checks every derived row: in place,
-declared timing, short-way interpolation after retargeting, distance from the
-idle pose, mirrors within 5 mm, turns that return to the start heading and
-hops that end on the ground. `--audit` reads all 15 shipped avatar GLBs, retargets Run in
-memory, and reports actual joint rotation excursions, hips/feet position
-ranges, finite values, loop seams and unchanged model hashes. Native runtime
-rendering and lifecycle checks are separate evidence, not implied by this
-numeric audit.
+`--check` regenerates in memory and compares the result with the committed
+asset. The test module checks each cape sample numerically and treats signed
+zeros as equal. For derived motions it checks in-place movement, declared
+timing, short-way interpolation after retargeting, distance from the idle
+pose, mirrors within 5 mm, turns that return to the start heading and hops
+that end on the ground. `--audit` reads all shipped avatar GLBs, retargets
+Run in memory, and reports joint rotation excursions, hips and feet position
+ranges, finite values, loop seams and unchanged model hashes. Verify native
+rendering and lifecycle behavior separately.
 
 The older `scripts/retarget_animations.py` remains a legacy importer for the
 five embedded clips already present in shipped GLBs. The new exporter reuses
