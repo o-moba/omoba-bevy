@@ -122,7 +122,7 @@ fn prepare(
     }
     presses.press("HelpDismissButton");
     if *screen.get() == AppScreen::Home {
-        presses.press("HomeOfflinePractice");
+        presses.play_mode("HomeOfflinePractice");
         return;
     }
     if *screen.get() == AppScreen::HeroSelect {

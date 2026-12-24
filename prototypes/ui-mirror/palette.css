@@ -1,0 +1,39 @@
+/* Updated by sync.py --write from the client palette. */
+#game {
+  --tc-bg-base: #04101EFF;
+  --tc-surface-0: #061629FF;
+  --tc-surface-1: #0C253BF7;
+  --tc-surface-1-opaque: #0B2237FF;
+  --tc-surface-2: #113048FF;
+  --tc-surface-3: #173E56FF;
+  --tc-surface-hover: #1C5063FF;
+  --tc-surface-selected: #1B5166FF;
+  --tc-surface-glass: #07192ECC;
+  --tc-surface-glass-strong: #081D33EE;
+  --tc-scrim: #020B19BD;
+  --tc-scrim-soft: #05112280;
+  --tc-scrim-living: #031127DE;
+  --tc-gold-700: #896233FF;
+  --tc-gold-600: #CC9D59FF;
+  --tc-gold-500: #F1BE6CFF;
+  --tc-gold-400: #FFDB8CFF;
+  --tc-gold-300: #FFF1BCFF;
+  --tc-text-primary: #FFF5DFFF;
+  --tc-text-secondary: #D8E6EBFF;
+  --tc-text-muted: #ABC4D2FF;
+  --tc-text-disabled: #869AAFFF;
+  --tc-text-gold: #FFDB8CFF;
+  --tc-text-accent: #78FFE6FF;
+  --tc-text-on-gold: #271B0BFF;
+  --tc-text-danger: #FFABA0FF;
+  --tc-border-hairline: #EED49863;
+  --tc-border-subtle: #33566DFF;
+  --tc-border-frame: #CC9D59FF;
+  --tc-border-selected: #FFDB8CFF;
+  --tc-border-disabled: #2B4357FF;
+  --tc-state-info: #79D8FEFF;
+  --tc-bar-loading: #79E6D4FF;
+  --tc-bar-track: #031122CA;
+  --tc-focus-ring: #FFF4BAFF;
+  --tc-focus-halo: #FFE9A840;
+}

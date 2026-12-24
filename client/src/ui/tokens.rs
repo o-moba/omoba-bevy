@@ -2,7 +2,8 @@
 //!
 //! The data is `client/ui/tokens/verdant-crown.json`, a byte copy of
 //! `omoba-ui/handoff/tokens.json` kept in sync by `scripts/sync_ui_tokens.py`
-//! (DECISIONS R4: tokens stay data). `client/build.rs` generates the
+//! (DECISIONS R4: tokens stay data). `client/build.rs` applies the shared
+//! Terrace palette from `client/ui/tokens/terrace.json` and generates the
 //! constants below from it (`build/ui_tokens.rs` documents the naming), so a
 //! token change is a data change and a missing token is a compile error.
 //! Kit code names tokens (`color::SURFACE_1`, `size::BUTTON_HEIGHT.at(form)`,
@@ -101,7 +102,12 @@ mod tests {
     use super::*;
 
     fn data() -> serde_json::Map<String, serde_json::Value> {
-        serde_json::from_str(include_str!("../../ui/tokens/verdant-crown.json")).unwrap()
+        let mut base: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../../ui/tokens/verdant-crown.json")).unwrap();
+        let palette: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../../ui/tokens/terrace.json")).unwrap();
+        base.extend(palette);
+        base
     }
 
     fn hex(color: Color) -> String {

@@ -88,13 +88,18 @@ fn setup_debug_console_ui(mut commands: Commands, console: Res<DebugConsole>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(CONSOLE_MARGIN),
-                bottom: Val::Px(CONSOLE_MARGIN),
+                bottom: Val::Px(super::hud::CONSOLE_BOTTOM),
+                max_width: Val::Percent(92.),
+                max_height: Val::Percent(42.),
+                overflow: Overflow::clip(),
+                border_radius: BorderRadius::all(Val::Px(6.)),
                 width: Val::Px(CONSOLE_WIDTH),
                 height: Val::Px(CONSOLE_HEIGHT),
                 padding: UiRect::all(Val::Px(8.0)),
                 ..default()
             },
-            BackgroundColor(Color::BLACK),
+            BackgroundColor(crate::ui::theme::PANEL.with_alpha(0.94)),
+            Pickable::IGNORE,
             visibility,
             DebugConsoleRoot,
             Name::new("DebugConsole"),
@@ -112,18 +117,20 @@ fn setup_debug_console_ui(mut commands: Commands, console: Res<DebugConsole>) {
                     height: Val::Percent(100.0),
                     ..default()
                 },
+                Pickable::IGNORE,
                 DebugConsoleText,
             ));
         });
 }
 
 fn update_debug_console_ui(
+    stack: Option<Res<crate::ui::modal::ModalStack>>,
     mut console: ResMut<DebugConsole>,
     mut text_query: Query<&mut Text, With<DebugConsoleText>>,
     mut root_query: Query<&mut Visibility, With<DebugConsoleRoot>>,
 ) {
     if let Ok(mut root_vis) = root_query.single_mut() {
-        *root_vis = if console.ui_enabled {
+        *root_vis = if console.ui_enabled && !stack.is_some_and(|s| s.is_open()) {
             Visibility::Visible
         } else {
             Visibility::Hidden

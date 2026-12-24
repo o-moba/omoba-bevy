@@ -550,6 +550,8 @@ pub(crate) fn reveal_tooltips(
 /// Toast kinds (`toast.md`): accent bar and icon colour.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ToastKind {
+    /// A transient tip belongs to the field. Never cover a modal with it.
+    Coach,
     Info,
     Success,
     Warning,
@@ -559,7 +561,7 @@ pub(crate) enum ToastKind {
 impl ToastKind {
     fn accent(self) -> Color {
         match self {
-            ToastKind::Info => color::STATE_INFO,
+            ToastKind::Info | ToastKind::Coach => color::STATE_INFO,
             ToastKind::Success => color::STATE_SUCCESS,
             ToastKind::Warning => color::STATE_WARNING,
             ToastKind::Danger => color::STATE_DANGER,
@@ -568,7 +570,7 @@ impl ToastKind {
 
     fn icon(self) -> Icon {
         match self {
-            ToastKind::Info => Icon::NavInfo,
+            ToastKind::Info | ToastKind::Coach => Icon::NavInfo,
             ToastKind::Success => Icon::NavCheck,
             ToastKind::Warning => Icon::NavAlertTriangle,
             ToastKind::Danger => Icon::NavWifiOff,
@@ -593,23 +595,36 @@ pub(crate) fn toast_panel(
     text: impl UiLabel,
 ) -> Entity {
     parent
-        .spawn(toast_bundle())
-        .with_children(|toast| toast_content(toast, kind, text))
+        .spawn(toast_bundle(false))
+        .with_children(|toast| toast_content(toast, kind, text, false))
         .id()
 }
 
-fn toast_bundle() -> impl Bundle {
+fn toast_bundle(brief: bool) -> impl Bundle {
     (
         Node {
-            min_width: Val::Px(TOAST_MIN_W),
-            max_width: Val::Px(TOAST_MAX_W),
-            padding: UiRect::new(
-                Val::Px(space::S16 + TOAST_ACCENT),
-                Val::Px(space::S16),
-                Val::Px(space::S12),
-                Val::Px(space::S12),
-            ),
-            column_gap: Val::Px(space::S12),
+            // Keep first-match coaching between the phone menu and skills.
+            min_width: if brief {
+                Val::ZERO
+            } else {
+                Val::Px(TOAST_MIN_W)
+            },
+            max_width: if brief {
+                Val::Percent(46.)
+            } else {
+                Val::Px(TOAST_MAX_W)
+            },
+            padding: if brief {
+                UiRect::axes(Val::Px(space::S12), Val::Px(6.))
+            } else {
+                UiRect::new(
+                    Val::Px(space::S16 + TOAST_ACCENT),
+                    Val::Px(space::S16),
+                    Val::Px(space::S12),
+                    Val::Px(space::S12),
+                )
+            },
+            column_gap: Val::Px(if brief { space::S8 } else { space::S12 }),
             align_items: AlignItems::Center,
             border: UiRect::all(Val::Px(border::HAIRLINE)),
             border_radius: BorderRadius::all(Val::Px(radius::MD)),
@@ -622,7 +637,12 @@ fn toast_bundle() -> impl Bundle {
     )
 }
 
-fn toast_content(toast: &mut ChildSpawnerCommands, kind: ToastKind, text: impl UiLabel) {
+fn toast_content(
+    toast: &mut ChildSpawnerCommands,
+    kind: ToastKind,
+    text: impl UiLabel,
+    brief: bool,
+) {
     toast.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -638,7 +658,11 @@ fn toast_content(toast: &mut ChildSpawnerCommands, kind: ToastKind, text: impl U
     toast.spawn((
         text.into_text(),
         Name::new("UiToastText"),
-        theme::styled_text(TextStyle::keep_case(TextRole::Body)),
+        theme::styled_text(TextStyle::keep_case(if brief {
+            TextRole::Caption
+        } else {
+            TextRole::Body
+        })),
         TextColor(color::TEXT_PRIMARY),
         Node {
             max_width: Val::Px(
@@ -660,11 +684,15 @@ pub(crate) struct ToastRequest {
 #[derive(Component)]
 pub(crate) struct ToastStack;
 #[derive(Component, Default)]
-pub(crate) struct ToastAge(Duration);
+pub(crate) struct ToastAge(Duration, bool);
 
 /// Spawns requested toasts (newest at the bottom, oldest dropped past three)
 /// and runs their slide-in, hold and exit.
 pub(crate) fn run_toasts(
+    social: Option<Res<crate::social::SocialClient>>,
+    modals: Option<Res<crate::ui::ModalStack>>,
+    career: Option<Res<crate::career::CareerClient>>,
+    screen: Option<Res<State<crate::frontend::AppScreen>>>,
     mut commands: Commands,
     time: Res<Time>,
     form: Option<Res<theme::UiForm>>,
@@ -705,10 +733,14 @@ pub(crate) fn run_toasts(
             commands.entity(entity).despawn();
         }
         for request in fresh {
+            let brief = request.kind == ToastKind::Coach && form == Form::Phone;
             commands.entity(stack).with_children(|stack| {
                 stack
-                    .spawn((toast_bundle(), ToastAge::default()))
-                    .with_children(|toast| toast_content(toast, request.kind, request.text));
+                    .spawn((
+                        toast_bundle(brief),
+                        ToastAge(Duration::ZERO, request.kind == ToastKind::Coach),
+                    ))
+                    .with_children(|toast| toast_content(toast, request.kind, request.text, brief));
             });
         }
     }
@@ -716,6 +748,26 @@ pub(crate) fn run_toasts(
     let hold = motion::DURATION_TOAST_HOLD;
     let exit = motion::DURATION_TOAST_OUT;
     for (entity, mut age, mut node, mut visibility) in &mut toasts {
+        if age.1
+            && (career.as_ref().is_some_and(|career| {
+                career
+                    .view
+                    .match_vote
+                    .as_ref()
+                    .is_some_and(|v| v.active.is_some())
+            }) || modals.as_ref().is_some_and(|stack| stack.is_open())
+                || screen
+                    .as_ref()
+                    .is_some_and(|screen| *screen.get() != crate::frontend::AppScreen::InMatch))
+        {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        // Keep the remaining hint time until the player leaves chat.
+        if age.1 && social.as_ref().is_some_and(|s| s.blocks_gameplay()) {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         age.0 += time.delta();
         let offset = if age.0 < enter {
             let t = motion::EASING_ENTER.ease(age.0.as_secs_f32() / enter.as_secs_f32());
@@ -898,6 +950,41 @@ pub(crate) fn add_systems(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn practice_hint_pauses_while_the_player_uses_chat() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<crate::social::SocialClient>()
+            .add_message::<ToastRequest>()
+            .add_systems(Update, run_toasts);
+        app.world_mut().write_message(ToastRequest {
+            kind: ToastKind::Coach,
+            text: "hint".into(),
+        });
+        app.update();
+        let mut hints = app.world_mut().query::<(&ToastAge, &Visibility)>();
+        app.world_mut()
+            .resource_mut::<crate::social::SocialClient>()
+            .chat_open = true;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(12));
+        app.update();
+        let (age, visible) = hints.single(app.world()).unwrap();
+        assert_eq!(age.0, Duration::ZERO);
+        assert_eq!(*visible, Visibility::Hidden);
+        app.world_mut()
+            .resource_mut::<crate::social::SocialClient>()
+            .chat_open = false;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+        let (age, visible) = hints.single(app.world()).unwrap();
+        assert_eq!(age.0, Duration::from_millis(16));
+        assert_eq!(*visible, Visibility::Inherited);
+    }
 
     #[test]
     fn toasts_stack_at_most_three_and_expire() {

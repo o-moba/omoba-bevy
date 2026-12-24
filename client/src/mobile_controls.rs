@@ -33,7 +33,7 @@ pub(crate) enum MobileControlsSet {
 
 /// Conservative logical-pixel safe area until native OS insets are available.
 /// The edge gutter reserves room for camera cutouts and the home indicator.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct MobileSafeInsets {
     pub left: f32,
     pub right: f32,
@@ -1215,7 +1215,7 @@ struct DiscLook {
 fn disc_look(visual: &MobileVisual) -> Option<DiscLook> {
     use crate::ui::tokens::{border, color};
     let utility = |icon| DiscLook {
-        fill: color::EMERALD_800,
+        fill: crate::ui::terrace::INK,
         rim: border::HAIRLINE,
         edge: color::GOLD_600,
         icon: Some(icon),
@@ -1223,7 +1223,7 @@ fn disc_look(visual: &MobileVisual) -> Option<DiscLook> {
     };
     Some(match visual {
         MobileVisual::Attack => DiscLook {
-            fill: color::EMERALD_700,
+            fill: crate::ui::terrace::INK,
             rim: border::FRAME,
             edge: color::GOLD_500,
             icon: Some(Icon::HudAttack),
@@ -1339,27 +1339,13 @@ fn setup_mobile_controls(mut commands: Commands) {
             Name::new(name),
         ));
         match &visual {
-            // hud.md phone `joystick`: base glass + hairline, knob
-            // `color.emerald.600` with a 2 px `color.gold.500` rim.
-            MobileVisual::Joystick => {
-                root.insert((
-                    Node {
-                        border: UiRect::all(Val::Px(border::HAIRLINE)),
-                        ..hidden()
-                    },
-                    BackgroundColor(color::SURFACE_1_OPAQUE.with_alpha(0.12)),
-                    BorderColor::all(color::GOLD_600.with_alpha(0.45)),
-                ));
-            }
-            MobileVisual::Thumb => {
-                root.insert((
-                    Node {
-                        border: UiRect::all(Val::Px(border::FRAME)),
-                        ..hidden()
-                    },
-                    BackgroundColor(color::EMERALD_600.with_alpha(0.45)),
-                    BorderColor::all(color::GOLD_500.with_alpha(0.7)),
-                ));
+            MobileVisual::Joystick | MobileVisual::Thumb => {
+                let file = if matches!(visual, MobileVisual::Joystick) {
+                    "joystick.png"
+                } else {
+                    "thumb.png"
+                };
+                root.insert(crate::ui::terrace::Art::layer(file));
             }
             MobileVisual::AttackVector
             | MobileVisual::AttackThumb
@@ -1409,11 +1395,19 @@ fn setup_mobile_controls(mut commands: Commands) {
                 let Some(look) = disc_look(other) else {
                     continue;
                 };
+                use crate::ui::terrace::{Art, Glyph, MINT};
+                let art = match other {
+                    MobileVisual::Attack => Some(Art::layer("attack.png")),
+                    MobileVisual::Utility(i) => Some(Art::combat(if *i == 0 { 4 } else { 3 })),
+                    MobileVisual::CategoryAttack(i) => Some(Art::combat(*i)),
+                    _ => None,
+                };
                 let attack = matches!(other, MobileVisual::Attack);
                 let category = matches!(other, MobileVisual::CategoryAttack(_));
                 // A 36 px disc cannot fit a translated verb under its icon.
                 // Keep the complete action name available to assistive input.
                 let icon_key = match other {
+                    MobileVisual::Attack => Some("touch.attack"),
                     MobileVisual::Recall => Some("touch.recall"),
                     MobileVisual::Utility(0) => Some("touch.dash"),
                     MobileVisual::Utility(_) => Some("touch.haste"),
@@ -1454,7 +1448,19 @@ fn setup_mobile_controls(mut commands: Commands) {
                         Visibility::Hidden,
                         DiscPart::Sweep,
                     ));
-                    if let Some(icon) = look.icon {
+                    if let Some(art) = art {
+                        disc.spawn((
+                            crate::ui::terrace::fill(),
+                            art,
+                            DiscPart::Icon,
+                            Pickable::IGNORE,
+                        ));
+                    } else if matches!(other, MobileVisual::Recall) {
+                        disc.spawn((
+                            crate::ui::terrace::icon(Glyph::Recall, 23., MINT),
+                            DiscPart::Icon,
+                        ));
+                    } else if let Some(icon) = look.icon {
                         disc.spawn((
                             icon_node(
                                 icon,
@@ -1736,7 +1742,7 @@ fn draw_mobile_controls(
             ),
             MobileVisual::Thumb => (
                 layout.joystick_center + mobile.joystick_thumb_offset(),
-                Vec2::splat(KNOB_RADIUS * 2.0 * layout.joystick_radius / JOYSTICK_RADIUS),
+                Vec2::splat(KNOB_RADIUS * 2.85 * layout.joystick_radius / JOYSTICK_RADIUS),
                 visible && layout.joystick_radius >= CONTROL_HIT_RADIUS,
             ),
             MobileVisual::Attack => {
@@ -1923,7 +1929,7 @@ fn draw_mobile_controls(
                 label = tr(["touch.target.minion", "touch.target.tower"][index]).into();
                 (
                     layout.category_centers[index],
-                    Vec2::splat(CATEGORY_DIAMETER * s),
+                    Vec2::splat((CATEGORY_DIAMETER * s).max(layout.category_radius * 1.84)),
                     visible,
                 )
             }
@@ -2139,8 +2145,8 @@ fn draw_mobile_controls(
                     }
                 }
                 DiscPart::Icon | DiscPart::Label => {
-                    // Icon and label step aside while the sweep shows seconds.
-                    let next = if cooldown_state.is_some() {
+                    // While dead the desaturated plate owns the whole face.
+                    let next = if veiled || cooldown_state.is_some() {
                         Visibility::Hidden
                     } else {
                         Visibility::Inherited

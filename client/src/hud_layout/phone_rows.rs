@@ -102,7 +102,8 @@ pub(crate) fn solve(input: Input) -> Layout {
     let right = input.width - input.safe_right - 10.0;
     let top = input.safe_top.max(4.0);
     let center = (input.safe_left + input.width - input.safe_right) * 0.5;
-    let score = Box2::new(right - 160.0, top, 160.0, 24.0);
+    let score_width = ((right - left) - 500.).clamp(160., 206.);
+    let score = Box2::new(right - score_width, top, score_width, 34.0);
     let ally_width = ALLY_CELL * 4.0 + ALLY_GAP * 3.0;
     let ordinary_allies = Box2::new(left + input.map_side + 6.0, top, ally_width, ALLY_HEIGHT);
     let target_budget =

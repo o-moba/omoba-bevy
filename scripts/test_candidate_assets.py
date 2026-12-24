@@ -23,10 +23,68 @@ from unittest import mock
 import package_native
 import stage_avatars
 
-from validate_candidate_assets import POLICY, ROOT, validate
+from validate_candidate_assets import POLICY, ROOT, embedded_conflicts, glb_json, validate
 
 # The immutable pre-removal commit that still holds the denied files.
 DENIED_FIXTURE_COMMIT = "f2a3359"
+
+
+class Set01CapeTests(unittest.TestCase):
+    """Mutate only the rig metadata, independent of the packaged model hash."""
+
+    def setUp(self):
+        relative = "avatars/set01-warrior.glb"
+        self.model = glb_json(ROOT / "client/assets" / relative)
+        self.approved = json.loads(POLICY.read_text())["approved_actor_models"][relative]
+        self.nodes = self.model["nodes"]
+        self.skin = self.model["skins"][0]
+        self.cape = self.skin["extras"]["omobaCapeV1"]
+        self.bones = self.model["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]
+
+    def errors(self, slug="set01-warrior"):
+        return "\n".join(embedded_conflicts(self.model, self.approved, slug))
+
+    def test_only_warrior_accepts_the_extra_joints(self):
+        self.assertEqual(self.errors(), "")
+        self.assertIn("52 distinct humanoid nodes", self.errors("set01-mage"))
+        self.skin["joints"] = [bone["node"] for bone in self.bones.values()]
+        self.assertIn("cannot declare", self.errors("set01-mage"))
+
+    def test_cape_indices_must_be_distinct_valid_accessories(self):
+        for indices in [None, self.cape[:-1], self.cape[:1] + self.cape[:-1],
+                        self.cape[:-1] + [len(self.nodes)], self.cape[:-1] + [self.bones["head"]["node"]]]:
+            with self.subTest(indices=indices):
+                self.skin["extras"]["omobaCapeV1"] = indices
+                self.assertIn("12 distinct accessory node indices", self.errors())
+
+    def test_skin_must_match_both_maps_exactly(self):
+        joints = self.skin["joints"]
+        for changed in [joints[:-1], joints + joints[:1], joints[:-1] + joints[:1]]:
+            with self.subTest(joints=changed):
+                self.skin["joints"] = changed
+                self.assertIn("exactly 52 humanoid joints and 12 cape joints", self.errors())
+
+    def test_chain_order_and_names_are_fixed(self):
+        self.cape[4], self.cape[8] = self.cape[8], self.cape[4]
+        self.assertIn("Cape.04", self.errors())
+
+    def test_root_must_attach_once_to_upper_chest(self):
+        chest = self.nodes[self.bones["upperChest"]["node"]]
+        chest["children"].remove(self.cape[0])
+        self.assertIn("Cape.00 must attach", self.errors())
+        chest["children"].extend([self.cape[0]] * 2)
+        self.assertIn("Cape.00 must attach", self.errors())
+
+    def test_chains_cannot_branch_or_continue_past_the_tip(self):
+        self.nodes[self.cape[1]]["children"].append(self.cape[3])
+        self.assertIn("Cape.01 must have children", self.errors())
+        self.nodes[self.cape[1]]["children"].pop()
+        self.nodes[self.cape[11]]["children"] = [self.bones["head"]["node"]]
+        self.assertIn("Cape.11 must have children []", self.errors())
+
+    def test_accessory_joints_do_not_allow_embedded_clips(self):
+        self.model["animations"] = [{"name": "cape"}]
+        self.assertIn("no embedded clips", self.errors())
 
 
 class CandidateAssetGateTests(unittest.TestCase):

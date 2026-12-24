@@ -37,6 +37,7 @@ fn requested(
     let supported_harness = [
         "OMOBA_SDK_PACK_QA_OUTPUT",
         "OMOBA_FAIR_PLAY_QA_OUTPUT",
+        "OMOBA_CAREER_QA_OUTPUT",
         "OMOBA_CREATOR_LOOP_QA",
         "OMOBA_RECORD_DIR",
         "OMOBA_OFFLINE_SMOKE_DIR",
@@ -63,9 +64,14 @@ pub(crate) fn configure(app: &mut App, plugins: PluginGroupBuilder) -> PluginGro
     let flag = std::env::var(ENV).ok();
     let mobile = cfg!(any(target_os = "ios", target_os = "android"));
     let frontend_flow_enabled = std::env::var_os("OMOBA_HERO_QA").is_some()
-        || ["OMOBA_FRONTEND_QA_FLOW", "OMOBA_FACE_PICTURE_QA"]
-            .iter()
-            .any(|key| std::env::var(key).as_deref() == Ok("1"));
+        || [
+            "OMOBA_GALLERY_QA",
+            "OMOBA_SHELL_QA",
+            "OMOBA_FRONTEND_QA_FLOW",
+            "OMOBA_FACE_PICTURE_QA",
+        ]
+        .iter()
+        .any(|key| std::env::var(key).as_deref() == Ok("1"));
     let enabled = requested(flag.as_deref(), mobile, frontend_flow_enabled, set)
         .expect("invalid offscreen QA configuration");
     if !enabled {
@@ -172,6 +178,7 @@ mod tests {
         for harness in [
             "OMOBA_SDK_PACK_QA_OUTPUT",
             "OMOBA_FAIR_PLAY_QA_OUTPUT",
+            "OMOBA_CAREER_QA_OUTPUT",
             "OMOBA_CREATOR_LOOP_QA",
             "OMOBA_RECORD_DIR",
             "OMOBA_OFFLINE_SMOKE_DIR",

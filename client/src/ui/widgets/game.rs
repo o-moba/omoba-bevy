@@ -731,8 +731,8 @@ fn fill_ability(
                         border_radius: BorderRadius::all(Val::Px(radius::PILL)),
                         ..default()
                     },
-                    BackgroundColor(color::SURFACE_1_OPAQUE),
-                    BorderColor::all(color::BORDER_SUBTLE),
+                    BackgroundColor(crate::ui::terrace::INK),
+                    BorderColor::all(Color::srgb(0.35, 0.59, 0.7)),
                     Pickable::IGNORE,
                     children![(
                         Text::new(cost.to_string()),
@@ -740,7 +740,7 @@ fn fill_ability(
                             TextStyle::new(TextRole::NumberSm)
                                 .sized(scaled(TextRole::NumberSm.style().size))
                         ),
-                        TextColor(color::BAR_MANA),
+                        TextColor(Color::srgb(0.8, 0.93, 1.)),
                         AbilityCost,
                     )],
                 ))
@@ -2422,11 +2422,11 @@ pub(crate) fn hud_plate(strong: bool) -> impl Bundle {
             ..default()
         },
         BackgroundColor(if strong {
-            theme::perceptual(color::SURFACE_GLASS_STRONG)
+            crate::ui::terrace::INK.with_alpha(0.95)
         } else {
-            theme::perceptual(color::SURFACE_GLASS)
+            crate::ui::terrace::INK.with_alpha(0.86)
         }),
-        BorderColor::all(theme::perceptual(color::BORDER_HAIRLINE)),
+        BorderColor::all(crate::ui::terrace::GOLD.with_alpha(0.62)),
     )
 }
 

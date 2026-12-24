@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>OMOBA · Terrace UI mirror</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="mirror.css" />
+    <link rel="stylesheet" href="art-direction.css" />
+    <link rel="stylesheet" href="palette.css" />
+    <link rel="stylesheet" href="terrace.css" />
+  </head>
+  <body>
+    <main>
+      <header class="mast">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <path
+              d="M20 1 36 12 30 32 20 39 10 32 4 12Z"
+              stroke="currentColor"
+              stroke-width="1.8"
+              fill="none"
+            />
+            <path d="M20 6 26 18 20 31 14 18Z" fill="currentColor" />
+            <path d="m8 14 4 6 5 10-6-4Z M32 14l-4 6-5 10 6-4Z" fill="currentColor" /></svg
+          >OMOBA
+        </div>
+        <span class="edition">Terrace</span>
+        <span class="build">English <i></i> Phone landscape</span>
+        <button id="flow-map" data-do="flowMap">Flow map</button>
+        <button id="browse" data-do="browse"></button>
+      </header>
+      <section class="lab">
+        <div class="toolbar">
+          <nav id="screens" aria-label="Preview screen"></nav>
+          <div class="tools">
+            <button data-do="stageArt" id="stage-art" hidden>Game models</button>
+            <div id="switcher"></div>
+            <button data-do="reset" id="reset"></button>
+            <button data-do="expand" id="expand"></button>
+          </div>
+        </div>
+        <div id="stage">
+          <div id="device">
+            <section lang="en" id="game"></section>
+            <img id="baseline" alt="Reference screenshot" hidden />
+          </div>
+        </div>
+        <div id="compare-controls" hidden>
+          <label
+            >Bevy opacity <input id="blend" type="range" min="0" max="100" step="1" value="50" /></label
+          ><span id="compare-note"></span>
+        </div>
+        <div id="caption"></div>
+      </section>
+      <section class="review">
+        <div class="locator">
+          <div id="mapping"></div>
+          <div class="review-controls">
+            <label class="import"
+              >Load Bevy capture<input type="file" id="capture" accept="image/png,image/jpeg,image/webp"
+            /></label>
+            <button id="clear-capture" data-do="clear" hidden>Remove</button>
+          </div>
+        </div>
+        <div id="source-info"></div>
+        <div id="anchors"></div>
+        <details id="workflow">
+          <summary>Design notes &amp; implementation order</summary>
+          <div id="plan"></div>
+        </details>
+      </section>
+      <dialog id="index">
+        <div class="finder-top">
+          <h2>Screen index</h2>
+          <button data-do="dismiss" aria-label="Close index">×</button>
+        </div>
+        <input
+          type="search"
+          id="query"
+          placeholder="Search screen, ID, node or Rust file"
+          aria-label="Search screens"
+        />
+        <nav id="types" aria-label="Filter by capture status"></nav>
+        <div id="inventory"></div>
+      </dialog>
+      <details class="credits">
+        <summary>Artwork &amp; licences</summary>
+        <p>
+          The terrace, lane and two illustrated poses are art proposals for the HTML preview.
+          The Game models switch shows the poses from the current roster.
+          Character models and portraits © Wotori, OMOBA Set 01, VRM Public License 1.0. Static views
+          use bundled face designs and a pose from the Quaternius motion library (CC0). Included
+          collection thumbnails by Polygonal-Mind, 100Avatars R3 (CC0). Environment, UI and skill art by
+          <a href="https://github.com/o-moba/omoba-bevy">Open Moba contributors</a>,
+          <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Assets resized or framed
+          for this study. Role icons by Delapouite, Lorc, Sbed and Zeromancer from
+          <a href="https://game-icons.net/">game-icons.net</a>
+          (CC BY 3.0, CC0). Cinzel, Inter and Barlow Condensed are distributed under SIL OFL 1.1.
+          <a id="licenses" href="licenses.txt">Full licence notices</a>
+        </p>
+      </details>
+    </main>
+    <script src="catalog.js"></script>
+    <script src="assets.js"></script>
+    <script src="screens.js"></script>
+    <script src="insignia.js"></script>
+    <script src="concept.js"></script>
+    <script src="panels.js"></script>
+    <script src="match.js"></script>
+    <script src="flow-map.js"></script>
+    <script src="mirror.js"></script>
+  </body>
+</html>

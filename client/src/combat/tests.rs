@@ -2461,7 +2461,11 @@ fn actual_cast_and_upgrade_systems_obey_help_pause_and_debug_context() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyU);
-    app.update(); // Automatic first-match help must suppress these same-frame keys.
+    // Opening the full guide still suppresses same-frame skill input.
+    app.world_mut()
+        .resource_mut::<crate::help_overlay::HelpOverlayVisible>()
+        .0 = true;
+    app.update();
     assert_eq!(
         app.world_mut()
             .resource_mut::<Messages<NetworkCommand>>()

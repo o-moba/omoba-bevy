@@ -7,6 +7,7 @@
   "searching.hero": "{hero} · {avatar}",
   "searching.default_avatar": "default avatar",
   "searching.title": "MATCHMAKING",
+  "searching.heading.ready": "Ready check",
   "searching.heading": "Finding a match",
   "searching.match.connecting": "Connecting your profile to matchmaking…",
   "searching.match.capacity": "All arenas are busy. Your place in the queue is reserved.",

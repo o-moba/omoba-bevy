@@ -1347,6 +1347,11 @@ fn text(
     ));
 }
 fn button(parent: &mut ChildSpawnerCommands, title: &str, action: SocialAction, name: &str) {
+    let kind = if matches!(action, SocialAction::Send) {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
+    };
     let compact = matches!(name, "SocialOpenChat" | "SocialOpenWheel");
     parent
         .spawn((
@@ -1368,13 +1373,19 @@ fn button(parent: &mut ChildSpawnerCommands, title: &str, action: SocialAction, 
             },
             BackgroundColor(ui::TILE),
             BorderColor::all(ui::EDGE),
-            ButtonStyle::new(ButtonKind::Secondary),
+            ButtonStyle::new(kind),
             UiAction(action),
             TestId::new(name.to_owned()),
         ))
         .with_children(|p| {
             if !compact {
-                text(p, title, 14.0, ui::IVORY, "SocialButtonText");
+                text(
+                    p,
+                    title,
+                    14.,
+                    ui::button_label_color(kind, false, ui::ButtonState::Idle),
+                    "SocialButtonText",
+                );
                 return;
             }
             p.spawn((
@@ -1504,7 +1515,7 @@ fn render_phone_chat(
                 bottom: Val::Px(0.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.02, 0.02, 0.96)),
+            BackgroundColor(ui::SCRIM),
             ZIndex(150),
             SocialRoot,
             Name::new("SocialChatRoot"),
@@ -1517,11 +1528,14 @@ fn render_phone_chat(
                     top: Val::Px(layout.top),
                     width: Val::Px(layout.width),
                     height: Val::Px(layout.height),
-                    padding: UiRect::all(Val::Px(6.0)),
+                    padding: UiRect::all(Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.)),
+                    border_radius: BorderRadius::all(Val::Px(9.)),
                     overflow: Overflow::clip(),
                     ..column()
                 },
-                BackgroundColor(ui::PANEL),
+                crate::ui::terrace::window_wash(),
+                BorderColor::all(crate::ui::tokens::color::BORDER_HAIRLINE),
                 Name::new("SocialChatPanel"),
             ))
             .with_children(|p| {
@@ -1546,7 +1560,7 @@ fn render_phone_chat(
                             overflow: Overflow::clip(),
                             ..default()
                         },
-                        BackgroundColor(ui::TILE),
+                        BackgroundColor(ui::BACKDROP),
                         UiAction(SocialAction::FocusComposer),
                         TestId::new("SocialPhoneComposer"),
                     ))
@@ -1891,7 +1905,7 @@ fn render(
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.02, 0.02, 0.96)),
+                crate::ui::terrace::window_wash(),
                 ZIndex(150),
                 SocialRoot,
                 Name::new("SocialChatRoot"),

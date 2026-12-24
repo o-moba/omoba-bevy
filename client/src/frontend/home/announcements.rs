@@ -139,8 +139,8 @@ pub(super) fn banner(
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(if phone { 84.0 } else { 162.0 - button }),
-                left: Val::Px(if phone { 63.0 } else { HOME_INSET }),
+                top: Val::Px(84.0),
+                left: Val::Px(HOME_INSET),
                 width: Val::Px(if phone { 252.0 } else { 380.0 }),
                 height: Val::Px(80.0 + button),
                 flex_direction: FlexDirection::Column,
@@ -176,7 +176,7 @@ pub(super) fn banner(
                             ..default()
                         },
                         tr("home.news.dismiss"),
-                        TextStyle::new(TextRole::Button).sized(Metric::new(13.0, 13.0)),
+                        TextStyle::keep_case(TextRole::Label).sized(Metric::new(13.0, 13.0)),
                         ButtonKind::Secondary,
                         None,
                         HomeAction::DismissNews(id),

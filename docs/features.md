@@ -2,6 +2,28 @@
 
 The RU dev client supports UDP 4100 for the lobby and UDP 41100 for its worker on the shared Russian host. See [regional connection checks](progress/2026-11-20-ru-dev-client.md).
 
+## Landscape interface in 0.50.0
+
+The [interactive screen map](../prototypes/ui-mirror/README.md) links the
+English design examples to the Bevy modules. The [acceptance checklist](../prototypes/ui-mirror/TODO.md)
+distinguishes local play, simulated server states and pending device checks.
+
+- Home separates the active mode, Play, the saved hero and appearance.
+  Available modes still depend on connection, party and account state.
+- The labelled roster adapts to the available width. Overview is available
+  when the complete cast fits at the minimum target size. Filtering,
+  inspecting abilities and rotating the model do not save a favorite.
+- Each side of Match Score shows its players, levels, K/D/A and earned gold.
+  Open Info for additional details. The shop keeps the inventory in view.
+- First-match coaching on a phone leaves the battlefield playable. The
+  guide, settings, shop and scoreboard take priority over coaching.
+- Draft keeps lane preference separate from hero choice. During countdown
+  and loading, phones show both teams above the readiness bar. Each name
+  has a loading or ready indicator. Ready checks, votes, rewards, account protection and aura access use authoritative data.
+  The results screen keeps replay and exit outside the scrolling area.
+- Developer tools retain their access checks. The practice menu has a fixed
+  Back button. Combat Test accepts touch scrolling as well as the wheel.
+
 ## First launch and lobby announcements in 0.49.1
 
 If the operating system cannot start the region lookup worker, the first
@@ -452,7 +474,7 @@ other coordinated sets remain planned.
 
 ## First-match guidance and mobile comfort (0.44.0 candidate)
 
-The guide starts with the objective: clear one lane with allied minions, then destroy the enemy main tower. Loading shows five advice cards, navigable with arrows or a single-finger horizontal swipe in the text area. Settings → HUD → Beginner tips remembers whether loading advice and the automatic first-match guide appear; manual Help remains available. Older preferences enable advice by default.
+The guide starts with the objective: clear one lane with allied minions, then destroy the enemy main tower. When space permits, loading shows five advice cards, navigable with arrows or a single-finger horizontal swipe in the text area. Settings → HUD → Beginner tips remembers whether loading advice and the automatic first-match guide appear; manual Help remains available. Older preferences enable advice by default.
 
 Creature health bars are smaller, especially for minions and neutrals. Melee, hit and tower effects use lower audio gains. The mobile profile starts at 0.8 camera zoom; saved zoom choices remain intact. Phone help cards grow to fit their text inside the scrolling guide. See [the integration review](progress/2026-10-09-first-match-merge-review.md).
 

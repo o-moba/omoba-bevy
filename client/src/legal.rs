@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use shared::market::Legal;
 
 use crate::i18n::{Locale, Localized, trf};
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
 use crate::ui::kit_assets::Icon;
 use crate::ui::theme::{self, ButtonKind, TextStyle};
 use crate::ui::tokens::{TextRole, color};
@@ -598,6 +599,7 @@ fn link_button(parent: &mut ChildSpawnerCommands, link: LegalLink, about: bool) 
 /// switch and Continue.
 fn spawn_card(
     mut commands: Commands,
+    roots: ScreenRoots<LegalCardRoot>,
     consent: Res<LegalConsent>,
     platform: Option<Res<crate::ui::UiPlatform>>,
 ) {
@@ -610,31 +612,32 @@ fn spawn_card(
         consent.region.legal
     };
     let form = theme::Form::of(platform.as_deref().is_some_and(|p| p.is_mobile()));
-    commands
-        .spawn((
+    let phone = form == theme::Form::Phone;
+    roots
+        .rebuild(&mut commands, LegalCardRoot, Some(Backdrop::Terrace))
+        .insert((
             full_layer(),
             BackgroundColor(color::BG_BASE),
             GlobalZIndex(ModalId::Legal.layer()),
             ModalRoot(ModalId::Legal),
             bevy::ui::FocusPolicy::Block,
-            LegalCardRoot,
             Name::new("LegalCard"),
         ))
         .with_children(|root| {
             root.spawn((
                 Node {
                     width: Val::Percent(92.0),
-                    max_width: Val::Px(560.0),
+                    max_width: Val::Px(if phone { 664. } else { 560. }),
                     max_height: Val::Percent(92.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(14.0),
-                    padding: UiRect::all(Val::Px(24.0)),
+                    row_gap: Val::Px(if phone { 8. } else { 14. }),
+                    padding: UiRect::all(Val::Px(if phone { 12. } else { 24. })),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(12.0)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(theme::PANEL.with_alpha(1.0)),
+                crate::ui::terrace::window_wash(),
                 BorderColor::all(color::GOLD_700),
                 Name::new("LegalCardPanel"),
             ))
@@ -986,13 +989,6 @@ fn rebuild_region_card(world: &mut World) {
     if !world.resource::<LegalConsent>().redraw {
         return;
     }
-    let roots: Vec<_> = world
-        .query_filtered::<Entity, With<LegalCardRoot>>()
-        .iter(world)
-        .collect();
-    for entity in roots {
-        world.despawn(entity);
-    }
     world.resource_mut::<LegalConsent>().redraw = false;
     use bevy::ecs::system::RunSystemOnce;
     world
@@ -1235,6 +1231,7 @@ mod tests {
         assert!(!app.world().contains_resource::<RegionSuggestion>());
         assert!(app.world().resource::<LegalConsent>().lookup_failed);
         assert!(continue_disabled(&mut app));
+        let backdrop = crate::ui::backdrop::single_layer(&mut app);
         harness::press(app.world_mut(), "RegionRetry");
         app.update();
         assert!(!app.world().resource::<LegalConsent>().lookup_failed);
@@ -1252,6 +1249,7 @@ mod tests {
         assert_eq!(consent.region.id, "ru");
         assert!(!consent.accepted());
         assert!(continue_disabled(&mut app));
+        assert_eq!(crate::ui::backdrop::single_layer(&mut app), backdrop);
     }
 
     #[test]

@@ -24,7 +24,7 @@ struct BattlefieldMist;
 fn opacity(uv: Vec2) -> f32 {
     let p = (uv - Vec2::splat(0.5)) * 2.0;
     let radius = (p * Vec2::new(0.92, 1.1)).length();
-    let t = ((radius - 0.64) / 0.78).clamp(0.0, 1.0);
+    let t = ((radius - 0.58) / 0.72).clamp(0.0, 1.0);
     0.48 * t * t * (3.0 - 2.0 * t)
 }
 fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -33,7 +33,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     for y in 0..SIDE {
         for x in 0..SIDE {
             let uv = (Vec2::new(x as f32, y as f32) + Vec2::splat(0.5)) / SIDE as f32;
-            data.extend_from_slice(&[9, 25, 32, (opacity(uv) * 255.0).round() as u8]);
+            data.extend_from_slice(&[4, 20, 39, (opacity(uv) * 255.0).round() as u8]);
         }
     }
     let texture = images.add(Image::new(
@@ -84,7 +84,7 @@ fn sync_visibility(
         let opacity = if layout.is_some_and(|map| map.is_aram()) {
             0.55
         } else {
-            0.70
+            0.9
         };
         Color::srgba(1.0, 1.0, 1.0, opacity)
     } else {
@@ -150,7 +150,7 @@ mod tests {
             (
                 MapLayout::default(),
                 PlayerVisualMode::Models3d,
-                Color::srgba(1.0, 1.0, 1.0, 0.70),
+                Color::srgba(1.0, 1.0, 1.0, 0.9),
             ),
             (
                 MapLayout::aram(),

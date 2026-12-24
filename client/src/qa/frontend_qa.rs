@@ -23,6 +23,7 @@ use crate::frontend::{AppScreen, ScreenDriverPaused, preview::AvatarPreview};
 
 mod avatar;
 mod face;
+mod gallery;
 mod hero;
 mod party;
 
@@ -70,6 +71,10 @@ impl Plugin for FrontendQaPlugin {
         else {
             return;
         };
+        if std::env::var("OMOBA_GALLERY_QA").as_deref() == Ok("1") {
+            gallery::register(app, directory);
+            return;
+        }
         if std::env::var_os("OMOBA_HERO_QA").is_some() {
             hero::register(app, directory);
             return;
@@ -260,10 +265,15 @@ fn result_fixture_label(mut commands: Commands) {
 }
 
 fn seed_ready_fixture(
+    mut commands: Commands,
+    mut session: ResMut<crate::net::ClientSession>,
     mut matchmaking: ResMut<crate::match_service::MatchServiceClient>,
     mut career: ResMut<crate::career::CareerClient>,
 ) {
     if std::env::var("OMOBA_READY_CHECK_QA").as_deref() == Ok("1") {
+        // The disconnected status must win in the real UI. Like the fair-play
+        // fixtures, detach the transport for this presentation-only sample.
+        session.hold_presentation_fixture(&mut commands);
         career.view.storage_enabled = true;
         career.view.error = None;
         career.view.error_code = None;
@@ -445,6 +455,7 @@ fn fail(qa: &mut FrontendQa, reason: &str, exit: &mut MessageWriter<AppExit>) {
 }
 
 fn observe(
+    surface: Option<Res<crate::qa::offscreen::Surface>>,
     mut commands: Commands,
     mut qa: ResMut<FrontendQa>,
     screen: Res<State<AppScreen>>,
@@ -514,7 +525,7 @@ fn observe(
                 "status": "passed",
                 "scenario": "frontend-shell",
                 "version": env!("CARGO_PKG_VERSION"),
-                "method": "real Bevy primary_window ScreenshotCaptured + save_to_disk",
+                "method": "Bevy ScreenshotCaptured + save_to_disk",
                 "live_match_evidence": false,
                 "manual_input_verified": false,
                 "captures": qa.captures,
@@ -600,7 +611,7 @@ fn observe(
             || name.as_str().starts_with("Server")
             || name.as_str().starts_with("Connection")
             || name.as_str().starts_with("Help")
-            || name.as_str() == "PhoneMenuBar"
+            || matches!(name.as_str(), "PhoneHelpButton" | "PhoneMenuButton")
             || name.as_str().starts_with("HeroSelect")
             || matches!(name.as_str(), "FindMatchButton")
             || name.as_str().starts_with("PauseMenu")
@@ -616,24 +627,10 @@ fn observe(
         }
     }
     let required: &[&str] = match qa.stage {
-        0 if mobile.enabled
-            && viewport.y < 600.0
-            && std::env::var("OMOBA_PUBLIC_MVP_QA").as_deref() == Ok("1") =>
-        {
-            &[
-                "HomePlay",
-                "HomeAccount",
-                "HomeCollection",
-                "HomeHistory",
-                "HomeParty",
-                "HomeRanked",
-                "HomeBotPractice",
-                "HomeRatingProfile",
-                "HomeRating",
-            ]
-        }
         0 if mobile.enabled && viewport.y < 600.0 => &[
             "HomePlay",
+            "HomeModePicker",
+            "HomeFavorite",
             "HomeAccount",
             "HomeCollection",
             "HomeHistory",
@@ -641,18 +638,10 @@ fn observe(
             "HomeRatingProfile",
             "HomeRating",
         ],
-        0 if std::env::var("OMOBA_PUBLIC_MVP_QA").as_deref() == Ok("1") => &[
-            "HomePlay",
-            "HomeRanked",
-            "HomeBotPractice",
-            "HomeCustomizeCard",
-            "HomeAccount",
-            "HomeCollection",
-            "HomeHistory",
-            "HomeParty",
-        ],
         0 => &[
             "HomePlay",
+            "HomeModePicker",
+            "HomeFavorite",
             "HomeCustomizeCard",
             "HomeAccount",
             "HomeCollection",
@@ -720,6 +709,14 @@ fn observe(
         13 => &["LobbyBack"],
         _ => &[],
     };
+    let mut required = required.to_vec();
+    if matches!(qa.stage, 0 | 12) {
+        required.extend(if mobile.enabled {
+            ["PhoneHelpButton", "PhoneMenuButton"]
+        } else {
+            ["HomeHelp", "HomeSettings"]
+        });
+    }
     let controls_fit = required.iter().all(|required| {
         nodes_json.iter().any(|record| {
             record["name"] == *required
@@ -775,8 +772,9 @@ fn observe(
             .is_some_and(|help_z| {
                 nodes_json
                     .iter()
-                    .filter(|node| node["name"] == "HomeScreen" || node["name"] == "PhoneMenuBar")
-                    .all(|node| node["z_index"].as_i64().is_some_and(|z| help_z > z))
+                    .find(|node| node["name"] == "HomeScreen")
+                    .and_then(|node| node["z_index"].as_i64())
+                    .is_some_and(|home_z| help_z > home_z)
             });
     let record = serde_json::json!({
         "file": VIEWS[qa.stage].0,
@@ -820,7 +818,10 @@ fn observe(
     }
     let stage = qa.stage;
     commands
-        .spawn((Screenshot::primary_window(), Shot(stage)))
+        .spawn((
+            crate::qa::offscreen::screenshot(surface.as_deref().map(|s| &s.image)),
+            Shot(stage),
+        ))
         .observe(save_to_disk(qa.directory.join(VIEWS[stage].0)))
         .observe(readback);
     qa.in_flight = true;

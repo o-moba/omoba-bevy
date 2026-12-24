@@ -333,7 +333,7 @@ mod tests {
     struct PipelineTrace(Vec<String>);
 
     #[test]
-    fn production_pipeline_applies_snapshot_before_autohelp_and_sends_current_frame_input() {
+    fn production_pipeline_applies_snapshot_before_coaching_and_sends_current_frame_input() {
         use crate::net::{ClientNetPipeline, NetworkCommand, TargetId, TargetKind};
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
@@ -381,7 +381,7 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().resource::<PipelineTrace>().0,
-            ["snapshot", "blocked", "send:0"]
+            ["snapshot", "gameplay", "send:1"]
         );
         app.world_mut().resource_mut::<PipelineTrace>().0.clear();
         app.world_mut()
@@ -390,7 +390,7 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().resource::<PipelineTrace>().0,
-            ["snapshot", "gameplay", "send:1"]
+            ["snapshot", "blocked", "send:0"]
         );
     }
     #[test]

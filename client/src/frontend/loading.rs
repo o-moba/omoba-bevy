@@ -40,7 +40,8 @@ use crate::{
     team::{AvatarThumbnails, CharacterChoice},
     ui::{
         Activated, FocusEntry, ScrollArea, TestId, UiActionAppExt,
-        kit_assets::{Background, CoverImage, Frame, Icon, KitImage},
+        backdrop::{Backdrop, ScreenRoots},
+        kit_assets::{Background, Frame, Icon, KitImage},
         theme::{self, ButtonKind, Form, TextStyle},
         tokens::{TextRole, color, radius, size, space},
         widgets::{
@@ -88,8 +89,15 @@ impl Plugin for LoadingScreenPlugin {
                 (render_loading, sync_loading)
                     .chain()
                     .in_set(DraftSet::Draw)
+                    .after(super::FrontendSet)
                     .before(crate::ui::UiSet::Paint)
-                    .run_if(in_state(AppScreen::Loading)),
+                    .run_if(in_state(AppScreen::Loading))
+                    // The first running snapshot drops the roster. Keep the
+                    // last painted teams until the scheduled match takes over,
+                    // or the connecting shell flashes on screen for one frame.
+                    .run_if(|next: Res<NextState<AppScreen>>| {
+                        !matches!(*next, NextState::Pending(AppScreen::InMatch))
+                    }),
             );
     }
 }
@@ -604,6 +612,7 @@ fn shell_status(
 /// Parts of the screen the per-frame sync writes.
 #[derive(Component, Clone, Copy)]
 struct LoadingParts {
+    phone_roster: bool,
     ring: Option<Entity>,
     headline: Option<Entity>,
     headline_icon: Option<Entity>,
@@ -626,12 +635,13 @@ enum LoadingAction {
 /// The phone header countdown ring sits `safe left + 432` (after the title
 /// box shortened to 400).
 const PHONE_RING_X: f32 = 432.0;
+const PHONE_HEADER_H: f32 = 50.;
 
 fn render_loading(
     mut commands: Commands,
     game: Res<GameStateSnapshot>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    roots: Query<Entity, With<LoadingRoot>>,
+    roots: ScreenRoots<LoadingRoot>,
     mut thumbnails: ResMut<AvatarThumbnails>,
     assets: Res<AssetServer>,
     scroll: Res<DraftScrollMemory>,
@@ -660,9 +670,13 @@ fn render_loading(
         draft::stage::sync_members(stage, prematch, game.your_id);
     }
     let phase = game.prematch.as_ref().map(|p| p.phase);
-    let roster_key = game.prematch.as_ref().map(|p| (&p.players, &p.error));
+    let safe = mobile.as_deref().map(|m| m.safe);
+    let roster_key = game
+        .prematch
+        .as_ref()
+        .map(|p| (game.your_id, &p.players, &p.error));
     let key = format!(
-        "{phase:?}:{}:{}:{}:{}:{form:?}:{}:{}:{badge:?}",
+        "{phase:?}:{}:{}:{}:{}:{form:?}:{}:{}:{badge:?}:{safe:?}",
         serde_json::to_string(&roster_key).unwrap_or_default(),
         window.width(),
         window.height(),
@@ -674,9 +688,6 @@ fn render_loading(
         return;
     }
     *last = key;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
     for entry in crate::passport::avatar_catalogue().entries {
         if let Some(path) = crate::passport::thumbnail_asset_path(&entry.avatar) {
             thumbnails
@@ -684,15 +695,15 @@ fn render_loading(
                 .insert(entry.avatar.slug.clone(), assets.load(path));
         }
     }
-    let safe = mobile.as_deref().map(|mobile| mobile.safe);
     let tip_index = latch.as_ref().map_or(0, |latch| latch.tip);
     // Reserve the short viewport for the full roster and connection status.
     let show_tips = tips.as_ref().is_none_or(|tips| tips.enabled)
         && !(window.height() < 500.0 && game.prematch.is_some());
     let countdown = phase == Some(PrematchPhase::Countdown);
     let mut parts = None;
-    commands
-        .spawn((
+    roots
+        .rebuild(&mut commands, LoadingRoot, Some(Backdrop::Loading))
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -704,23 +715,9 @@ fn render_loading(
             BackgroundColor(color::SURFACE_0),
             ZIndex(theme::SCREEN_Z),
             DespawnOnExit(AppScreen::Loading),
-            LoadingRoot,
             Name::new("LoadingScreen"),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    right: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    ..default()
-                },
-                KitImage::background(Background::MenuArena),
-                CoverImage { anchor_y: 0.5 },
-                Pickable::IGNORE,
-            ));
             let shell = Shell::of(form, safe);
             if form == Form::Desktop {
                 root.spawn(surfaces::ornament_frame());
@@ -730,43 +727,66 @@ fn render_loading(
             if countdown {
                 ring = Some(spawn_countdown_ring(root, &shell));
             }
-            let body = match &game.prematch {
-                Some(prematch) => {
-                    spawn_roster(
-                        root,
-                        &shell,
-                        prematch,
-                        game.your_id,
-                        &thumbnails,
-                        &assets,
-                        &scroll,
-                        party_stage.as_deref(),
-                        Vec2::new(window.width(), window.height()),
-                        show_tips,
-                    );
-                    ShellParts::default()
-                }
-                None => spawn_connecting_body(root, &shell, show_tips),
+            let phone_roster = form == Form::Phone && game.prematch.is_some();
+            let mut content = |root: &mut ChildSpawnerCommands| {
+                let body = match &game.prematch {
+                    Some(prematch) => {
+                        spawn_roster(
+                            root,
+                            &shell,
+                            prematch,
+                            game.your_id,
+                            &thumbnails,
+                            &assets,
+                            &scroll,
+                            party_stage.as_deref(),
+                            Vec2::new(window.width(), window.height()),
+                            show_tips,
+                        );
+                        ShellParts::default()
+                    }
+                    None => spawn_connecting_body(root, &shell, show_tips),
+                };
+                let footer = spawn_footer(
+                    root,
+                    &shell,
+                    tip_index,
+                    show_tips,
+                    window.width(),
+                    badge.as_deref(),
+                    phone_roster,
+                );
+                parts = Some(LoadingParts {
+                    phone_roster,
+                    ring: ring.or(body.ring),
+                    headline: body.headline,
+                    headline_icon: body.headline_icon,
+                    detail: body.detail,
+                    detail_icon: body.detail_icon,
+                    retry: body.retry,
+                    stage: footer.0,
+                    assets: footer.1,
+                    assets_icon: footer.2,
+                });
             };
-            let footer = spawn_footer(
-                root,
-                &shell,
-                tip_index,
-                show_tips,
-                window.width(),
-                badge.as_deref(),
-            );
-            parts = Some(LoadingParts {
-                ring: ring.or(body.ring),
-                headline: body.headline,
-                headline_icon: body.headline_icon,
-                detail: body.detail,
-                detail_icon: body.detail_icon,
-                retry: body.retry,
-                stage: footer.0,
-                assets: footer.1,
-                assets_icon: footer.2,
-            });
+            if phone_roster {
+                // The ready line and queue badge can wrap when the server
+                // changes phase. Reserve their measured height before sizing
+                // either team column, including on the transition frame.
+                root.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(8.),
+                    ..absolute(
+                        Val::Px(shell.left),
+                        Val::Px(shell.right),
+                        Val::Px(shell.top + PHONE_HEADER_H),
+                        Val::Px(shell.bottom),
+                    )
+                })
+                .with_children(content);
+            } else {
+                content(root);
+            }
         })
         .insert(parts.expect("loading layout spawned"));
 }
@@ -933,7 +953,7 @@ fn spawn_cancel(parent: &mut ChildSpawnerCommands, form: Form) {
             ..button_node(ButtonSize::Regular, ButtonKind::Secondary, form)
         },
         tr("common.cancel"),
-        TextStyle::new(TextRole::Button),
+        TextStyle::keep_case(TextRole::Label),
         ButtonKind::Secondary,
         None,
         LoadingAction::Cancel,
@@ -996,8 +1016,18 @@ fn spawn_countdown_ring(root: &mut ChildSpawnerCommands, shell: &Shell) -> Entit
     ring
 }
 
-/// The 5v5 roster body (loading-teams.md is P1: the rows stay as they were,
-/// inside the new shell; the countdown ring keeps the right gutter free).
+// Both teams get the same height budget. Reserve one heading including
+// its gap, plus the gaps between rows. Flex layout handles pixel rounding.
+fn phone_row_size(available: f32, players: usize) -> draft::LoadingRow {
+    let gaps = 2. * players.saturating_sub(1) as f32;
+    if available - 20. - gaps >= 34. * players as f32 {
+        draft::LoadingRow::Phone
+    } else {
+        draft::LoadingRow::Short
+    }
+}
+
+/// Two readable columns on phones. The desktop stage leaves space for the timer.
 #[allow(clippy::too_many_arguments)]
 fn spawn_roster(
     root: &mut ChildSpawnerCommands,
@@ -1015,15 +1045,17 @@ fn spawn_roster(
     let (left, right, top) = if shell.desktop() {
         (shell.left, 188.0, 104.0)
     } else {
-        (shell.left, shell.right, shell.top + 50.0)
+        (shell.left, shell.right, shell.top + PHONE_HEADER_H)
     };
+    // The phone estimate chooses typography. The flex column above reserves
+    // the actual footer height, and a scroll fallback protects small windows.
     let bottom = shell.bottom
         + if show_tips {
-            112.0
+            112.
         } else if compact {
-            52.0
+            40.
         } else {
-            44.0
+            44.
         };
     let available = viewport.x - left - right;
     let opponents_width = if compact { 208.0 } else { 250.0 };
@@ -1034,10 +1066,20 @@ fn spawn_roster(
         .iter()
         .find(|p| p.player_id == your_id)
         .map(|p| p.team);
+    let position = if compact {
+        Node {
+            flex_grow: 1.,
+            flex_basis: Val::ZERO,
+            min_height: Val::ZERO,
+            ..default()
+        }
+    } else {
+        absolute(Val::Px(left), Val::Px(right), Val::Px(top), Val::Px(bottom))
+    };
     root.spawn((
         Node {
             column_gap: Val::Px(12.0),
-            ..absolute(Val::Px(left), Val::Px(right), Val::Px(top), Val::Px(bottom))
+            ..position
         },
         Name::new("LoadingRoster"),
     ))
@@ -1085,9 +1127,10 @@ fn spawn_roster(
                             }),
                         ))
                         .with_children(|rows| {
+                            let row_size = phone_row_size(viewport.y - top - bottom, players.len());
                             for player in players {
                                 draft::roster_row(
-                                    rows, player, your_id, thumbnails, assets, true, true,
+                                    rows, player, your_id, thumbnails, assets, row_size,
                                 );
                             }
                         });
@@ -1138,7 +1181,12 @@ fn spawn_roster(
                     .with_children(|rows| {
                         for player in prematch.players.iter().filter(|p| Some(p.team) != own_team) {
                             draft::roster_row(
-                                rows, player, your_id, thumbnails, assets, true, compact,
+                                rows,
+                                player,
+                                your_id,
+                                thumbnails,
+                                assets,
+                                draft::LoadingRow::Desktop,
                             );
                         }
                     });
@@ -1184,6 +1232,12 @@ fn spawn_connecting_body(
     };
     let mut body = root.spawn((
         Node {
+            margin: UiRect::horizontal(Val::Auto),
+            max_width: Val::Percent(92.),
+            width: Val::Px(width + 36.),
+            padding: UiRect::axes(Val::Px(12.), Val::Px(4.)),
+            border_radius: BorderRadius::all(Val::Px(10.)),
+            border: UiRect::all(Val::Px(1.)),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: if desktop {
@@ -1198,21 +1252,21 @@ fn spawn_connecting_body(
             },
             ..absolute(Val::Px(0.0), Val::Px(0.0), Val::Px(top), Val::Px(bottom))
         },
+        crate::ui::terrace::window_wash(),
+        BorderColor::all(color::BORDER_HAIRLINE),
         Name::new("LoadingBody"),
     ));
     if !desktop {
         body.insert(ScrollArea::phone_panel());
     }
     body.with_children(|block| {
-        parts.ring = Some(status_ring(
-            block,
-            RingMode::Indeterminate,
-            if desktop {
-                RingSize::Medium
-            } else {
-                RingSize::Small
-            },
-        ));
+        if desktop {
+            parts.ring = Some(status_ring(
+                block,
+                RingMode::Indeterminate,
+                RingSize::Medium,
+            ));
+        }
         let line = |gap: f32, height: f32| Node {
             width: Val::Px(width),
             max_width: Val::Percent(100.0),
@@ -1226,12 +1280,16 @@ fn spawn_connecting_body(
         block
             .spawn((
                 line(
-                    if desktop { space::S16 } else { space::S8 },
-                    if desktop { 28.0 } else { 24.0 },
+                    if desktop { space::S16 } else { 0. },
+                    if desktop { 28.0 } else { 44.0 },
                 ),
                 Name::new("LoadingHeadline"),
             ))
             .with_children(|row| {
+                // Leave one full tap target for Retry above the phone tip footer.
+                if !desktop {
+                    parts.ring = Some(status_ring(row, RingMode::Indeterminate, RingSize::Small));
+                }
                 parts.headline_icon = Some(
                     row.spawn((
                         icon_node(Icon::NavWifiOff, size::ICON_MD, color::STATE_WARNING),
@@ -1255,7 +1313,7 @@ fn spawn_connecting_body(
                     align_items: AlignItems::FlexStart,
                     ..line(
                         if desktop { space::S16 } else { 6.0 },
-                        if desktop { 36.0 } else { 34.0 },
+                        if desktop { 36.0 } else { 28.0 },
                     )
                 },
                 Name::new("LoadingDetail"),
@@ -1295,7 +1353,7 @@ fn spawn_connecting_body(
                         ..button_node(ButtonSize::Regular, ButtonKind::Secondary, shell.form)
                     },
                     tr("net.retry"),
-                    TextStyle::new(TextRole::Button),
+                    TextStyle::keep_case(TextRole::Label),
                     ButtonKind::Secondary,
                     Some(Icon::NavRefreshCw),
                     LoadingAction::Retry,
@@ -1390,8 +1448,14 @@ fn spawn_footer(
     show_tips: bool,
     viewport_width: f32,
     badge: Option<&str>,
+    phone_roster: bool,
 ) -> (Entity, Entity, Entity) {
-    let position = if shell.desktop() {
+    let position = if phone_roster {
+        Node {
+            flex_shrink: 0.,
+            ..default()
+        }
+    } else if shell.desktop() {
         let width = (viewport_width - shell.left - shell.right).clamp(0.0, 904.0);
         Node {
             width: Val::Px(width),
@@ -1629,7 +1693,12 @@ fn sync_loading(
                 .map(|p| p.nickname.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            let count = if prematch.phase == PrematchPhase::Loading && !missing.is_empty() {
+            // On phones each name already has a live LOADING/READY indicator.
+            // Duplicating up to ten names here would crowd out those very rows.
+            let count = if !parts.phone_roster
+                && prematch.phase == PrematchPhase::Loading
+                && !missing.is_empty()
+            {
                 format!(
                     "{count}\n{}",
                     trf("loading.waiting_players", &[("names", &missing)])
@@ -1718,6 +1787,30 @@ fn sync_loading(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_loading_tips_keeps_the_plate_and_haze() {
+        use crate::ui::backdrop::single_layer;
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<GameStateSnapshot>()
+        .init_resource::<AvatarThumbnails>()
+        .init_resource::<DraftScrollMemory>()
+        .init_resource::<LoadingLatch>()
+        .add_systems(Update, render_loading);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.update();
+        let plate = single_layer(&mut app);
+        let haze = app.world().get::<Children>(plate).unwrap()[0];
+        app.world_mut().resource_mut::<LoadingLatch>().tip = 1;
+        app.update();
+        assert_eq!(single_layer(&mut app), plate);
+        assert_eq!(app.world().get::<Children>(plate).unwrap()[0], haze);
+    }
+
     #[test]
     fn swipes_only_advance_inside_the_advice_area_and_honor_cancel() {
         let mut app = App::new();
@@ -1841,7 +1934,15 @@ mod tests {
             .add_ui_action::<LoadingAction>()
             .add_systems(Update, loading_actions.after(crate::ui::UiSet::Dispatch));
         harness::spawn_ui(app.world_mut(), |root| {
-            spawn_footer(root, &Shell::of(Form::Phone, None), 0, true, 844.0, None);
+            spawn_footer(
+                root,
+                &Shell::of(Form::Phone, None),
+                0,
+                true,
+                844.0,
+                None,
+                false,
+            );
         });
         app.update();
         harness::press(app.world_mut(), "LoadingTipPrevious");
@@ -1854,7 +1955,15 @@ mod tests {
         assert_eq!(app.world().resource::<LoadingLatch>().tip, 0);
         let mut hidden = harness::kit_app();
         harness::spawn_ui(hidden.world_mut(), |root| {
-            spawn_footer(root, &Shell::of(Form::Phone, None), 0, false, 844.0, None);
+            spawn_footer(
+                root,
+                &Shell::of(Form::Phone, None),
+                0,
+                false,
+                844.0,
+                None,
+                false,
+            );
         });
         assert!(harness::find(hidden.world_mut(), "LoadingTipNext").is_none());
         assert!(harness::find(hidden.world_mut(), "LoadingTipText").is_none());
@@ -1881,6 +1990,7 @@ mod tests {
                 false,
                 844.0,
                 Some("Ranked · Rated"),
+                false,
             );
         });
         assert_eq!(badge(&mut public).as_deref(), Some("Ranked · Rated"));
@@ -1938,6 +2048,7 @@ mod tests {
                     true,
                     size.x as f32,
                     Some("Casual PvP · Unrated"),
+                    false,
                 );
             });
         app.finish();
@@ -2064,6 +2175,15 @@ mod tests {
             slow.detail.unwrap().text,
             "This is taking longer than usual. Cancel to return to the menu."
         );
+    }
+
+    #[test]
+    fn loading_rows_use_the_safe_height_of_each_team_column() {
+        use draft::LoadingRow;
+        // 360 high, 24 top inset and header, 36 bottom inset and status.
+        assert_eq!(phone_row_size(360. - 74. - 76., 5), LoadingRow::Phone);
+        assert_eq!(phone_row_size(320. - 74. - 76., 5), LoadingRow::Short);
+        assert_eq!(phone_row_size(320. - 74. - 76., 3), LoadingRow::Phone);
     }
 
     #[test]

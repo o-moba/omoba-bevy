@@ -182,7 +182,12 @@ struct LivingTint(Color);
 struct LivingLayerImage;
 
 #[derive(Component, Default)]
-struct LivingFade(f32);
+struct LivingFade {
+    progress: f32,
+    // Removing the painted foreground exposes a much brighter plate. Drop
+    // expensive effects immediately, but change the painting only on entry.
+    low_end_at_entry: Option<bool>,
+}
 
 /// Session fallback. Once tripped it stays low-end until the client exits.
 #[derive(Resource, Debug)]
@@ -638,8 +643,14 @@ fn animate_living_backgrounds(
     let fade_duration = motion::DURATION_SCREEN_FADE.as_secs_f32().max(f32::EPSILON);
     let mut root_state = Vec::new();
     for (entity, root, mut fade) in &mut roots {
-        fade.0 = (fade.0 + transition_delta / fade_duration).min(1.0);
-        root_state.push((entity, root.scene, motion::EASING_STANDARD.ease(fade.0)));
+        fade.progress = (fade.progress + transition_delta / fade_duration).min(1.0);
+        let low_end = *fade.low_end_at_entry.get_or_insert(quality.low_end);
+        root_state.push((
+            entity,
+            root.scene,
+            motion::EASING_STANDARD.ease(fade.progress),
+            low_end,
+        ));
     }
     if root_state.is_empty() {
         return;
@@ -659,9 +670,13 @@ fn animate_living_backgrounds(
                     .sin(),
         );
         let position = if platform.is_mobile() {
-            touches
-                .as_ref()
-                .and_then(|touches| touches.iter().next().map(|touch| touch.position()))
+            // A tap should only activate the control. Keep parallax for drags.
+            touches.as_ref().and_then(|touches| {
+                touches
+                    .iter()
+                    .find(|touch| touch.distance().length() > super::gesture::TAP_SLOP)
+                    .map(|touch| touch.position())
+            })
         } else {
             window.cursor_position()
         };
@@ -680,13 +695,17 @@ fn animate_living_backgrounds(
 
     let viewport = Vec2::new(window.width(), window.height());
     for (owner, visual, base, mut image, mut transform, mut visibility) in &mut visuals {
-        let Some((_, scene, fade)) = root_state.iter().find(|(entity, _, _)| *entity == owner.0)
+        let Some((_, scene, fade, low_end_at_entry)) =
+            root_state.iter().find(|(entity, ..)| *entity == owner.0)
         else {
             continue;
         };
-        let detailed = !visual_is_shown(visual, false, true);
-        let shown =
-            visual_is_shown(visual, settings.reduce, false) && (!detailed || clock.detail > 0.005);
+        let low_end = if matches!(visual, LivingVisual::Foreground) {
+            *low_end_at_entry
+        } else {
+            clock.detail <= 0.005
+        };
+        let shown = visual_is_shown(visual, settings.reduce, low_end);
         *visibility = if shown {
             Visibility::Inherited
         } else {
@@ -697,7 +716,7 @@ fn animate_living_backgrounds(
         }
 
         let mut alpha_factor = *fade;
-        if detailed {
+        if is_effect(visual) {
             alpha_factor *= clock.detail;
         }
         let t = clock.elapsed;
@@ -783,22 +802,22 @@ fn animate_living_backgrounds(
     }
 }
 
-fn visual_is_shown(visual: &LivingVisual, reduce_motion: bool, low_end: bool) -> bool {
-    let effect = matches!(
+fn is_effect(visual: &LivingVisual) -> bool {
+    matches!(
         visual,
         LivingVisual::Ray { .. }
             | LivingVisual::Fog { .. }
             | LivingVisual::Rune
             | LivingVisual::Mote(_)
             | LivingVisual::Flake(_)
-    );
-    let foreground = matches!(visual, LivingVisual::Foreground);
-    if low_end {
-        !foreground && !effect
-    } else if reduce_motion {
-        !effect
-    } else {
-        true
+    )
+}
+
+fn visual_is_shown(visual: &LivingVisual, reduce_motion: bool, low_end: bool) -> bool {
+    match visual {
+        LivingVisual::Foreground => !low_end,
+        _ if is_effect(visual) => !reduce_motion && !low_end,
+        _ => true,
     }
 }
 
@@ -905,7 +924,10 @@ mod tests {
             app.update();
         }
 
-        assert_eq!(app.world().get::<LivingFade>(backdrop).unwrap().0, 1.0);
+        assert_eq!(
+            app.world().get::<LivingFade>(backdrop).unwrap().progress,
+            1.0
+        );
         assert_eq!(
             app.world().get::<KitImage>(plate).unwrap().tint.alpha(),
             1.0
@@ -942,6 +964,97 @@ mod tests {
             assert!((-1.0..=0.0).contains(&flake.base.y));
             assert!((0.08..=0.16).contains(&flake.speed));
         }
+    }
+
+    fn phone_scene() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(super::super::UiPlatform(crate::platform::UiProfile::Mobile))
+            .add_plugins((bevy::input::InputPlugin, LivingBackgroundPlugin));
+        app.world_mut().resource_mut::<LivingQuality>().low_end = false;
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: true,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        super::super::test_id::harness::spawn_ui(app.world_mut(), |p| {
+            spawn(p, LivingScene::Arena, LivingBands::default(), Form::Phone);
+        });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(20));
+        (app, window)
+    }
+
+    #[test]
+    fn taps_do_not_nudge_the_scene_but_drags_still_move_it() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+        let (mut idle, _) = phone_scene();
+        let (mut touch, window) = phone_scene();
+        for (phase, x, moves) in [
+            (TouchPhase::Started, 20., false),
+            (TouchPhase::Moved, 26., false),
+            (TouchPhase::Moved, 80., true),
+        ] {
+            touch.world_mut().write_message(TouchInput {
+                phase,
+                window,
+                id: 1,
+                force: None,
+                position: Vec2::new(x, 40.),
+            });
+            idle.update();
+            touch.update();
+            let drift = |app: &App| app.world().resource::<LivingClock>().drift;
+            assert_eq!(drift(&idle) != drift(&touch), moves);
+        }
+    }
+
+    #[test]
+    fn performance_fallback_fades_effects_but_keeps_the_open_painting() {
+        let (mut app, _) = phone_scene();
+        for _ in 0..30 {
+            app.update();
+        }
+        let foreground = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query::<(Entity, &LivingVisual)>()
+                .iter(world)
+                .find(|(_, visual)| matches!(visual, LivingVisual::Foreground))
+                .unwrap()
+                .0
+        };
+        let layer = foreground(&mut app);
+        app.world_mut().resource_mut::<LivingQuality>().low_end = true;
+        for _ in 0..100 {
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(layer),
+                Some(&Visibility::Inherited)
+            );
+            assert_eq!(
+                app.world().get::<KitImage>(layer).unwrap().tint.alpha(),
+                1.0
+            );
+        }
+        assert!(app.world().resource::<LivingClock>().detail < 0.005);
+        let scene = app.world().get::<ChildOf>(layer).unwrap().parent();
+        app.world_mut().despawn(scene);
+        super::super::test_id::harness::spawn_ui(app.world_mut(), |p| {
+            spawn(p, LivingScene::Arena, LivingBands::default(), Form::Phone);
+        });
+        app.update();
+        let next = foreground(&mut app);
+        assert_eq!(
+            app.world().get::<Visibility>(next),
+            Some(&Visibility::Hidden)
+        );
     }
 
     #[test]

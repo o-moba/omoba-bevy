@@ -235,28 +235,29 @@ pub(crate) fn resume_actions(
 }
 
 #[cfg(test)]
+pub(crate) fn saved_resume() -> SavedResume {
+    SavedResume {
+        allocation: shared::match_service::MatchAllocation {
+            allocation_id: "a".repeat(32),
+            endpoint: "127.0.0.1:41000".into(),
+            preference: Default::default(),
+            team: shared::map::Team::Blue,
+            human_count: 1,
+            bot_count: 9,
+            rated: false,
+            join_deadline_ms: 1,
+        },
+        lobby: "127.0.0.1:4000".into(),
+        session_id: "stable-session".into(),
+        server_epoch: 9,
+        match_id: 1,
+        join: CommittedJoin::for_test(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn saved_resume() -> SavedResume {
-        SavedResume {
-            allocation: shared::match_service::MatchAllocation {
-                allocation_id: "a".repeat(32),
-                endpoint: "127.0.0.1:41000".into(),
-                preference: Default::default(),
-                team: shared::map::Team::Blue,
-                human_count: 1,
-                bot_count: 9,
-                rated: false,
-                join_deadline_ms: 1,
-            },
-            lobby: "127.0.0.1:4000".into(),
-            session_id: "stable-session".into(),
-            server_epoch: 9,
-            match_id: 1,
-            join: CommittedJoin::for_test(),
-        }
-    }
 
     #[test]
     fn saved_resume_round_trips_loadout_without_credentials_and_rejects_other_identity() {

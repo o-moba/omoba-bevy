@@ -15,6 +15,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 /// z-order the modal's root is drawn at), then by the order of opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ModalId {
+    GameMode,
     Pause,
     Career,
     Shop,
@@ -40,6 +41,7 @@ impl ModalId {
     /// the roots' `ZIndex`/`GlobalZIndex`.
     pub(crate) fn layer(self) -> i32 {
         match self {
+            ModalId::GameMode => 75,
             ModalId::Shop => 45,
             ModalId::Scoreboard => 90,
             ModalId::Sculpture => 95,
@@ -186,6 +188,19 @@ impl ModalGate<'_, '_> {
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn mandatory_first_use_layers_keep_input_above_the_mode_picker() {
+        let mut stack = ModalStack::default();
+        stack.push(ModalId::Boot);
+        stack.push(ModalId::Legal);
+        stack.push(ModalId::GameMode);
+        assert_eq!(stack.top(), Some(ModalId::Boot));
+        stack.pop(ModalId::Boot);
+        assert_eq!(stack.top(), Some(ModalId::Legal));
+        stack.pop(ModalId::Legal);
+        assert_eq!(stack.top(), Some(ModalId::GameMode));
+    }
 
     #[test]
     fn stack_orders_by_draw_layer_and_pops_from_anywhere() {

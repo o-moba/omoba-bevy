@@ -9,6 +9,9 @@
 //! and rewrites `<dir>/qa-state.json` about four times a second (screen, account
 //! line, weapon library, selection, players and every held weapon). Commands:
 //!
+//! - `preview_drag {x,y,dx}` sends a touch gesture in logical window pixels;
+//! - `preview_shot {file}` saves the live turntable as a transparent PNG
+//!   after inspection. The result includes its yaw in radians;
 //! - `press {id}`: a `SyntheticPress` on the UI-kit button with that `TestId`,
 //!   the same activation a click or tap produces;
 //! - `key {code}`: presses a key through `ButtonInput<KeyCode>` (released two
@@ -131,6 +134,15 @@ enum Command {
     Scroll {
         node: String,
         y: f32,
+    },
+    /// One horizontal touch gesture at logical window coordinates.
+    PreviewDrag {
+        x: f32,
+        y: f32,
+        dx: f32,
+    },
+    PreviewShot {
+        file: String,
     },
     Shot {
         file: String,
@@ -542,6 +554,8 @@ fn run_commands(
         Option<ResMut<crate::combat::PendingCast>>,
         Option<ResMut<crate::targeting::BasicAttackState>>,
     ),
+    windows: Query<Entity, With<PrimaryWindow>>,
+    preview: Option<Res<crate::frontend::preview::AvatarPreview>>,
     mut exit: MessageWriter<AppExit>,
     mut live: (
         crate::combat::TargetCandidates,
@@ -752,6 +766,51 @@ fn run_commands(
                 if found { "ok" } else { "not_found" },
                 serde_json::json!({"node": node, "y": y}),
             );
+        }
+        Command::PreviewDrag { x, y, dx } => {
+            use bevy::input::touch::{TouchInput, TouchPhase};
+            let Ok(window) = windows.single() else {
+                lp.result(n, "unavailable", serde_json::Value::Null);
+                return;
+            };
+            for (phase, px) in [
+                (TouchPhase::Started, x),
+                (TouchPhase::Moved, x + dx),
+                (TouchPhase::Ended, x + dx),
+            ] {
+                commands.write_message(TouchInput {
+                    window,
+                    id: 710,
+                    phase,
+                    position: Vec2::new(px, y),
+                    force: None,
+                });
+            }
+            lp.result(n, "ok", serde_json::json!({"dx":dx}));
+        }
+        Command::PreviewShot { file } => {
+            let Some(preview) = preview else {
+                lp.result(n, "unavailable", serde_json::Value::Null);
+                return;
+            };
+            let name = std::path::Path::new(&file);
+            if name.file_name() != Some(name.as_os_str()) || !file.ends_with(".png") {
+                lp.result(n, "invalid", serde_json::Value::Null);
+                return;
+            }
+            let path = lp.dir.join(name);
+            let yaw = preview.yaw;
+            // The regular window capture converts to RGB and drops alpha.
+            commands.spawn(super::offscreen::screenshot(Some(&preview.image)))
+                .observe(move |event: On<ScreenshotCaptured>, lp: Res<Loop>| {
+                    let result = event.image.clone().try_into_dynamic()
+                        .map_err(|e| e.to_string())
+                        .and_then(|image| image.save(&path).map_err(|e| e.to_string()));
+                    match result {
+                        Ok(()) => lp.result(n, "captured", serde_json::json!({"yaw": yaw, "pixels": [event.image.width(), event.image.height()]})),
+                        Err(error) => lp.result(n, "failed", serde_json::json!({"error": error})),
+                    }
+                });
         }
         Command::Shot { file } => {
             spawn_shot(&mut commands, &lp, n, &file, serde_json::Value::Null);
@@ -1274,6 +1333,21 @@ mod tests {
             Command::Scroll {
                 node: "Grid".into(),
                 y: 400.0
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<Command>(r#"{"op":"preview_drag","x":160,"y":128,"dx":-36}"#)
+                .unwrap(),
+            Command::PreviewDrag {
+                x: 160.,
+                y: 128.,
+                dx: -36.
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<Command>(r#"{"op":"preview_shot","file":"turn.png"}"#).unwrap(),
+            Command::PreviewShot {
+                file: "turn.png".into()
             }
         );
         let Command::ShotWhen(gate) = serde_json::from_str::<Command>(

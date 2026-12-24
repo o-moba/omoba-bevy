@@ -28,6 +28,7 @@
   "home.news.dismiss": "关闭",
   "home.quick_hint": "快速对局会用电脑玩家补齐空位。\n每场对局都有成长 · 真人对战计入排位。",
   "home.slogan": "选择英雄，留下你的印记。",
+  "home.button.appearance": "外观",
   "home.button.avatars": "形象",
   "home.button.history": "对局记录",
   "home.button.party": "队伍与好友",
@@ -52,5 +53,12 @@
   "home.ranked.locked": "排位赛 · ?\n公开对局 {played}/{total}",
   "home.ranked.explain": "完成 {total} 场公开对局后解锁排位赛。请完成普通对战或在线人机对战。进度：{played}/{total}。",
   "home.ranked.wait": "正在加载个人资料，请稍后重试。",
-  "home.ranked.between_seasons": "排位赛\n赛季已结束"
+  "home.ranked.between_seasons": "排位赛\n赛季已结束",
+  "home.modes.label": "{mode} · {context}",
+  "home.modes.title": "游戏模式",
+  "home.modes.classic": "本地 · 5v5",
+  "home.modes.bridge": "本地 · 3v3",
+  "home.modes.online": "在线 · 5v5",
+  "home.modes.local_hint": "本地练习不会影响战绩或段位。",
+  "home.modes.coach": "使用左摇杆移动，长按攻击。"
 }

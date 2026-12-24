@@ -99,7 +99,7 @@ impl Scene {
             ],
             Self::RankedLoadout => &["DraftAvatar-set01-ranger", "DraftCancel"],
             Self::WideLobby => &["LobbyBack"],
-            Self::Compatibility => &["HomeOfflinePractice"],
+            Self::Compatibility => &["HomeModePicker", "HomePlay"],
             Self::RemakeMenu => &["MatchVoteRemake"],
             Self::RemakePrompt | Self::SurrenderPrompt => {
                 &["MatchVotePromptYes", "MatchVotePromptNo"]

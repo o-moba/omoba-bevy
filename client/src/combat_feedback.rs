@@ -748,7 +748,9 @@ fn spawn_number(
             color: Color::srgba(0.0, 0.0, 0.0, 0.8),
         },
         FocusPolicy::Pass,
-        ZIndex(45),
+        // Combat text floats over the field, never over the shop. Sharing
+        // the layer lets a newly spawned hit cover the wallet or the title.
+        ZIndex(crate::ui::ModalId::Shop.layer() - 1),
     ));
 }
 

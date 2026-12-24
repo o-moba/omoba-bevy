@@ -4,6 +4,7 @@
 //! entities. Bone names are never used for binding. Runtime clips preserve each
 //! rig's local translations and never animate the authoritative player root.
 mod binding;
+mod cape;
 mod embedded;
 mod motion;
 mod retarget;
@@ -62,7 +63,14 @@ impl HumanoidRuntimeLibrary {
             .map_err(|error| format!("Cannot read humanoid metadata: {error}"))?;
         let rig = HumanoidRig::from_document(&document)?;
         let motion = SharedHumanoidMotion::embedded()?;
-        let (retargeted, animated_nodes) = retarget::retarget_all(&rig, motion)?;
+        let (mut retargeted, mut animated_nodes) = retarget::retarget_all(&rig, motion)?;
+        cape::attach(
+            &document,
+            &rig,
+            motion,
+            &mut retargeted,
+            &mut animated_nodes,
+        )?;
         let mut handles: HashMap<String, Handle<AnimationClip>> = retargeted
             .into_iter()
             .map(|(name, clip)| (name, clips.add(clip)))
@@ -100,6 +108,20 @@ impl HumanoidRuntimeLibrary {
             },
         );
         Ok(result)
+    }
+
+    /// Only the stage graph owns this variation. Retain every original
+    /// sample time and all the cloth tracks, including the looping seam.
+    pub(crate) fn warrior_preview_idle(
+        &self,
+        model: AssetId<Gltf>,
+        clips: &Assets<AnimationClip>,
+    ) -> Option<AnimationClip> {
+        let cached = self.models.get(&model)?;
+        let motion = SharedHumanoidMotion::embedded().ok()?;
+        let grip = cached.hand_sockets.get("rightHand")?.1.rotation;
+        let idle = clips.get(&cached.clips.idle)?;
+        retarget::stage_idle(&cached.rig, motion, grip, idle)
     }
 
     pub(crate) fn hand_socket(

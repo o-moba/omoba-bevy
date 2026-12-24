@@ -469,6 +469,29 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
     }
     let vk = vk_offered();
     label(parent, tr("protect.title"), 26., ui::GOLD, "ProtectTitle");
+    let (status, color) = match (&state.status, &state.error) {
+        (Some(status), _) if status.protected() => (profile_line(state), ui::JADE),
+        (Some(_), _) => (tr("protect.status.unprotected").to_owned(), ui::GOLD),
+        (None, Some(error)) if !state.busy => (
+            trf("protect.status.unavailable", &[("error", error)]),
+            ui::GOLD,
+        ),
+        _ => (tr("protect.status.checking").to_owned(), ui::MUTED),
+    };
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                flex_shrink: 0.,
+                padding: UiRect::all(Val::Px(8.)),
+                border: UiRect::left(Val::Px(3.)),
+                ..default()
+            },
+            BackgroundColor(ui::TILE),
+            BorderColor::all(color),
+            Name::new("ProtectionSummary"),
+        ))
+        .with_children(|p| label(p, status, 17., color, "ProtectStatus"));
     label(
         parent,
         tr(if vk {
@@ -480,16 +503,6 @@ pub(super) fn body(parent: &mut ChildSpawnerCommands, career: &CareerClient) {
         ui::IVORY,
         "ProtectIntro",
     );
-    let (status, color) = match (&state.status, &state.error) {
-        (Some(status), _) if status.protected() => (profile_line(state), ui::JADE),
-        (Some(_), _) => (tr("protect.status.unprotected").to_owned(), ui::GOLD),
-        (None, Some(error)) if !state.busy => (
-            trf("protect.status.unavailable", &[("error", error)]),
-            ui::GOLD,
-        ),
-        _ => (tr("protect.status.checking").to_owned(), ui::MUTED),
-    };
-    label(parent, status, 17., color, "ProtectStatus");
     if let Some(devices) = state.status.as_ref().map(|s| s.active_devices) {
         label(
             parent,

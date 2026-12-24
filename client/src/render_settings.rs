@@ -303,6 +303,9 @@ fn measure_fps(
 }
 
 fn update_fps_readout(
+    social: Option<Res<crate::social::SocialClient>>,
+    stack: Option<Res<crate::ui::ModalStack>>,
+    score: Option<Res<crate::edge_hud::ScoreboardState>>,
     measured: Res<MeasuredFps>,
     settings: Res<RenderSettings>,
     mobile: Option<Res<crate::mobile_controls::MobileControls>>,
@@ -310,7 +313,14 @@ fn update_fps_readout(
     mut readout: Query<(&mut Text, &mut Node), With<FpsReadout>>,
 ) {
     for (mut text, mut node) in &mut readout {
-        node.display = if settings.show_fps {
+        node.display = if settings.show_fps
+            && !social.as_ref().is_some_and(|s| s.blocks_gameplay())
+            && screen
+                .as_ref()
+                .is_none_or(|screen| *screen.get() == crate::frontend::AppScreen::InMatch)
+            && !stack.as_ref().is_some_and(|s| s.is_open())
+            && !score.as_ref().is_some_and(|s| s.open)
+        {
             Display::Flex
         } else {
             Display::None
@@ -536,7 +546,7 @@ mod tests {
         assert!((measured.value.unwrap() - 120.0).abs() < 0.01);
     }
     #[test]
-    fn phone_fps_clears_the_score_ribbon_without_moving_menu_readout() {
+    fn phone_fps_clears_the_score_ribbon_and_hides_behind_menus() {
         let mut app = App::new();
         let mut mobile = crate::mobile_controls::MobileControls::default();
         mobile.enabled = true;
@@ -557,7 +567,10 @@ mod tests {
         assert!(top > ribbon.max.y);
         app.insert_resource(State::new(crate::frontend::AppScreen::Home));
         app.update();
-        assert_eq!(app.world().get::<Node>(readout).unwrap().top, Val::Px(2.0));
+        assert_eq!(
+            app.world().get::<Node>(readout).unwrap().display,
+            Display::None
+        );
     }
 
     #[test]

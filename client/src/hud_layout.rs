@@ -23,7 +23,7 @@ pub(crate) mod plate {
     pub const BUFF_CHIPS: Vec2 = Vec2::new(344.0, 52.0);
     pub const BRUSH_CHIP: Vec2 = Vec2::new(144.0, 24.0);
     pub const SCORE_STRIP_DESKTOP: Vec2 = Vec2::new(176.0, 40.0);
-    pub const SCORE_STRIP_PHONE: Vec2 = Vec2::new(160.0, 24.0);
+    pub const SCORE_STRIP_PHONE: Vec2 = Vec2::new(160.0, 34.0);
     pub const FEEDBACK_DESKTOP: Vec2 = Vec2::new(344.0, 52.0);
     pub const FEEDBACK_PHONE: Vec2 = Vec2::new(220.0, 40.0);
     pub const UPGRADE_CHIP: Vec2 = Vec2::new(148.0, 24.0);
@@ -84,8 +84,7 @@ pub(crate) fn world_to_ui(point: Vec2, ui_scale: Option<&UiScale>) -> Vec2 {
 
 /// The logical UI viewport (window logical size ÷ `UiScale`).
 pub(crate) fn ui_viewport(window: &Window, ui_scale: Option<&UiScale>) -> Vec2 {
-    let scale = ui_scale.map_or(1.0, |scale| scale.0).max(0.1);
-    Vec2::new(window.width(), window.height()) / scale
+    crate::ui::viewport::Viewport::new(Some(window), ui_scale, default()).size
 }
 
 /// Every HUD region of hud.md, in logical UI pixels.
@@ -473,6 +472,7 @@ impl HudRegion {
 /// pixels: the window ÷ `UiScale` on desktop, `MobileControls` on phone).
 #[allow(clippy::type_complexity)]
 pub(crate) fn place_hud_regions(
+    screen: Option<Res<State<crate::frontend::AppScreen>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     mobile: Option<Res<MobileControls>>,
@@ -489,7 +489,21 @@ pub(crate) fn place_hud_regions(
         pad,
     );
     for (region, mut node, transform) in &mut nodes {
-        let rect = layout.region(*region);
+        let mut rect = layout.region(*region);
+        // All-chat remains available after a match. Its in-game anchor would
+        // cover the first team’s score on the receipt.
+        if matches!(region, HudRegion::SocialEntry)
+            && layout.form == Form::Phone
+            && screen
+                .as_ref()
+                .is_some_and(|s| *s.get() == crate::frontend::AppScreen::PostMatch)
+            && let Some(phone) = mobile.as_ref()
+        {
+            rect = Rect::from_corners(
+                Vec2::new(phone.safe.left + 14., phone.safe.top + 2.),
+                Vec2::new(phone.safe.left + 58., phone.safe.top + 46.),
+            );
+        }
         let anchor = region.anchor(layout.form);
         let (left, right, top, bottom, width, height, shift) = match anchor {
             Anchor::Box => (
@@ -790,7 +804,7 @@ mod tests {
         assert!(menu.min.x >= layout.minimap.max.x);
         assert!(chat.min.x > layout.quick_buy.max.x);
         assert!(menu.min.y >= layout.allies.max.y);
-        assert_eq!(layout.score_strip.height(), 24.0);
+        assert_eq!(layout.score_strip.height(), plate::SCORE_STRIP_PHONE.y);
         assert_eq!(layout.region(HudRegion::ScoreStrip).height(), 44.0);
         assert!(layout.score_strip.min.x > mobile.viewport.x * 0.65);
         for target in layout.enemy_portrait_slots() {
@@ -972,7 +986,7 @@ mod tests {
         assert_eq!(at(l.target_frame), (350.0, 4.0, 144.0, 40.0));
         assert_eq!(at(l.brush_chip), (350.0, 92.0, 144.0, 24.0));
         assert_eq!(at(l.action_feedback), (312.0, 120.0, 220.0, 40.0));
-        assert_eq!(at(l.score_strip), (627.0, 4.0, 160.0, 24.0));
+        assert_eq!(at(l.score_strip), (581.0, 4.0, 206.0, 34.0));
         assert_eq!(at(l.icon_buttons), (181.0, 88.0, 88.0, 44.0));
         assert_eq!(at(l.skill_card), (282.0, 64.0, 280.0, 148.0));
         // Quick-buy ends above the protected passage (y 242), also at the

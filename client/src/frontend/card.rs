@@ -22,7 +22,7 @@ use super::widgets;
 use crate::face_picture::FacePicture;
 use crate::i18n::{Locale, data, tr, trf};
 use crate::team::AvatarThumbnails;
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{ButtonStyle, screen_button, screen_tile};
 use crate::ui::{Activated, Pressable, TestId, UiAction, UiActionAppExt, UiSet};
@@ -369,7 +369,7 @@ enum CardAction {
 #[derive(Component)]
 struct CardPreviewSlot;
 
-/// The customization screen's root, rebuilt on a language change.
+/// The customization screen's root. A language change replaces its controls.
 #[derive(Component)]
 struct CardScreenRoot;
 
@@ -420,6 +420,7 @@ fn spawn_editable_card(
 
 fn spawn_card_screen(
     mut commands: Commands,
+    roots: ScreenRoots<CardScreenRoot>,
     card: Res<ProfileCard>,
     career: Res<crate::career::CareerClient>,
     thumbnails: Res<AvatarThumbnails>,
@@ -433,21 +434,14 @@ fn spawn_card_screen(
         .profile
         .as_ref()
         .map_or(0, |profile| profile.wins);
-    commands
-        .spawn((
-            widgets::screen_root(AppScreen::Card, "CardScreen"),
+    roots
+        .rebuild(
+            &mut commands,
             CardScreenRoot,
-        ))
+            Some(Backdrop::arena(form, 104.0)),
+        )
+        .insert(widgets::screen_root(AppScreen::Card, "CardScreen"))
         .with_children(|root| {
-            living_background::spawn(
-                root,
-                LivingScene::Arena,
-                LivingBands {
-                    header: Some(if phone { 56.0 } else { 104.0 }),
-                    footer: None,
-                },
-                form,
-            );
             root.spawn(Node {
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
@@ -477,10 +471,17 @@ fn spawn_card_screen(
                         );
                     });
             });
-            root.spawn(Node {
-                column_gap: Val::Px(24.0),
-                ..default()
-            })
+            root.spawn((
+                Node {
+                    min_height: Val::ZERO,
+                    flex_grow: 1.,
+                    flex_basis: Val::ZERO,
+                    column_gap: Val::Px(if phone { 12. } else { 24. }),
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                crate::ui::ScrollArea::phone_panel(),
+            ))
             .with_children(|body| {
                 body.spawn((
                     Node {
@@ -499,8 +500,16 @@ fn spawn_card_screen(
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(if phone { 8.0 } else { 18.0 }),
                         flex_grow: 1.0,
+                        min_width: Val::ZERO,
+                        flex_basis: Val::ZERO,
+                        align_self: AlignSelf::FlexStart,
+                        padding: UiRect::all(Val::Px(if phone { 12. } else { 20. })),
+                        border_radius: BorderRadius::all(Val::Px(10.)),
+                        border: UiRect::all(Val::Px(1.)),
                         ..default()
                     },
+                    crate::ui::terrace::window_wash(),
+                    BorderColor::all(theme::EDGE),
                     Name::new("CardEditors"),
                 ))
                 .with_children(|editors| {
@@ -534,8 +543,8 @@ fn spawn_card_screen(
                                 row.spawn((
                                     Button,
                                     Node {
-                                        width: Val::Px(if phone { 74.0 } else { 46.0 }),
-                                        height: Val::Px(if phone { 74.0 } else { 46.0 }),
+                                        width: Val::Px(46.),
+                                        height: Val::Px(46.),
                                         border: UiRect::all(Val::Px(if index == card.accent {
                                             3.0
                                         } else {
@@ -677,7 +686,7 @@ fn relocalize_card_screen(
     face: Res<FacePicture>,
     platform: Res<crate::ui::UiPlatform>,
     locale: Option<Res<Locale>>,
-    roots: Query<Entity, With<CardScreenRoot>>,
+    roots: ScreenRoots<CardScreenRoot>,
     mut last: Local<Option<u32>>,
 ) {
     let Some(generation) = locale.as_ref().map(|locale| locale.generation()) else {
@@ -687,11 +696,7 @@ fn relocalize_card_screen(
     if last.replace(generation) == Some(generation) || first {
         return;
     }
-    let mut commands = commands;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
-    spawn_card_screen(commands, card, career, thumbnails, face, platform);
+    spawn_card_screen(commands, roots, card, career, thumbnails, face, platform);
 }
 
 #[cfg(test)]
@@ -816,6 +821,7 @@ mod tests {
             );
         app.update();
         assert!(harness::find(app.world_mut(), "CardChoosePhoto").is_some());
+        let backdrop = crate::ui::backdrop::single_layer(&mut app);
         assert!(harness::find(app.world_mut(), "CardUseAvatarPortrait").is_none());
         let mage = format!("CardClass-{}", HeroClass::Mage.id());
         harness::press(app.world_mut(), &mage);
@@ -851,5 +857,9 @@ mod tests {
         harness::press(app.world_mut(), "CardAccent-Ember");
         app.update();
         assert_eq!(app.world().resource::<ProfileCard>().accent, 1);
+        // Relocalization uses the full screen builder, unlike a tile press.
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut().run_system_once(spawn_card_screen).unwrap();
+        assert_eq!(crate::ui::backdrop::single_layer(&mut app), backdrop);
     }
 }

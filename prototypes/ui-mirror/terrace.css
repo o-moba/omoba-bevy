@@ -1,0 +1,1132 @@
+/* The mirror and the native nine-slices share these state rules. */
+#game {
+  --text: var(--tc-text-primary);
+  --gold: var(--tc-text-gold);
+  --bright: var(--tc-gold-300);
+  --jade: var(--tc-text-accent);
+  --secondary: var(--tc-text-secondary);
+  --muted: var(--tc-text-muted);
+  --line: var(--tc-border-subtle);
+  --bg: var(--tc-surface-0);
+  --panel: var(--tc-surface-1);
+  --cut-corner: polygon(
+    0 6px,
+    6px 0,
+    calc(100% - 6px) 0,
+    100% 6px,
+    100% calc(100% - 6px),
+    calc(100% - 6px) 100%,
+    6px 100%,
+    0 calc(100% - 6px)
+  );
+  --tc-window: linear-gradient(
+    155deg,
+    var(--tc-surface-2),
+    var(--tc-surface-1-opaque) 48%,
+    #071a2c
+  );
+  --tc-rim: linear-gradient(
+    102deg,
+    #ffc76d9c,
+    #bce9ff38 32%,
+    #82ceee45 66%,
+    #ffd78785
+  );
+  --tc-shadow: 0 8px 28px #0005;
+}
+#game .vista .art,
+#game .cosmetics .art,
+#game .scoreboard .art {
+  inset: 0;
+  width: auto;
+  height: auto;
+  background: url(art/terrace.webp) 50% center / cover no-repeat;
+}
+#game .vista .art::after,
+.terrace-haze {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      180deg,
+      #041529ed,
+      #0b233d68 29%,
+      #06213917 53%,
+      #041527da 100%
+    ),
+    radial-gradient(
+      ellipse 63% 95% at 56% 49%,
+      #11405f1c 15%,
+      #061932ad 85%,
+      #051328e8 100%
+    );
+}
+#game .cosmetics:after {
+  background:
+    linear-gradient(90deg, #051827 0%, #0b263cef 48%, #06172b50 77%),
+    linear-gradient(
+      0deg,
+      #06182afd 5%,
+      #071b2c90 30%,
+      transparent 70%,
+      #031327b0
+    );
+}
+#game .frame {
+  gap: 7px;
+  color: var(--text);
+}
+#game .frame > header {
+  position: relative;
+  border: 0;
+  isolation: isolate;
+}
+#game .frame > header:after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  bottom: 0;
+  inset-inline: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #ffdc8a 9%,
+    #ffe5ae77 35%,
+    #b9e7fa30 76%,
+    transparent
+  );
+}
+#game .frame h1,
+#game .dialog h2,
+#game .sheet h2 {
+  color: var(--text);
+  font: 700 21px/1.1 var(--serif);
+  text-shadow: 0 2px 7px #010d18;
+  white-space: nowrap;
+}
+#game .frame > header h1::after {
+  content: "";
+  display: inline-block;
+  margin: 0 0 4px 12px;
+  width: 6px;
+  height: 6px;
+  background: var(--gold);
+  transform: rotate(45deg);
+}
+#game .trail {
+  color: var(--secondary);
+  font-weight: 600;
+}
+#game .frame p,
+#game .sheet,
+#game .comms p,
+#game .skill-card p,
+#game .outcome p,
+#game .splash p,
+#game .dialog-content {
+  color: var(--secondary);
+}
+#game .kicker {
+  color: var(--gold);
+  font-weight: 600;
+  letter-spacing: 0.7px;
+}
+#game :is(.sheet, .frame, .dialog, .cosmetics, .comms, .skill-card) .hit {
+  color: var(--gold);
+  background: radial-gradient(
+    circle closest-side,
+    #102e45 62%,
+    #061628 75%,
+    #e4be7f 76%,
+    #f7d58a 80%,
+    transparent 82%
+  );
+}
+#game :is(.frame, .sheet, .dialog, .comms, .cosmetics) .hit svg {
+  height: 17px;
+  width: 17px;
+}
+#game
+  :is(
+    .surface,
+    .sheet,
+    .comms,
+    .skill-card,
+    .terminal,
+    .dialog,
+    .center-stage,
+    .products,
+    .board,
+    .tc-panel
+  ) {
+  background:
+    var(--tc-window) padding-box,
+    var(--tc-rim) border-box;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  box-shadow:
+    var(--tc-shadow),
+    inset 0 1px #e3f7ff0b;
+}
+#game :is(.sheet, .dialog, .center-stage) {
+  background:
+    radial-gradient(ellipse 56% 80% at 10% 0%, #3f9cba25, transparent)
+      padding-box,
+    var(--tc-window) padding-box,
+    linear-gradient(130deg, #ffe3a3, #bb915556, #80b3c94a, #e9be70) border-box;
+}
+#game .veil {
+  background: var(--tc-scrim);
+}
+#game .center-stage {
+  width: 432px;
+  max-width: 100%;
+  height: 100%;
+  margin: auto;
+  padding: 15px 22px;
+}
+#game :is(.center-stage, .splash) h2 {
+  color: var(--text);
+  font-size: 25px;
+}
+#game :is(.choice, .tc-button) {
+  --edge: linear-gradient(#6c9fb4, #34546b);
+  --fill: linear-gradient(#1b4158, #102d45 65%, #0b253d);
+  background:
+    var(--fill) padding-box,
+    var(--edge) border-box;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text);
+  box-shadow: inset 0 1px #ebfcff0d;
+  font-weight: 600;
+}
+#game :is(.choice, .tc-button):is(:hover, .hot) {
+  --edge: linear-gradient(#ffe7a9, #dbac5e);
+  --fill: linear-gradient(#235a71, #12445c);
+  color: var(--gold);
+}
+#game :is(.choice, .tc-button):is(:active, .down) {
+  --fill: linear-gradient(#061427, #173b53);
+  --edge: linear-gradient(#9b7f5c, #e1cb88);
+}
+#game .choice.strong,
+#game .tc-button.strong,
+#game .cosmetics .primary {
+  --edge: linear-gradient(#ffeb98, #ac6b27);
+  --fill: linear-gradient(#ffefaf 0%, #ffdb82 45%, #efb44e 96%);
+  background:
+    var(--fill) padding-box,
+    var(--edge) border-box;
+  color: var(--tc-text-on-gold);
+  border: 2px solid transparent;
+  box-shadow:
+    inset 0 0 0 1px #885320ad,
+    inset 0 3px #fff1be;
+  text-shadow: none;
+  font: 700 14px/1.1 var(--serif);
+}
+#game :is(.choice, .tc-button).strong:is(:hover, .hot) {
+  --fill: linear-gradient(#ffffdf, #ffe19e 60%, #ffc55f);
+}
+#game :is(.choice, .tc-button).strong:is(:active, .down) {
+  --fill: linear-gradient(#d49743, #ffd986);
+}
+#game :is(.choice, .tc-button).danger {
+  --edge: linear-gradient(#ffb794, #ad5d48);
+  --fill: linear-gradient(#883f48, #582839);
+}
+#game .danger:is(:hover, .hot) {
+  --fill: linear-gradient(#ac4e53, #7a303e);
+}
+#game .danger:is(:active, .down) {
+  --fill: linear-gradient(#5a2433, #743443);
+}
+#game :is(.choice, .tc-button):disabled,
+#game .cosmetics .primary:disabled {
+  --fill: linear-gradient(#182c41, #102237);
+  --edge: linear-gradient(var(--tc-border-disabled), #334c5e);
+  box-shadow: none;
+  border: 1px solid transparent;
+  opacity: 1;
+  color: var(--tc-text-disabled);
+}
+#game .choice {
+  padding: 0 12px;
+}
+#game :is(.tabs, .rail) button {
+  background: none;
+  color: var(--secondary);
+}
+#game :is(.tabs, .rail) button.active,
+#game .filters .active {
+  color: var(--gold);
+  background: linear-gradient(0deg, #3eb8b732, transparent);
+  box-shadow: inset 0 -2px var(--gold);
+  border-radius: 0;
+}
+#game .rail button.active {
+  box-shadow: inset 3px 0 var(--gold);
+  background: linear-gradient(90deg, var(--tc-surface-selected), #17344a33);
+}
+#game
+  :is(
+    .entry,
+    .product,
+    .mates > div:not(.kicker),
+    .load-player,
+    .tc-tile,
+    .mini-grid button,
+    .draft-grid button
+  ) {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--tc-surface-2);
+  color: var(--text);
+}
+#game .entry {
+  background: #132f4685;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+#game .entry strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#game .career-panel .frame {
+  inset: 18px 38px 26px;
+  grid-template-rows: 44px minmax(0, 1fr);
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tc-window);
+}
+#game .career-panel .frame > header,
+#game .career-panel .tabs {
+  gap: 4px;
+}
+#game .career-panel .friend-lookup .choice,
+#game .career-panel header .choice {
+  font: inherit;
+  font-size: 15px;
+  padding-inline: 12px;
+}
+#game .career-panel header button {
+  padding-inline: 10px;
+  font-size: 15px;
+}
+#game .career-panel header [data-do="back"] {
+  margin-left: auto;
+}
+#game .career-panel .split {
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  gap: 16px;
+}
+#game .career-panel .split > .surface {
+  padding: 8px;
+  min-height: 0;
+}
+#game .career-panel .player-card {
+  gap: 6px;
+}
+#game .career-panel .friend-lookup > .surface {
+  justify-content: start;
+  align-items: start;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  gap: 8px;
+}
+#game .friend-lookup h2 {
+  font-size: 26px;
+  color: var(--gold);
+}
+#game .friend-lookup h3 {
+  font-size: 20px;
+  color: var(--jade);
+}
+#game .friend-lookup p {
+  font-size: 14px;
+}
+#game .friend-lookup label {
+  width: 100%;
+  font-size: 15px;
+  line-height: 22px;
+}
+#game .friend-lookup .field {
+  margin-top: 8px;
+  height: 52px;
+  text-align: center;
+  border-color: var(--line);
+  background: var(--tc-surface-2);
+}
+#game .lookup-result {
+  min-height: 48px;
+  color: var(--text);
+}
+#game .lookup-result .entry {
+  width: 100%;
+}
+#game .entry svg,
+#game .product strong {
+  color: var(--gold);
+}
+#game
+  :is(
+    .load-player.mine,
+    .product.owned,
+    .mini-grid button.active,
+    .draft-grid .selected
+  ) {
+  background: var(--tc-surface-selected);
+  border-color: var(--gold);
+  color: var(--text);
+}
+#game
+  :is(
+    .choice,
+    .entry,
+    .tabs button,
+    .rail button,
+    .product,
+    .mini-grid button,
+    .draft-grid button,
+    .option
+  ):not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px var(--gold);
+  border-radius: 4px;
+}
+#game
+  :is(
+    .entry,
+    .product,
+    .option,
+    .rail button,
+    .tabs button,
+    .mini-grid button,
+    .draft-grid button
+  ):not(:disabled):hover {
+  background: var(--tc-surface-hover);
+}
+#game :is(.meter, .bag i, .compose input, .score-note) {
+  background: var(--tc-surface-0);
+  border-color: var(--line);
+}
+#game .meter i {
+  background: linear-gradient(90deg, #279ba9, var(--jade));
+  border-radius: 4px;
+}
+#game .setting {
+  border-color: var(--line);
+}
+#game input {
+  accent-color: var(--jade);
+}
+#game input:focus-visible {
+  outline-color: var(--gold);
+}
+#game .scroll {
+  scrollbar-color: #9bbacd58 transparent;
+}
+#game .toast,
+#game .diagnostics,
+#game .objective,
+#game .bought,
+#game .bubble {
+  background: var(--tc-surface-glass-strong);
+  border-color: var(--tc-border-hairline);
+  color: var(--text);
+}
+
+/* The terrace remains visible in the negative space around a stage. */
+#game .splash {
+  background: radial-gradient(ellipse closest-side, #021223bd, transparent);
+  text-shadow: 0 3px 8px #031225;
+}
+#game .splash h1 {
+  letter-spacing: 6px;
+  color: var(--text);
+}
+#game .splash .meter {
+  width: 300px;
+  height: 5px;
+}
+#game .splash .kicker {
+  letter-spacing: 3px;
+}
+#game .player-card,
+#game .member,
+#game .showcase,
+#game .draft-model,
+.terrace-halo {
+  background:
+    radial-gradient(
+      ellipse at 50% 44%,
+      transparent 41%,
+      #ffe9b44d 41.35%,
+      transparent 41.9%,
+      transparent 45%,
+      #ffe9b431 45.35%,
+      transparent 45.9%
+    ),
+    radial-gradient(ellipse at 50% 43%, #56cadb50, transparent 69%);
+}
+#game .player-card {
+  border-color: transparent;
+}
+#game .player-card > img {
+  border: 2px solid var(--tone, var(--gold));
+  box-shadow:
+    0 0 0 4px #06132091,
+    0 0 22px #74e6ff4d;
+}
+#game .player-card h2 {
+  color: var(--text);
+}
+#game .player-card .kicker {
+  color: var(--tone, var(--gold));
+}
+#game :is(.wardrobe .surface:last-child, .aura .surface:first-child) {
+  background:
+    linear-gradient(0deg, #06152ae8, #0a274227 58%) padding-box,
+    var(--tc-rim) border-box;
+}
+#game .wardrobe .model {
+  max-height: 167px;
+}
+#game .cosmetics .tile {
+  border-radius: 4px;
+  background: var(--tc-surface-2);
+  border-color: var(--line);
+}
+#game .cosmetics .tile.selected {
+  border-color: var(--gold);
+  background: var(--tc-surface-selected);
+}
+#game .cosmetics .tag {
+  background: var(--jade);
+  color: var(--bg);
+}
+#game .cosmetics .filters button {
+  padding: 0 3px;
+}
+#game .cosmetics .row-title .hit {
+  margin-right: 0;
+}
+#game .cosmetics .art-look {
+  border: 1px solid var(--gold);
+  max-height: 180px;
+  border-radius: 12px;
+}
+#game .cosmetics .playstyle {
+  color: var(--text);
+}
+#game .cosmetics .primary {
+  min-height: 44px;
+}
+#game .seat,
+#game .empty-slot {
+  background: #071b2cab;
+  border-color: #c4e5f35c;
+}
+#game .member {
+  text-shadow: 0 1px 4px black;
+}
+#game .member b,
+#game .member small {
+  background: var(--tc-surface-glass-strong);
+  padding: 3px 5px;
+  width: 100%;
+}
+#game .member small {
+  color: var(--jade);
+}
+#game .member:first-child b {
+  color: var(--gold);
+}
+#game .member .teammate {
+  max-height: 140px;
+  object-fit: contain;
+}
+#game .empty-slot b {
+  color: var(--gold);
+}
+#game .pips i {
+  background: var(--tc-surface-2);
+  border: 1px solid #5796ad;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  width: 13px;
+  height: 13px;
+}
+#game .pips {
+  gap: 11px;
+  margin-block: 5px;
+}
+#game .pips .found {
+  background: var(--jade);
+  border: 2px solid #267e8b;
+  box-shadow: 0 0 10px #6cf9ff47;
+}
+#game .sigil {
+  width: 39px;
+  height: 39px;
+  color: var(--gold);
+  display: grid;
+  place-content: center;
+}
+#game .sigil svg {
+  width: 30px;
+  height: 30px;
+}
+#game .draft-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#game .draft-grid button {
+  width: auto;
+  min-width: 44px;
+  flex: 1 0 15%;
+  border-radius: 4px;
+  overflow: hidden;
+}
+#game .draft-grid img {
+  border: 0;
+  border-radius: 3px;
+}
+#game .draft-grid .selected {
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+#game .draft-model h3 {
+  color: var(--text);
+}
+#game .load-player {
+  background: var(--tc-surface-glass-strong);
+  border: none;
+}
+#game .load-player.mine {
+  box-shadow: inset 3px 0 var(--gold);
+}
+#game .load-side > strong {
+  color: var(--jade);
+}
+#game .load-side:last-child > strong {
+  color: #a6d6ff;
+}
+#game .load-side:last-child .load-player {
+  border-right: 2px solid #89ceff70;
+}
+#game .load-player > span.ready {
+  color: var(--jade);
+}
+#game .load-player > span:not(.ready) {
+  color: var(--gold);
+}
+#game .load-player small,
+#game .member small,
+#game .mates small,
+#game .metric small,
+#game .product small {
+  color: var(--muted);
+}
+#game .loadout {
+  padding: 0 4px;
+}
+#game .loading-summary {
+  background: var(--tc-surface-0);
+  padding-left: 10px;
+  border-radius: 4px;
+}
+#game .loading-summary b {
+  color: var(--gold);
+}
+#game .products {
+  padding: 7px;
+}
+#game .product {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: space-between;
+  min-height: 98px;
+  padding: 8px;
+}
+#game .product small {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+#game .product strong {
+  grid-column: 1 / -1;
+  margin-left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font: 600 16px Barlow;
+}
+#game .product em {
+  font: 500 12px Inter;
+}
+#game .item-art {
+  flex-shrink: 0;
+}
+#game .product.owned strong {
+  color: var(--jade);
+  font-size: 13px;
+}
+#game .inventory {
+  gap: 12px;
+  background:
+    radial-gradient(ellipse at top, #22435a, #091e33 82%) padding-box,
+    var(--tc-rim) border-box;
+}
+#game .inventory h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--gold);
+}
+#game .inventory h2 svg {
+  width: 22px;
+  height: 22px;
+}
+#game .bag i {
+  border-radius: 6px;
+}
+#game .lessons .surface {
+  padding: 10px 13px;
+}
+#game .lessons .kicker svg {
+  width: 17px;
+  height: 17px;
+  float: right;
+}
+#game .wheel {
+  background: var(--tc-surface-glass-strong);
+  border-color: var(--gold);
+}
+#game .wheel button {
+  background: var(--tc-surface-2);
+  border-color: var(--line);
+}
+#game .score-row {
+  background: #11324cbd;
+}
+#game .blue .score-row {
+  background: #122a43d4;
+}
+#game .score-row.local {
+  background: var(--tc-surface-selected);
+}
+#game .score-head {
+  color: var(--muted);
+}
+#game .score-note {
+  color: var(--gold);
+}
+#game .outcome {
+  padding: 12px 44px 20px;
+  background-image:
+    linear-gradient(180deg, #09172979, #031123c9),
+    url(../../client/assets/ui/verdant/backgrounds/result-victory-720.jpg);
+}
+#game .outcome.lost {
+  background-image:
+    linear-gradient(180deg, #27162784, #081325db),
+    url(../../client/assets/ui/verdant/backgrounds/result-defeat-720.jpg);
+}
+#game .outcome section {
+  width: 100%;
+  height: 100%;
+  gap: 6px;
+  align-items: center;
+}
+#game .outcome h1 {
+  line-height: 1.16;
+  text-align: center;
+  color: var(--bright);
+  text-shadow: 0 2px 8px #041120;
+}
+#game .outcome.lost h1 {
+  color: #ffc0ac;
+}
+#game .outcome .kicker {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+#game .outcome .settlement {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  gap: 12px;
+}
+#game .outcome .summary {
+  display: flex;
+  justify-content: center;
+  padding: 2px 12px;
+  gap: 11px;
+  color: var(--secondary);
+  background: var(--tc-surface-glass-strong);
+  border-radius: 4px;
+  font-size: 12px;
+}
+#game .summary b {
+  color: var(--gold);
+}
+#game .outcome .team {
+  display: grid;
+  gap: 1px;
+  background: var(--tc-surface-glass-strong);
+  border-radius: 6px;
+  padding: 2px 10px;
+}
+#game .outcome .score-head {
+  height: 20px;
+  grid-template-columns: 24px 1fr 66px 65px;
+  padding: 0;
+}
+#game .settlement .score-row {
+  height: 26px;
+  grid-template-columns: 24px 1fr 66px 65px;
+  font-size: 12px;
+  padding: 0 2px;
+}
+#game .settlement .avatar {
+  width: 20px;
+  height: 20px;
+}
+#game .settlement .avatar span,
+#game .settlement .player small {
+  display: none;
+}
+#game .settlement .score-row b {
+  font-size: 14px;
+}
+#game .settlement .player strong {
+  font-size: 11.5px;
+}
+#game .outcome .actions {
+  width: 100%;
+}
+#game .outcome .choice {
+  min-width: 160px;
+}
+/* The phone menu and settings share the Bevy panel and fixed header. */
+#game :is(.settings-window, .home-menu) .frame {
+  inset: 20px 44px 28px;
+  border: 1px solid var(--tc-gold-700);
+  background: var(--tc-window);
+  border-radius: 12px;
+  padding: 12px 16px;
+  grid-template-rows: 46px minmax(0, 1fr);
+  gap: 6px;
+}
+#game :is(.settings-window, .home-menu) .frame h1 {
+  color: var(--gold);
+  font-size: 24px;
+}
+#game :is(.settings-window, .home-menu) .frame h1::after {
+  display: none;
+}
+#game :is(.settings-window, .home-menu) .frame .trail .hit {
+  background: var(--tc-surface-2);
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+}
+#game .settings-window .frame header {
+  gap: 16px;
+}
+#game .settings-window .frame [data-do="back"] {
+  background: var(--tc-surface-2);
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+#game .home-menu .frame {
+  inset: 62px auto auto 50%;
+  transform: translateX(-50%);
+  width: min(650px, 100% - 32px);
+  height: 228px;
+}
+#game .home-menu .frame .game-panel {
+  height: 100%;
+  padding: 12px 23px 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  grid-template-rows: 46px 1fr;
+}
+#game .home-menu .game-panel .actions {
+  align-self: end;
+}
+#game .settings-pane {
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 16px;
+  padding-right: 12px;
+}
+#game .settings-pane .rail {
+  background: none;
+  align-content: start;
+  gap: 4px;
+  min-height: 0;
+}
+#game .settings-pane .rail button {
+  justify-content: flex-start;
+  font-size: 14px;
+  padding: 0 8px;
+  gap: 10px;
+}
+#game .settings-pane .rail button.active {
+  border-radius: 7px;
+  box-shadow: none;
+  background: var(--tc-surface-selected);
+}
+#game .settings-pane .rail svg {
+  width: 18px;
+  height: 18px;
+  color: currentColor;
+  flex-shrink: 0;
+}
+#game .settings-pane .surface {
+  padding: 10px;
+  justify-content: flex-start;
+  gap: 4px;
+}
+#game .settings-pane .surface > * {
+  flex-shrink: 0;
+}
+#game .settings-pane .surface h2 {
+  color: var(--gold);
+  font: 700 20px/24px var(--serif);
+  margin: 0 0 5px;
+}
+#game .settings-pane .actions {
+  justify-content: flex-start;
+}
+#game .settings-pane .setting {
+  grid-template-columns: 106px minmax(0, 1fr) 60px;
+  gap: 10px;
+  height: 44px;
+  font: 600 14px Inter;
+}
+#game .settings-pane input[type="range"] {
+  appearance: none;
+  margin: 0;
+  min-width: 0;
+  height: 44px;
+  background: linear-gradient(to right, #2eae86 var(--fill), #06162a var(--fill)) center / 100% 6px no-repeat;
+}
+#game .settings-pane input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #896031;
+  background: var(--gold);
+  border-radius: 50%;
+}
+#game .settings-pane input::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 2px solid #896031;
+  background: var(--gold);
+  border-radius: 50%;
+}
+#game .settings-pane output {
+  color: var(--secondary);
+}
+#game .settings-pane .setting,
+.breakdown > div {
+  border-color: var(--line);
+}
+#game .terminal {
+  color: #abf4eb;
+}
+#game .mode-list .option:has(svg) {
+  color: var(--gold);
+  background: linear-gradient(90deg, #164457cd, transparent);
+}
+#game .dialog .option:disabled {
+  color: var(--tc-text-disabled);
+}
+#game .mode-list .option span {
+  color: var(--muted);
+}
+#game .option:disabled {
+  opacity: 0.83;
+}
+
+#game .breakdown > div {
+  background: #12364e;
+}
+#game .breakdown > div:nth-child(even) {
+  background: #0c243b;
+}
+#game .center-stage .sigil {
+  flex-shrink: 0;
+}
+
+#game .mini-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 0;
+  max-height: 100%;
+}
+#game .mini-grid button {
+  flex: 1 0 17%;
+  overflow: hidden;
+  height: 55px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#game .mini-grid button small {
+  font: 600 10px Inter;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+#game[data-screen="avatar-studio"] .mini-grid button {
+  flex-basis: 23%;
+  height: 106px;
+}
+#game[data-screen="avatar-studio"] .mini-grid img {
+  width: 100%;
+  height: 81px;
+  object-position: 50% 24%;
+}
+#game .mini-grid button img {
+  width: 100%;
+}
+#game .frame .wardrobe .surface:has(.mini-grid) {
+  padding: 12px;
+}
+#game .mode-list .option {
+  border-bottom: 1px solid var(--tc-border-subtle);
+}
+#game .dialog .option:has(svg) {
+  box-shadow: inset 2px 0 var(--gold);
+}
+#game .frame h1 {
+  font-size: 20px;
+}
+#game .outcome {
+  background-image:
+    linear-gradient(180deg, #09172988, #031123cb),
+    url(../../client/assets/ui/verdant/backgrounds/living/victory/plate-720.jpg);
+}
+#game .outcome.lost {
+  background-image:
+    linear-gradient(180deg, #27162784, #081325db),
+    url(../../client/assets/ui/verdant/backgrounds/living/defeat/plate-720.jpg);
+}
+#game .game-panel {
+  max-width: 595px;
+  margin: auto;
+  padding: 11px 21px 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
+}
+#game .game-panel .choice {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+}
+#game .game-panel .choice svg {
+  color: var(--gold);
+  width: 19px;
+  height: 19px;
+}
+#game .game-panel .strong svg {
+  color: var(--tc-text-on-gold);
+}
+#game .game-panel .actions {
+  grid-column: 1/-1;
+}
+#game .game-panel .actions .choice {
+  width: auto;
+}
+#game .game-panel .actions:last-child {
+  margin-top: 9px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+#game .game-panel .actions:last-child .choice:only-child {
+  grid-column: 1/-1;
+  justify-self: center;
+  width: min(100%, 400px);
+}
+#game .panel-caption {
+  grid-column: 1/-1;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+#game .game-panel .choice:not(.strong) {
+  font: 600 13px Inter;
+}
+#game .game-panel .actions:not(:last-child) .choice {
+  border-color: var(--line);
+  background: none;
+  color: var(--secondary);
+}
+#game .game-panel .actions:not(:last-child) .choice:hover {
+  background: var(--tc-surface-hover);
+}
+#game .tc-panel {
+  box-shadow: none;
+}
+#game .tc-tile {
+  box-shadow: inset 0 0 20px #030e193a;
+}
+#game .center-stage:has(.sigil) {
+  position: relative;
+  isolation: isolate;
+}
+#game .center-stage:has(.sigil):before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 0%, #3aa3ba29, transparent 60%);
+}
+#game .loadout .load-player {
+  border-radius: 4px;
+}
+#game .frame .panel-caption {
+  margin-block: 1px 3px;
+}
+
+#game .comms {
+  inset: 16px 44px auto;
+  width: auto;
+  max-height: calc(100% - 32px);
+  padding: 10px;
+  box-shadow: 0 0 0 100vmax var(--tc-scrim);
+}
+#game .comms .compose {
+  gap: 8px;
+}
+#game .comms .compose input {
+  width: auto;
+  flex: 1;
+}
+#game .comms header {
+  margin-top: 6px;
+}
+#game .comms .scroll {
+  height: 142px;
+  padding: 12px;
+  background-color: var(--tc-surface-0);
+  border-radius: 5px;
+}
+
+#game .home-signature[hidden] {
+  display: none;
+}

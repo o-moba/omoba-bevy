@@ -20,5 +20,6 @@
   "edge.target.minion_caster": "Caster minion",
   "edge.target.tower": "Tower",
   "edge.target.base": "Base",
-  "edge.target.boss": "BOSS"
+  "edge.target.boss": "BOSS",
+  "edge.scoreboard.info": "Gold and team buffs"
 }

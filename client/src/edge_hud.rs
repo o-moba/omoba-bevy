@@ -17,7 +17,6 @@ use crate::{
     ui::{
         Activated, ModalId, ModalRoot, ScrollArea, TestId, UiAction, UiActionAppExt,
         kit_assets::{Icon, KitImage},
-        test_id::node_key,
         theme::{self as ui, ButtonKind, Form, TextStyle},
         tokens::{TextRole, border, color, radius, size, space},
         widgets::{
@@ -38,6 +37,7 @@ pub(crate) struct EdgeHudPlugin;
 #[derive(Resource, Default)]
 pub(crate) struct ScoreboardState {
     pub open: bool,
+    show_info: bool,
     namespace: Option<(u64, u64)>,
 }
 /// Presses on the match chrome and the scoreboard. The buttons keep their
@@ -46,13 +46,32 @@ pub(crate) struct ScoreboardState {
 enum EdgeAction {
     /// The score strip toggles the scoreboard.
     Score,
+    Info,
     /// The ≡ button opens the pause menu.
     Menu,
     /// The scoreboard's Close button and its backdrop.
     Close,
 }
 #[derive(Component)]
-struct EdgePart;
+enum EdgePart {
+    Match,
+    Target,
+    Board,
+    Info,
+}
+
+#[derive(Component)]
+enum ScorePart {
+    TargetColumn,
+    Root,
+    Panel,
+    Heading,
+    Rows,
+    Player,
+    Class,
+    Portrait,
+}
+
 /// The team kill totals of the score strip.
 #[derive(Component, Clone, Copy)]
 enum ScoreLabel {
@@ -202,14 +221,16 @@ const PROTECTED_ALPHA: f32 = 0.55;
 
 /// A shallow painted ribbon; the transparent 44px button behind it still
 /// opens the scoreboard without requiring a precise tap on small numbers.
-fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
+fn spawn_score_button(parent: &mut ChildSpawnerCommands, form: Form) {
+    use crate::ui::terrace::{self, GOLD, Glyph, MINT, PAPER};
+    let phone = form == Form::Phone;
     parent
         .spawn((
             crate::ui::widgets::button_bundle(
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Px(44.0),
-                    align_items: AlignItems::FlexStart,
+                    height: Val::Px(if phone { 44. } else { 40. }),
+                    align_items: AlignItems::Center,
                     ..default()
                 },
                 ButtonKind::Tile,
@@ -226,21 +247,28 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                 .spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(crate::hud_layout::plate::SCORE_STRIP_PHONE.y),
-                        padding: UiRect::horizontal(Val::Px(6.0)),
-                        column_gap: Val::Px(6.0),
+                        height: Val::Px(if phone {
+                            crate::hud_layout::plate::SCORE_STRIP_PHONE.y
+                        } else {
+                            40.
+                        }),
+                        padding: UiRect::horizontal(Val::Px(11.0)),
+                        column_gap: Val::Px(3.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(border::HAIRLINE)),
+
                         border_radius: BorderRadius::all(Val::Px(4.0)),
                         ..default()
                     },
-                    BackgroundColor(ui::perceptual(color::SURFACE_GLASS)),
-                    BorderColor::all(ui::perceptual(color::BORDER_HAIRLINE)),
                     Pickable::IGNORE,
-                    Name::new("PhoneScoreRibbon"),
+                    Name::new(if phone {
+                        "PhoneScoreRibbon"
+                    } else {
+                        "DesktopScoreRibbon"
+                    }),
                 ))
                 .with_children(|ribbon| {
+                    terrace::layer(ribbon, "mode.png");
                     ribbon
                         .spawn(Node {
                             column_gap: Val::Px(3.0),
@@ -249,15 +277,19 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         })
                         .with_children(|scores| {
                             for (label, ink) in [
-                                (Some(ScoreLabel::Green), color::TEAM_GREEN),
+                                (Some(ScoreLabel::Green), MINT),
                                 (None, color::TEXT_MUTED),
-                                (Some(ScoreLabel::Blue), color::TEAM_BLUE),
+                                (Some(ScoreLabel::Blue), Color::srgb(0.42, 0.79, 1.)),
                             ] {
+                                if label.is_none() {
+                                    scores.spawn(terrace::icon(Glyph::Swords, 14., GOLD));
+                                    continue;
+                                }
                                 let mut text = scores.spawn((
-                                    Text::new(if label.is_some() { "—" } else { ":" }),
+                                    Text::new("—"),
                                     ui::styled_text(
                                         TextStyle::new(TextRole::NumberSm)
-                                            .sized(crate::ui::tokens::Metric::new(11.0, 11.0)),
+                                            .sized(crate::ui::tokens::Metric::new(16., 16.)),
                                     ),
                                     TextColor(ink),
                                     TextLayout::no_wrap(),
@@ -272,10 +304,10 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         MatchClockLabel,
                         Name::new("MatchClockText"),
                         ui::styled_text(
-                            TextStyle::new(TextRole::Eyebrow)
-                                .sized(crate::ui::tokens::Metric::new(10.0, 10.0)),
+                            TextStyle::new(TextRole::NumberSm)
+                                .sized(crate::ui::tokens::Metric::new(13., 13.)),
                         ),
-                        TextColor(color::TEXT_MUTED),
+                        TextColor(PAPER),
                         TextLayout::no_wrap(),
                     ));
                     ribbon.spawn((
@@ -284,11 +316,12 @@ fn spawn_phone_score_button(parent: &mut ChildSpawnerCommands) {
                         Name::new("MatchKdaText"),
                         ui::styled_text(
                             TextStyle::new(TextRole::NumberSm)
-                                .sized(crate::ui::tokens::Metric::new(11.0, 11.0)),
+                                .sized(crate::ui::tokens::Metric::new(13., 13.)),
                         ),
-                        TextColor(color::TEXT_PRIMARY),
+                        TextColor(PAPER),
                         TextLayout::no_wrap(),
                     ));
+                    ribbon.spawn(terrace::icon(Glyph::Score, 13., GOLD));
                 });
         });
 }
@@ -302,94 +335,11 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                 ..default()
             },
             HudRegion::ScoreStrip,
-            EdgePart,
+            EdgePart::Match,
             ZIndex(14),
             Name::new("MatchScoreStrip"),
         ))
-        .with_children(|strip| {
-            if form == Form::Phone {
-                spawn_phone_score_button(strip);
-                return;
-            }
-            strip
-                .spawn(crate::ui::widgets::plate_button(
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        padding: UiRect::horizontal(Val::Px(space::S8 + border::FRAME)),
-                        column_gap: Val::Px(space::S8),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    EdgeAction::Score,
-                    "MatchScoreButton",
-                    KitParts::default(),
-                ))
-                .with_children(|button| {
-                    button
-                        .spawn(Node {
-                            column_gap: Val::Px(space::S4),
-                            align_items: AlignItems::Center,
-                            flex_shrink: 0.0,
-                            ..default()
-                        })
-                        .with_children(|scores| {
-                            for (label, ink) in [
-                                (Some(ScoreLabel::Green), color::TEAM_GREEN),
-                                (None, color::TEXT_MUTED),
-                                (Some(ScoreLabel::Blue), color::TEAM_BLUE),
-                            ] {
-                                let mut text = scores.spawn((
-                                    Text::new(if label.is_some() { "—" } else { ":" }),
-                                    ui::role_text(if form == Form::Phone {
-                                        TextRole::NumberSm
-                                    } else {
-                                        TextRole::NumberLg
-                                    }),
-                                    TextColor(ink),
-                                    TextLayout::no_wrap(),
-                                ));
-                                if let Some(label) = label {
-                                    text.insert(label);
-                                }
-                            }
-                        });
-                    button.spawn((
-                        Node {
-                            width: Val::Px(border::HAIRLINE),
-                            height: Val::Px(space::S24),
-                            ..default()
-                        },
-                        BackgroundColor(color::BORDER_SUBTLE),
-                    ));
-                    button
-                        .spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            flex_grow: 1.0,
-                            ..default()
-                        })
-                        .with_children(|column| {
-                            column.spawn((
-                                Text::new("—:—"),
-                                MatchClockLabel,
-                                Name::new("MatchClockText"),
-                                ui::role_text(TextRole::Eyebrow),
-                                TextColor(color::TEXT_MUTED),
-                                TextLayout::no_wrap(),
-                            ));
-                            column.spawn((
-                                Text::new("—/—/—"),
-                                ui::role_text(TextRole::NumberSm),
-                                TextColor(color::TEXT_PRIMARY),
-                                TextLayout::no_wrap(),
-                                KdaLabel,
-                                Name::new("MatchKdaText"),
-                            ));
-                        });
-                });
-        });
+        .with_children(|strip| spawn_score_button(strip, form));
     commands
         .spawn((
             Node {
@@ -404,7 +354,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
             let menu = if form == Form::Phone {
                 controls::compact_hud_icon_button(
                     root,
-                    Icon::NavSettings,
+                    Icon::NavMenu,
                     EdgeAction::Menu,
                     "MatchMenuButton",
                 )
@@ -419,7 +369,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                 )
             };
             root.commands().entity(menu).insert((
-                EdgePart,
+                EdgePart::Match,
                 Tooltip {
                     title: None,
                     body: "pause.title",
@@ -443,6 +393,8 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
             BackgroundColor(Color::srgba(0.0, 0.015, 0.02, 0.72)),
             ZIndex(90),
             ModalRoot(ModalId::Scoreboard),
+            EdgePart::Board,
+            ScorePart::Root,
             Name::new("ScoreboardRoot"),
         ))
         .with_children(|overlay| {
@@ -465,23 +417,55 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                         max_height: Val::Percent(92.0),
                         padding: UiRect::all(Val::Px(14.0)),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(8.0),
+                        row_gap: Val::Px(5.0),
                         ..ui::panel_node()
                     },
-                    KitImage::frame(crate::ui::kit_assets::Frame::Panel),
+                    // Native hairline and radius stay inside the safe area at
+                    // fractional and high display densities.
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
                     ZIndex(1),
+                    ScorePart::Panel,
                     Name::new("ScoreboardPanel"),
                 ))
                 .with_children(|panel| {
                     panel
                         .spawn((Node {
-                            justify_content: JustifyContent::SpaceBetween,
+                            height: Val::Px(44.0),
+                            flex_shrink: 0.,
+                            column_gap: Val::Px(8.),
                             align_items: AlignItems::Center,
                             ..default()
                         },))
                         .with_children(|row| {
-                            text(row, Localized::new("edge.scoreboard.title"), 24.0, ui::GOLD);
+                            let flank = |align| Node {
+                                flex_grow: 1.,
+                                flex_basis: Val::ZERO,
+                                align_items: AlignItems::Center,
+                                justify_content: align,
+                                column_gap: Val::Px(8.),
+                                ..default()
+                            };
+                            row.spawn(flank(JustifyContent::FlexStart))
+                                .with_children(|row| {
+                                    row.spawn((
+                                        Localized::new("edge.scoreboard.title").into_text(),
+                                        ui::styled_text(TextStyle::keep_case(TextRole::Heading)),
+                                        TextLayout::no_wrap(),
+                                        TextColor(ui::IVORY),
+                                    ));
+                                    let info = controls::sized_icon_button(
+                                        row,
+                                        Icon::NavInfo,
+                                        Form::Phone,
+                                        ButtonKind::Secondary,
+                                        EdgeAction::Info,
+                                        "ScoreboardInfoButton",
+                                    );
+                                    row.commands()
+                                        .entity(info)
+                                        .insert(AccessibleLabel(tr("edge.scoreboard.info").into()));
+                                });
                             row.spawn(Node {
                                 column_gap: Val::Px(12.0),
                                 align_items: AlignItems::Center,
@@ -503,21 +487,46 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                     ));
                                 }
                             });
-                            row.spawn((
-                                Button,
-                                button_node(64.0),
-                                BackgroundColor(ui::TILE),
-                                BorderColor::all(ui::EDGE),
-                                UiAction(EdgeAction::Close),
-                                TestId::new("ScoreboardCloseButton"),
-                            ))
-                            .with_children(|p| {
-                                text(p, Localized::new("edge.scoreboard.close"), 14.0, ui::IVORY)
-                            });
+                            row.spawn(flank(JustifyContent::FlexEnd))
+                                .with_children(|row| {
+                                    row.spawn((
+                                        Button,
+                                        button_node(82.0),
+                                        BackgroundColor(ui::TILE),
+                                        BorderColor::all(ui::EDGE),
+                                        UiAction(EdgeAction::Close),
+                                        TestId::new("ScoreboardCloseButton"),
+                                    ))
+                                    .with_children(|p| {
+                                        text(
+                                            p,
+                                            Localized::new("edge.scoreboard.close"),
+                                            14.0,
+                                            ui::IVORY,
+                                        )
+                                    });
+                                });
                         });
+                    panel.spawn((
+                        Node {
+                            display: Display::None,
+                            flex_shrink: 0.,
+                            padding: UiRect::axes(Val::Px(8.), Val::Px(4.)),
+                            border_radius: BorderRadius::all(Val::Px(4.)),
+                            ..default()
+                        },
+                        BackgroundColor(ui::PANEL_OPAQUE),
+                        Text::new(""),
+                        ui::text(13.0),
+                        TextColor(ui::GOLD),
+                        ScoreDetail,
+                        EdgePart::Info,
+                        Name::new("ScoreboardDetail"),
+                    ));
                     panel
                         .spawn((Node {
-                            column_gap: Val::Px(12.0),
+                            column_gap: Val::Px(10.0),
+                            min_height: Val::ZERO,
                             ..default()
                         },))
                         .with_children(|tables| {
@@ -527,36 +536,16 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                         width: Val::Percent(50.0),
                                         min_width: Val::Px(0.0),
                                         flex_direction: FlexDirection::Column,
-                                        row_gap: Val::Px(6.0),
+                                        row_gap: Val::Px(2.0),
+                                        min_height: Val::ZERO,
                                         ..default()
                                     },))
                                     .with_children(|col| {
-                                        text(
-                                            col,
-                                            Localized::new(if team == Team::Green {
-                                                "edge.team.green"
-                                            } else {
-                                                "edge.team.blue"
-                                            }),
-                                            20.0,
-                                            if team == Team::Green {
-                                                ui::JADE
-                                            } else {
-                                                Color::srgb(0.50, 0.72, 1.0)
-                                            },
-                                        );
-                                        spawn_score_row(
-                                            col,
-                                            [
-                                                "edge.column.player",
-                                                "edge.column.kda",
-                                                "edge.column.gold",
-                                            ]
-                                            .map(Localized::new),
-                                        );
+                                        spawn_score_row(col, team);
                                         col.spawn((
                                             Node {
-                                                height: Val::Px(190.0),
+                                                row_gap: Val::Px(2.0),
+                                                min_height: Val::ZERO,
                                                 flex_direction: FlexDirection::Column,
                                                 overflow: Overflow::scroll_y(),
                                                 ..default()
@@ -565,6 +554,7 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                             // drag from the first pixel.
                                             ScrollArea::wheel(28.0).hover_only().touch_drag(0.0),
                                             ScoreRows(team),
+                                            ScorePart::Rows,
                                             ScoreScroll,
                                             Name::new(if team == Team::Green {
                                                 "ScoreboardGreenRows"
@@ -575,13 +565,6 @@ fn setup(mut commands: Commands, mobile: Option<Res<MobileControls>>) {
                                     });
                             }
                         });
-                    panel.spawn((
-                        Text::new(""),
-                        ui::text(12.0),
-                        TextColor(ui::MUTED),
-                        ScoreDetail,
-                        Name::new("ScoreboardDetail"),
-                    ));
                 });
         });
 }
@@ -601,7 +584,7 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
         .spawn((
             game::hud_plate(true),
             HudRegion::TargetFrame,
-            EdgePart,
+            EdgePart::Target,
             ZIndex(14),
             Pickable::IGNORE,
             Name::new("TargetHealthRoot"),
@@ -644,6 +627,7 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
                         ..absolute(anatomy.column_x, anatomy.name_top)
                     },
                     TargetNameRow,
+                    ScorePart::TargetColumn,
                     Name::new("TargetHealthNameRow"),
                     Pickable::IGNORE,
                 ))
@@ -726,9 +710,11 @@ fn spawn_target_frame(commands: &mut Commands, form: Form) {
                         true,
                     );
                     let mut commands = slot.commands();
-                    commands
-                        .entity(bar)
-                        .insert((TargetBar, Name::new("TargetHealthBar")));
+                    commands.entity(bar).insert((
+                        TargetBar,
+                        ScorePart::TargetColumn,
+                        Name::new("TargetHealthBar"),
+                    ));
                     if let Some(fill) = parts.fill {
                         commands
                             .entity(fill)
@@ -818,7 +804,11 @@ fn actions(
     }
     let can_open = allowed && !other_modal;
     if state.open && back.just_pressed() {
-        state.open = false;
+        if state.show_info {
+            state.show_info = false;
+        } else {
+            state.open = false;
+        }
         back.consume();
     }
     if can_open && back.keys().just_pressed(KeyCode::Tab) {
@@ -837,6 +827,7 @@ fn actions(
     let pad_menu = (start && can_open).then_some(EdgeAction::Menu);
     for action in activated.read().map(|a| a.action).chain(pad_menu) {
         match action {
+            EdgeAction::Info if state.open => state.show_info = !state.show_info,
             EdgeAction::Close => state.open = false,
             EdgeAction::Score if can_open => state.open = !state.open,
             EdgeAction::Menu if can_open => {
@@ -846,6 +837,9 @@ fn actions(
             }
             _ => {}
         }
+    }
+    if !state.open && state.show_info {
+        state.show_info = false;
     }
 }
 /// Team kill totals (sum of `LiveScorePlayer.kills`), `None` before data.
@@ -1142,7 +1136,7 @@ fn update(
         Without<TargetBadgeText>,
     >,
     mut nodes: Query<
-        (Option<&Name>, Option<&TestId>, &mut Node),
+        (&EdgePart, &mut Node),
         (
             Without<TargetFill>,
             Without<TargetKindIcon>,
@@ -1226,21 +1220,16 @@ fn update(
     }
     let resting =
         session.join_confirmed() && matches!(game.state, GameState::Running) && !context.modal_open;
-    for (name, id, mut node) in &mut nodes {
-        let Some(name) = node_key(name, id) else {
-            continue;
+    for (part, mut node) in &mut nodes {
+        let show = match part {
+            EdgePart::Match => resting,
+            EdgePart::Target => resting && details.is_some(),
+            EdgePart::Board => state.open,
+            EdgePart::Info => state.open && state.show_info,
         };
-        let show = match name {
-            "MatchScoreStrip" | "MatchMenuButton" => Some(resting),
-            "TargetHealthRoot" => Some(resting && details.is_some()),
-            "ScoreboardRoot" => Some(state.open),
-            _ => None,
-        };
-        if let Some(show) = show {
-            let display = if show { Display::Flex } else { Display::None };
-            if node.display != display {
-                node.display = display;
-            }
+        let display = if show { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
         }
     }
     let Some(details) = details else {
@@ -1369,47 +1358,60 @@ fn update(
     }
 }
 /// Header aligned with the identity, K/D/A and gold cells. Level is on the portrait.
-fn spawn_score_row<L: UiLabel>(parent: &mut ChildSpawnerCommands, cells: [L; 3]) {
+const KDA_WIDTH: f32 = 60.;
+const GOLD_WIDTH: f32 = 60.;
+
+fn score_cell(width: f32) -> Node {
+    Node {
+        min_width: Val::ZERO,
+        width: Val::Px(width),
+        flex_grow: if width == 0. { 1. } else { 0. },
+        flex_shrink: 0.,
+        justify_content: if width == 0. {
+            JustifyContent::FlexStart
+        } else {
+            JustifyContent::FlexEnd
+        },
+        overflow: Overflow::clip(),
+        ..default()
+    }
+}
+
+fn spawn_score_row(parent: &mut ChildSpawnerCommands, team: Team) {
+    let (label, ink) = if team == Team::Green {
+        ("edge.team.green", color::TEAM_GREEN)
+    } else {
+        ("edge.team.blue", color::TEAM_BLUE)
+    };
     parent
-        .spawn((Node {
-            height: Val::Px(29.0),
-            min_height: Val::Px(29.0),
-            column_gap: Val::Px(8.0),
-            padding: UiRect::horizontal(Val::Px(8.0)).with_left(Val::Px(11.0)),
-            align_items: AlignItems::Center,
-            ..default()
-        },))
+        .spawn((
+            Node {
+                height: Val::Px(25.),
+                flex_shrink: 0.,
+                column_gap: Val::Px(6.),
+                padding: UiRect::horizontal(Val::Px(6.)).with_left(Val::Px(9.)),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ScorePart::Heading,
+            Name::new("ScoreboardHeading"),
+        ))
         .with_children(|row| {
-            for (value, (width, grow)) in
-                cells
-                    .into_iter()
-                    .zip([(0.0, 1.0), (64.0, 0.0), (52.0, 0.0)])
-            {
-                row.spawn((
-                    value.into_text(),
-                    ui::text(12.0),
-                    TextColor(ui::MUTED),
-                    TextLayout::justify(if grow > 0.0 {
-                        Justify::Left
-                    } else {
-                        Justify::Right
-                    }),
-                    Node {
-                        width: if grow > 0.0 {
-                            Val::Auto
-                        } else {
-                            Val::Px(width)
-                        },
-                        min_width: Val::Px(0.0),
-                        flex_grow: grow,
-                        flex_shrink: if grow > 0.0 { 1.0 } else { 0.0 },
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
+            for (key, width, tint) in [
+                (label, 0., ink),
+                ("edge.column.kda", KDA_WIDTH, ui::MUTED),
+                ("edge.column.gold", GOLD_WIDTH, color::TEXT_GOLD),
+            ] {
+                row.spawn(score_cell(width)).with_child((
+                    Localized::new(key).into_text(),
+                    ui::text(11.),
+                    TextColor(tint),
+                    TextLayout::no_wrap(),
                 ));
             }
         });
 }
+
 fn spawn_live_score_row(
     parent: &mut ChildSpawnerCommands,
     player: &LiveScorePlayer,
@@ -1430,17 +1432,18 @@ fn spawn_live_score_row(
     parent
         .spawn((
             Node {
-                height: Val::Px(48.0),
-                min_height: Val::Px(48.0),
+                height: Val::Px(44.0),
                 flex_shrink: 0.0,
                 width: Val::Percent(100.0),
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(8.0),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                column_gap: Val::Px(6.0),
+                padding: UiRect::horizontal(Val::Px(6.0)),
                 border: UiRect::left(Val::Px(3.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
+            ScorePart::Player,
+            Name::new("ScoreboardPlayer"),
             BackgroundColor(if own {
                 color::SURFACE_SELECTED
             } else {
@@ -1459,6 +1462,8 @@ fn spawn_live_score_row(
                     ..default()
                 },
                 BackgroundColor(color::SURFACE_3),
+                ScorePart::Portrait,
+                Name::new("ScoreboardPortrait"),
             ))
             .with_children(|portrait| {
                 if let Some(art) = art {
@@ -1479,7 +1484,7 @@ fn spawn_live_score_row(
                 }
                 portrait.spawn((
                     Text::new(player.level.to_string()),
-                    ui::role_text(TextRole::Caption),
+                    ui::text(11.),
                     TextColor(color::TEXT_GOLD),
                     BackgroundColor(color::SURFACE_0),
                     Node {
@@ -1501,13 +1506,16 @@ fn spawn_live_score_row(
             .with_children(|identity| {
                 identity.spawn((
                     Text::new(name),
-                    ui::role_text(TextRole::Label),
+                    crate::frontend::widgets::FittedLabel,
+                    ui::text(13.),
                     TextColor(ink),
                     TextLayout::no_wrap(),
                 ));
                 identity.spawn((
                     Text::new(data::hero_name(player.hero_class)),
-                    ui::role_text(TextRole::Caption),
+                    ScorePart::Class,
+                    Name::new("ScoreboardClass"),
+                    ui::text(11.),
                     TextColor(color::TEXT_MUTED),
                     TextLayout::no_wrap(),
                 ));
@@ -1515,21 +1523,16 @@ fn spawn_live_score_row(
             for (value, width, ink) in [
                 (
                     format!("{}/{}/{}", player.kills, player.deaths, player.assists),
-                    64.0,
+                    KDA_WIDTH,
                     ink,
                 ),
-                (player.earned_gold.to_string(), 52.0, color::TEXT_GOLD),
+                (player.earned_gold.to_string(), GOLD_WIDTH, color::TEXT_GOLD),
             ] {
-                row.spawn((
+                row.spawn(score_cell(width)).with_child((
                     Text::new(value),
-                    ui::role_text(TextRole::Number),
+                    ui::text(13.),
                     TextColor(ink),
-                    Node {
-                        width: Val::Px(width),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Right),
+                    TextLayout::no_wrap(),
                 ));
             }
         });
@@ -1548,11 +1551,14 @@ fn render_rows(
 ) {
     let id = local.single().ok().map(|p| p.0);
     let generation = locale.as_ref().map_or(0, |locale| locale.generation());
-    let next = (game.scoreboard.clone(), id, generation);
-    if previous.as_ref() == Some(&next) {
+    if previous.as_ref().is_some_and(|(last, player, lang)| {
+        *player == id
+            && *lang == generation
+            && last.as_ref().map(|b| &b.players) == game.scoreboard.as_ref().map(|b| &b.players)
+    }) {
         return;
     }
-    *previous = Some(next);
+    *previous = Some((game.scoreboard.clone(), id, generation));
     for (entity, team) in &rows {
         commands.entity(entity).despawn_related::<Children>();
         commands.entity(entity).with_children(|parent| {
@@ -1596,15 +1602,87 @@ fn render_rows(
         });
     }
 }
+/// Fixed controls cost 44 + 5 units. Spend vertical space on the players,
+/// compacting the heading before shrinking non-interactive rows.
+#[derive(Debug)]
+struct ScoreLayout {
+    inset: f32,
+    heading: f32,
+    row: f32,
+    body: f32,
+}
+
+impl ScoreLayout {
+    fn new(height: f32, phone: bool, count: usize) -> Self {
+        let count = count.clamp(3, 5) as f32;
+        let inset = if phone { 7. } else { 16. };
+        let room = height.floor() - 2. * (inset + 1.) - 44. - 5. - 2.;
+        let gaps = 2. * (count - 1.);
+        let target = if phone { 44. } else { 48. };
+        let heading = (room - gaps - target * count).clamp(19., 25.);
+        let available = (room - heading).max(0.);
+        let row = ((available - gaps) / count).floor().clamp(30., target);
+        Self {
+            inset,
+            heading,
+            row,
+            body: (count * row + gaps).min(available),
+        }
+    }
+}
+
 fn layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     mobile: Res<MobileControls>,
-    mut nodes: Query<(Option<&Name>, Option<&TestId>, &mut Node)>,
+    scale: Option<Res<UiScale>>,
+    game: Res<GameStateSnapshot>,
+    state: Res<ScoreboardState>,
+    detail: Query<&ComputedNode, With<ScoreDetail>>,
+    mut nodes: Query<(&ScorePart, &mut Node)>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let phone = mobile.enabled && window.height() < 600.0;
+    let factor = scale.map_or(1., |scale| scale.0.max(0.1));
+    let phone = window.height() / factor < 600.;
+    let [left, right, top, bottom] = if mobile.enabled {
+        [
+            mobile.safe.left,
+            mobile.safe.right,
+            mobile.safe.top,
+            mobile.safe.bottom,
+        ]
+        .map(|v| v / factor)
+    } else {
+        [0.; 4]
+    };
+    let height = window.height() / factor - top - bottom;
+    let width = window.width() / factor - left - right;
+    let count = game
+        .scoreboard
+        .as_ref()
+        .filter(|_| state.open)
+        .map_or(5, |board| {
+            let green = board
+                .players
+                .iter()
+                .filter(|p| p.team == Team::Green)
+                .count();
+            green.max(board.players.len() - green)
+        });
+    // Buffs and translated copy can add lines. Reserve the measured
+    // text block and its gap before fitting the two teams.
+    let info_height = if state.open && state.show_info {
+        detail
+            .single()
+            .map_or(0., |node| node.size().y * node.inverse_scale_factor())
+            .ceil()
+            .max(24.)
+            + 5.
+    } else {
+        0.
+    };
+    let board = ScoreLayout::new(height - info_height, phone, count);
     let target_column_width = if mobile.enabled {
         (crate::hud_layout::HudLayout::phone(&mobile)
             .target_frame
@@ -1614,51 +1692,50 @@ fn layout(
     } else {
         TargetAnatomy::of(Form::Desktop).column_w
     };
-    for (name, id, mut node) in &mut nodes {
-        match node_key(name, id).unwrap_or_default() {
-            "TargetHealthNameRow" | "TargetHealthBar" if mobile.enabled => {
-                node.width = Val::Px(target_column_width);
+    for (part, mut node) in &mut nodes {
+        match part {
+            ScorePart::TargetColumn => {
+                if mobile.enabled && node.width != Val::Px(target_column_width) {
+                    node.width = Val::Px(target_column_width);
+                }
             }
-            "ScoreboardRoot" => {
-                node.padding = if phone {
-                    UiRect {
-                        left: Val::Px(mobile.safe.left),
-                        right: Val::Px(mobile.safe.right),
-                        top: Val::Px(mobile.safe.top),
-                        bottom: Val::Px(mobile.safe.bottom),
-                    }
-                } else {
-                    UiRect::ZERO
+            _ if !state.open => continue,
+            ScorePart::Root => {
+                node.padding = UiRect {
+                    left: Val::Px(left),
+                    right: Val::Px(right),
+                    top: Val::Px(top),
+                    bottom: Val::Px(bottom),
                 };
             }
-            "ScoreboardPanel" => {
-                node.max_width = Val::Percent(if phone { 100.0 } else { 94.0 });
-                node.max_height = Val::Percent(if phone { 100.0 } else { 92.0 });
-                node.width = Val::Px(if phone {
-                    window.width() - mobile.safe.left - mobile.safe.right - 32.0
-                } else {
-                    1088.0
-                });
-                node.padding = UiRect::all(Val::Px(if phone { 12.0 } else { 16.0 }));
+            ScorePart::Panel => {
+                node.max_width = Val::Percent(100.);
+                node.max_height = Val::Percent(100.);
+                node.width = Val::Px((width - if phone { 24. } else { 48. }).clamp(1., 1088.));
+                node.padding = UiRect::all(Val::Px(board.inset));
             }
-            "ScoreboardGreenRows" | "ScoreboardBlueRows" => {
-                node.height = Val::Px(if phone {
-                    if window.height() <= 340.0 {
-                        135.0
-                    } else {
-                        220.0
-                    }
+            ScorePart::Heading => node.height = Val::Px(board.heading),
+            ScorePart::Rows => node.height = Val::Px(board.body),
+            ScorePart::Player => node.height = Val::Px(board.row),
+            ScorePart::Class => {
+                node.display = if board.row < 35. || width < 560. {
+                    Display::None
                 } else {
-                    280.0
-                });
+                    Display::Flex
+                }
             }
-            _ => {}
+            ScorePart::Portrait => {
+                let side = Val::Px((board.row - 5.).min(36.));
+                node.width = side;
+                node.height = side;
+            }
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_id::node_key;
     use bevy::input::{
         mouse::{MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},
@@ -1704,7 +1781,7 @@ mod tests {
         let ribbon = named(&mut app, "PhoneScoreRibbon");
         assert_eq!(
             app.world().get::<Node>(ribbon).unwrap().height,
-            Val::Px(24.0)
+            Val::Px(crate::hud_layout::plate::SCORE_STRIP_PHONE.y)
         );
         let score = named(&mut app, "MatchScoreButton");
         assert_eq!(
@@ -1742,6 +1819,8 @@ mod tests {
             window.resolution.set(width, 320.0);
             app.world_mut().spawn((window, PrimaryWindow));
             app.insert_resource(mobile)
+                .init_resource::<GameStateSnapshot>()
+                .init_resource::<ScoreboardState>()
                 .add_systems(Startup, setup)
                 .add_systems(PostUpdate, layout);
             app.update();
@@ -1869,6 +1948,49 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<ScoreboardState>().open);
     }
+    #[test]
+    fn back_dismisses_buff_details_before_the_scoreboard() {
+        let mut app = app();
+        app.init_resource::<crate::ui::BackPress>();
+        app.update();
+        app.world_mut().resource_mut::<ScoreboardState>().open = true;
+        app.update();
+        let info = named(&mut app, "ScoreboardInfoButton");
+        *app.world_mut().get_mut::<Interaction>(info).unwrap() = Interaction::Pressed;
+        app.update();
+        assert!(app.world().resource::<ScoreboardState>().show_info);
+        *app.world_mut().get_mut::<Interaction>(info).unwrap() = Interaction::None;
+        for open in [true, false] {
+            app.world_mut()
+                .resource_mut::<crate::ui::BackPress>()
+                .press();
+            app.update();
+            let board = app.world().resource::<ScoreboardState>();
+            assert!(!board.show_info && board.open == open);
+            assert!(
+                !app.world()
+                    .resource::<crate::pause_menu::PauseMenuState>()
+                    .open
+            );
+        }
+    }
+    #[test]
+    fn safe_phone_panel_budget_includes_two_complete_teams() {
+        for height in [280., 300., 320., 340., 360.] {
+            for rows in [3, 5] {
+                let b = ScoreLayout::new(height, true, rows);
+                let used = 2. * (b.inset + 1.) + 44. + 5. + b.heading + 2. + b.body;
+                assert!(used <= height);
+                assert!(rows as f32 * b.row + (rows - 1) as f32 * 2. <= b.body);
+                if height >= 320. {
+                    assert_eq!(b.row, 44.);
+                }
+            }
+        }
+        assert_eq!(ScoreLayout::new(340., true, 3).body, 136.);
+        assert_eq!(ScoreLayout::new(340., true, 6).body, 228.);
+    }
+
     #[test]
     fn open_scoreboard_rows_scroll_by_hovered_wheel_and_touch_drag() {
         let mut app = app();
@@ -2332,7 +2454,7 @@ mod tests {
             .iter(app.world())
             .map(|text| text.0.clone())
             .collect();
-        for expected in ["对局比分", "关闭", "绿队", "蓝队", "玩家", "KDA"] {
+        for expected in ["对局比分", "关闭", "绿队", "蓝队", "KDA"] {
             assert!(
                 texts.iter().any(|text| text == expected),
                 "{expected}: {texts:?}"

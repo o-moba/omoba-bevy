@@ -28,6 +28,7 @@
   "home.news.dismiss": "Закрыть",
   "home.quick_hint": "В быстром матче свободные места занимают боты.\nПрогресс в каждом матче · Рейтинг в PvP.",
   "home.slogan": "Выберите героя. Оставьте свой след.",
+  "home.button.appearance": "Внешность",
   "home.button.avatars": "Аватары",
   "home.button.history": "История матчей",
   "home.button.party": "Группа и друзья",
@@ -52,5 +53,12 @@
   "home.ranked.locked": "Рейтинг · ?\nМатчи {played}/{total}",
   "home.ranked.explain": "Рейтинг откроется после {total} сетевых матчей. Завершайте обычные PvP-матчи или играйте против ботов онлайн. Прогресс — {played}/{total}.",
   "home.ranked.wait": "Загружаем профиль. Попробуйте открыть рейтинг чуть позже.",
-  "home.ranked.between_seasons": "Ranked\nМежсезонье"
+  "home.ranked.between_seasons": "Ranked\nМежсезонье",
+  "home.modes.label": "{mode} · {context}",
+  "home.modes.title": "Режим игры",
+  "home.modes.classic": "Локально · 5×5",
+  "home.modes.bridge": "Локально · 3×3",
+  "home.modes.online": "Онлайн · 5×5",
+  "home.modes.local_hint": "Игра на устройстве без истории и рейтинга.",
+  "home.modes.coach": "Двигайтесь левым стиком. Удерживайте атаку."
 }

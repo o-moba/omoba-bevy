@@ -57,6 +57,8 @@ impl Plugin for SearchingScreenPlugin {
 
 #[derive(Component)]
 struct SearchingStatus;
+#[derive(Component)]
+struct SearchingHeading;
 
 /// The "hero · avatar" line under the status.
 #[derive(Component)]
@@ -169,7 +171,7 @@ fn spawn_searching(
             living_background::spawn(root, LivingScene::Stage, LivingBands::default(), form);
             root.spawn((
                 Node {
-                    width: Val::Px(620.0),
+                    width: Val::Px(if platform.is_mobile() { 740. } else { 620. }),
                     max_width: Val::Percent(92.0),
                     margin: UiRect::all(Val::Auto),
                     padding: UiRect::all(Val::Px(if platform.is_mobile() { 16.0 } else { 40.0 })),
@@ -181,26 +183,32 @@ fn spawn_searching(
                     row_gap: Val::Px(if platform.is_mobile() { 8.0 } else { 16.0 }),
                     ..default()
                 },
-                BackgroundColor(theme::PANEL_OPAQUE),
+                crate::ui::terrace::window_wash(),
                 BorderColor::all(theme::PANEL_EDGE),
                 Name::new("SearchingBody"),
             ))
             .with_children(|body| {
-                body.spawn(widgets::label(
-                    Localized::new("searching.title"),
-                    12.0,
-                    theme::GOLD,
-                ));
+                body.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|caption| {
+                    caption.spawn(crate::ui::terrace::icon(
+                        crate::ui::terrace::Glyph::Arena,
+                        23.,
+                        theme::GOLD,
+                    ));
+                    caption.spawn(widgets::label(
+                        Localized::new("searching.title"),
+                        12.0,
+                        theme::GOLD,
+                    ));
+                });
                 body.spawn((
-                    Node {
-                        width: Val::Px(48.0),
-                        height: Val::Px(3.0),
-                        margin: UiRect::bottom(Val::Px(12.0)),
-                        ..default()
-                    },
-                    BackgroundColor(theme::GOLD),
+                    widgets::heading(tr("searching.heading"), 34.0),
+                    SearchingHeading,
                 ));
-                body.spawn(widgets::heading(Localized::new("searching.heading"), 34.0));
                 body.spawn((
                     widgets::label("", 14.0, theme::GOLD),
                     SearchingQueue,
@@ -223,22 +231,36 @@ fn spawn_searching(
                     SearchingOffer,
                     Name::new("SearchingOffer"),
                 ));
-                let accept = screen_button(
-                    body,
-                    Localized::new("queue.ready.accept"),
-                    ButtonKind::Primary,
-                    SearchingAction::Accept,
-                    "SearchingAccept",
-                );
-                body.commands().entity(accept).insert(SearchingAccept);
-                let decline = screen_button(
-                    body,
-                    Localized::new("queue.ready.decline"),
-                    ButtonKind::Secondary,
-                    SearchingAction::Cancel,
-                    "SearchingDecline",
-                );
-                body.commands().entity(decline).insert(SearchingDecline);
+                // Both decisions share a row so the ready check has a stable
+                // target even when the queue status wraps.
+                body.spawn((
+                    Node {
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(12.),
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                    Name::new("SearchingReadyActions"),
+                ))
+                .with_children(|body| {
+                    let accept = screen_button(
+                        body,
+                        Localized::new("queue.ready.accept"),
+                        ButtonKind::Primary,
+                        SearchingAction::Accept,
+                        "SearchingAccept",
+                    );
+                    body.commands().entity(accept).insert(SearchingAccept);
+                    let decline = screen_button(
+                        body,
+                        Localized::new("queue.ready.decline"),
+                        ButtonKind::Secondary,
+                        SearchingAction::Cancel,
+                        "SearchingDecline",
+                    );
+                    body.commands().entity(decline).insert(SearchingDecline);
+                });
                 let also_casual = screen_button(
                     body,
                     Localized::new("queue.offer.accept"),
@@ -284,6 +306,16 @@ fn spawn_searching(
                     "SearchingCancel",
                 );
                 body.commands().entity(cancel).insert(SearchingCancel);
+                if platform.is_mobile() {
+                    body.commands().entity(cancel).insert(Node {
+                        width: Val::Percent(78.),
+                        ..crate::ui::widgets::button_node(
+                            crate::ui::widgets::ButtonSize::Regular,
+                            ButtonKind::Secondary,
+                            form,
+                        )
+                    });
+                }
             });
         });
 }
@@ -337,6 +369,8 @@ fn searching_actions(
 }
 
 fn refresh_ready(
+    mut heading: Query<&mut Text, With<SearchingHeading>>,
+    session: Res<ClientSession>,
     career: Res<CareerClient>,
     flow: Option<Res<MatchServiceClient>>,
     mut buttons: Query<
@@ -353,7 +387,20 @@ fn refresh_ready(
         )>,
     >,
 ) {
-    let ready = flow.as_deref().and_then(|f| f.ready_check(&career.view));
+    let ready = flow
+        .as_deref()
+        .filter(|_| session.is_connected())
+        .and_then(|f| f.ready_check(&career.view));
+    let title = tr(if ready.is_some() {
+        "searching.heading.ready"
+    } else {
+        "searching.heading"
+    });
+    for mut heading in &mut heading {
+        if heading.0 != title {
+            heading.0 = title.to_owned();
+        }
+    }
     for (mut node, accept, decline, cancel) in &mut buttons {
         let show = (accept.is_some() && ready.is_some_and(|(_, answered)| !answered))
             || (decline.is_some() && ready.is_some())

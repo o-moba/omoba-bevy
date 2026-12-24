@@ -7,6 +7,7 @@
   "searching.hero": "{hero} · {avatar}",
   "searching.default_avatar": "默认形象",
   "searching.title": "匹配",
+  "searching.heading.ready": "准备确认",
   "searching.heading": "正在寻找对局",
   "searching.match.connecting": "正在将你的资料接入匹配系统…",
   "searching.match.capacity": "所有竞技场均已占用。你在队列中的位置已保留。",

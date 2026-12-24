@@ -33,7 +33,7 @@ impl Plugin for LobbyScreenPlugin {
         app.add_ui_action::<LobbyAction>()
             .add_systems(
                 OnEnter(AppScreen::Lobby),
-                (spawn_backdrop, spawn_lobby, request_friends_on_enter),
+                (spawn_backdrop, sync_lobby, request_friends_on_enter),
             )
             .add_systems(
                 PostUpdate,
@@ -41,7 +41,7 @@ impl Plugin for LobbyScreenPlugin {
             )
             .add_systems(
                 Update,
-                (lobby_actions, refresh_lobby)
+                (lobby_actions, sync_lobby)
                     .chain()
                     .after(UiSet::Dispatch)
                     .run_if(in_state(AppScreen::Lobby)),
@@ -65,7 +65,19 @@ pub(crate) enum LobbyAction {
 }
 
 #[derive(Component)]
-struct LobbyRoot;
+struct LobbyRoot {
+    view: LobbySignature,
+    phone: bool,
+}
+
+#[derive(Component)]
+enum LobbySlot {
+    Leave,
+    Count,
+    Nameplates,
+    Launch,
+    SocialHeader,
+}
 
 /// What the invite column offers for one online player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +217,7 @@ fn roster_identity(member: &shared::party::PartyMember) -> (&str, String) {
 #[derive(PartialEq, Clone)]
 struct LobbySignature {
     view: PartyView,
+    own_name: String,
     live: bool,
     public: bool,
     friends: bool,
@@ -234,8 +247,19 @@ fn signature(
     character: crate::team::CharacterChoice,
 ) -> LobbySignature {
     let now = std::time::Instant::now();
+    let mut view = party.view.clone();
+    // The server decrements invite TTLs every second. They are not drawn.
+    for invite in &mut view.invites {
+        invite.expires_in_secs = 0;
+    }
     LobbySignature {
-        view: party.view.clone(),
+        view,
+        own_name: career
+            .view
+            .profile
+            .as_ref()
+            .map_or(&career.nickname, |p| &p.nickname)
+            .clone(),
         live: party.is_live(now),
         public: career.view.match_service.is_some(),
         friends: career.view.storage_enabled,
@@ -277,9 +301,9 @@ fn spawn_backdrop(mut commands: Commands, platform: Res<crate::ui::UiPlatform>) 
                     ..default()
                 },
                 BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.88), 0.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.28), 40.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.07, 0.065, 0.94), 100.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.88), 0.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.28), 40.0),
+                    ColorStop::percent(theme::BACKDROP.with_alpha(0.94), 100.0),
                 ])),
                 Pickable::IGNORE,
             ));
@@ -287,22 +311,17 @@ fn spawn_backdrop(mut commands: Commands, platform: Res<crate::ui::UiPlatform>) 
 }
 
 fn lobby_canvas(mobile: bool, viewport: Vec2, scale: f32) -> (bool, Node, UiTransform) {
+    use crate::ui::viewport::MenuCanvas;
     let phone = mobile && viewport.y < 600.0;
     let reference = if phone {
-        Vec2::new(844.0, 390.0)
+        MenuCanvas::PHONE
     } else {
-        Vec2::new(1280.0, 720.0)
+        Vec2::from(theme::metric::REFERENCE)
     };
-    let scale = scale.max(0.1);
-    let fit = (viewport.x / reference.x).min(viewport.y / reference.y);
+    let canvas = MenuCanvas::fit(viewport, scale, reference, None);
     (
         phone,
         Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px((viewport.x / scale - reference.x) * 0.5),
-            top: Val::Px((viewport.y / scale - reference.y) * 0.5),
-            width: Val::Px(reference.x),
-            height: Val::Px(reference.y),
             padding: if phone {
                 UiRect {
                     left: Val::Px(32.0),
@@ -315,9 +334,9 @@ fn lobby_canvas(mobile: bool, viewport: Vec2, scale: f32) -> (bool, Node, UiTran
             },
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(if phone { 10.0 } else { 20.0 }),
-            ..default()
+            ..canvas.node
         },
-        UiTransform::from_scale(Vec2::splat(fit / scale)),
+        canvas.transform,
     )
 }
 
@@ -404,7 +423,7 @@ fn sync_scrollbar(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_lobby(
+fn sync_lobby(
     mut commands: Commands,
     party: Res<PartyClient>,
     career: Res<crate::career::CareerClient>,
@@ -417,6 +436,10 @@ fn spawn_lobby(
     locale: Option<Res<Locale>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     scale: Res<UiScale>,
+    roots: Query<(Entity, &LobbyRoot)>,
+    slots: Query<(Entity, &LobbySlot)>,
+    scroll: Query<(Entity, &Children), With<LobbySocialScroll>>,
+    rows: Query<&SocialRow>,
 ) {
     if automation_bypass() {
         return;
@@ -425,6 +448,24 @@ fn spawn_lobby(
         Vec2::new(w.width(), w.height())
     });
     let (phone, canvas, transform) = lobby_canvas(platform.is_mobile(), viewport, scale.0);
+    let mounted = roots.single().ok();
+    let now = std::time::Instant::now();
+    if let Some((_, root)) = mounted
+        && !party.is_changed()
+        && !career.is_changed()
+        && !session.is_changed()
+        && !card.is_changed()
+        && !selection.is_changed()
+        && !connection.as_ref().is_some_and(|c| c.is_changed())
+        && root.view.viewport == (viewport.x.to_bits(), viewport.y.to_bits())
+        && root.view.scale == scale.0.to_bits()
+        && root.phone == phone
+        && root.view.locale == locale.as_deref().map_or(0, Locale::generation)
+        && party.is_live(now) == root.view.live
+        && party.notice(now) == root.view.notice.as_ref()
+    {
+        return;
+    }
     let sig = signature(
         &party,
         &career,
@@ -436,18 +477,79 @@ fn spawn_lobby(
         crate::party::presence_avatar(&card, &selection),
         selection.character,
     );
+
+    if mounted.is_some_and(|(_, root)| root.view == sig && root.phone == phone) {
+        return;
+    }
     let view = &sig.view;
-    stage.members = stage_members(view, sig.avatar.clone(), sig.character);
-    let own_name = career
-        .view
-        .profile
-        .as_ref()
-        .map_or_else(|| career.nickname.clone(), |p| p.nickname.clone());
+    let members = stage_members(view, sig.avatar.clone(), sig.character);
+    if stage.members != members {
+        stage.members = members;
+    }
+
+    if let Some((entity, current)) = mounted {
+        let prev = &current.view;
+        if current.phone == phone && prev.locale == sig.locale {
+            if prev.viewport != sig.viewport || prev.scale != sig.scale {
+                commands.entity(entity).insert((canvas, transform));
+            }
+            for (slot, kind) in &slots {
+                match kind {
+                    LobbySlot::Leave if prev.view.party.is_some() != view.party.is_some() => {
+                        commands
+                            .entity(slot)
+                            .despawn_related::<Children>()
+                            .with_children(|p| spawn_leave(p, view, phone));
+                    }
+                    LobbySlot::Count if prev.view.member_count() != view.member_count() => {
+                        commands.entity(slot).insert(Text::new(member_count(view)));
+                    }
+                    LobbySlot::Nameplates
+                        if prev.view.party != view.party
+                            || prev.view.you != view.you
+                            || prev.own_name != sig.own_name =>
+                    {
+                        commands
+                            .entity(slot)
+                            .despawn_related::<Children>()
+                            .with_children(|p| paint_nameplates(p, view, &sig.own_name, phone));
+                    }
+                    LobbySlot::Launch if launch_changed(prev, &sig) => {
+                        commands
+                            .entity(slot)
+                            .despawn_related::<Children>()
+                            .with_children(|p| paint_launch(p, &sig, phone));
+                    }
+                    LobbySlot::SocialHeader if prev.friends != sig.friends => {
+                        commands
+                            .entity(slot)
+                            .despawn_related::<Children>()
+                            .with_children(|p| paint_social_header(p, &sig, phone));
+                    }
+                    _ => {}
+                }
+            }
+            if let Ok((column, children)) = scroll.single() {
+                let previous = children
+                    .iter()
+                    .filter_map(|id| rows.get(id).ok().map(|row| (id, row)))
+                    .collect();
+                commands
+                    .entity(column)
+                    .with_children(|p| paint_rows(p, &sig, phone, previous));
+            }
+            commands
+                .entity(entity)
+                .insert(LobbyRoot { view: sig, phone });
+            return;
+        }
+        // Only a breakpoint or a new language changes the entire shell.
+        commands.entity(entity).despawn();
+    }
     commands
         .spawn((
             canvas,
             transform,
-            LobbyRoot,
             ZIndex(theme::SCREEN_Z),
             bevy::state::state_scoped::DespawnOnExit(AppScreen::Lobby),
             Name::new("LobbyScreen"),
@@ -486,16 +588,9 @@ fn spawn_lobby(
                         ..default()
                     })
                     .with_children(|actions| {
-                        if view.party.is_some() {
-                            button(
-                                actions,
-                                tr("lobby.button.leave"),
-                                if phone { 112.0 } else { 136.0 },
-                                ButtonKind::Link,
-                                LobbyAction::Leave,
-                                "LobbyLeave",
-                            );
-                        }
+                        actions
+                            .spawn((Node::default(), LobbySlot::Leave))
+                            .with_children(|p| spawn_leave(p, view, phone));
                         button(
                             actions,
                             tr("common.back"),
@@ -534,13 +629,13 @@ fn spawn_lobby(
                             ..default()
                         })
                         .with_children(|row| {
-                            row.spawn(label(
-                                trf(
-                                    "lobby.stage.count",
-                                    &[("count", &view.member_count()), ("max", &MAX_PARTY_SIZE)],
+                            row.spawn((
+                                label(
+                                    member_count(view),
+                                    if phone { 11. } else { 13. },
+                                    theme::GOLD,
                                 ),
-                                if phone { 11.0 } else { 13.0 },
-                                theme::GOLD,
+                                LobbySlot::Count,
                             ));
                             row.spawn((
                                 label(
@@ -553,7 +648,7 @@ fn spawn_lobby(
                                     border_radius: BorderRadius::all(Val::Px(4.0)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.02, 0.06, 0.05, 0.82)),
+                                BackgroundColor(theme::BACKDROP.with_alpha(0.82)),
                             ));
                         });
                     column
@@ -584,238 +679,233 @@ fn spawn_lobby(
                                 Name::new("LobbyStageImage"),
                             ));
                         });
-                    spawn_nameplates(column, view, &own_name, phone);
+                    spawn_nameplates(column, view, &sig.own_name, phone);
                     column
-                        .spawn(Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(if phone { 3.0 } else { 10.0 }),
-                            margin: UiRect::top(Val::Px(if phone { 6.0 } else { 16.0 })),
-                            flex_shrink: 0.0,
-                            ..default()
-                        })
+                        .spawn((
+                            LobbySlot::Launch,
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::Center,
+                                row_gap: Val::Px(if phone { 3.0 } else { 10.0 }),
+                                margin: UiRect::top(Val::Px(if phone { 6.0 } else { 16.0 })),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ))
                         .with_children(|footer| {
-                            footer
-                                .spawn(Node {
-                                    column_gap: Val::Px(10.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    height: Val::Px(48.0),
-                                    ..default()
-                                })
-                                .with_children(|actions| {
-                                    if view.can_launch() {
-                                        button(
-                                            actions,
-                                            tr("lobby.button.play_bots"),
-                                            if phone { 176.0 } else { 272.0 },
-                                            ButtonKind::Primary,
-                                            LobbyAction::Play(MatchPreference::BotPractice),
-                                            "LobbyPlayBots",
-                                        );
-                                        // The public lobby's PvP queues (LR-08).
-                                        if sig.public {
-                                            for (label, queue, id) in [
-                                                (
-                                                    "queue.casual",
-                                                    MatchPreference::Casual,
-                                                    "LobbyCasual",
-                                                ),
-                                                (
-                                                    "queue.ranked",
-                                                    MatchPreference::Ranked,
-                                                    "LobbyRanked",
-                                                ),
-                                            ] {
-                                                button(
-                                                    actions,
-                                                    tr(label),
-                                                    if phone { 142.0 } else { 208.0 },
-                                                    ButtonKind::Secondary,
-                                                    LobbyAction::Play(queue),
-                                                    id,
-                                                );
-                                            }
-                                        }
-                                    } else {
-                                        let waiting = view
-                                            .party
-                                            .as_ref()
-                                            .and_then(|p| p.members.iter().find(|m| m.leader))
-                                            .map_or_else(
-                                                || tr("lobby.waiting_for_leader").to_owned(),
-                                                |m| {
-                                                    trf(
-                                                        "lobby.waiting_for",
-                                                        &[("leader", &m.nickname)],
-                                                    )
-                                                },
-                                            );
-                                        actions.spawn((
-                                            label(
-                                                waiting,
-                                                if phone { 12.0 } else { 16.0 },
-                                                theme::GOLD,
-                                            ),
-                                            Node {
-                                                max_width: Val::Px(if phone {
-                                                    490.0
-                                                } else {
-                                                    780.0
-                                                }),
-                                                ..default()
-                                            },
-                                            TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                                        ));
-                                    }
-                                });
-                            if !phone {
-                                footer.spawn(label(
-                                    tr(if view.party.is_some() {
-                                        "lobby.hint.party"
-                                    } else {
-                                        "lobby.hint.solo"
-                                    }),
-                                    13.0,
-                                    theme::MUTED,
-                                ));
-                            }
+                            paint_launch(footer, &sig, phone);
                         });
                 });
                 spawn_social(body, &sig, phone);
             });
-        });
+        })
+        .insert(LobbyRoot { view: sig, phone });
 }
 
+fn member_count(view: &PartyView) -> String {
+    trf(
+        "lobby.stage.count",
+        &[("count", &view.member_count()), ("max", &MAX_PARTY_SIZE)],
+    )
+}
+
+fn spawn_leave(actions: &mut ChildSpawnerCommands, view: &PartyView, phone: bool) {
+    if view.party.is_some() {
+        button(
+            actions,
+            tr("lobby.button.leave"),
+            if phone { 112.0 } else { 136.0 },
+            ButtonKind::Link,
+            LobbyAction::Leave,
+            "LobbyLeave",
+        );
+    }
+}
+
+fn launch_changed(old: &LobbySignature, next: &LobbySignature) -> bool {
+    let leader = |s: &LobbySignature| s.view.party.as_ref().map(|p| p.leader);
+    old.public != next.public
+        || old.view.can_launch() != next.view.can_launch()
+        || leader(old) != leader(next)
+        || (!next.view.can_launch() && old.view.party != next.view.party)
+}
+
+fn paint_launch(footer: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: bool) {
+    let view = &sig.view;
+    footer
+        .spawn(Node {
+            column_gap: Val::Px(10.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            height: Val::Px(48.0),
+            ..default()
+        })
+        .with_children(|actions| {
+            if view.can_launch() {
+                button(
+                    actions,
+                    tr("lobby.button.play_bots"),
+                    if phone { 176.0 } else { 272.0 },
+                    ButtonKind::Primary,
+                    LobbyAction::Play(MatchPreference::BotPractice),
+                    "LobbyPlayBots",
+                );
+                // The public lobby's PvP queues (LR-08).
+                if sig.public {
+                    for (label, queue, id) in [
+                        ("queue.casual", MatchPreference::Casual, "LobbyCasual"),
+                        ("queue.ranked", MatchPreference::Ranked, "LobbyRanked"),
+                    ] {
+                        button(
+                            actions,
+                            tr(label),
+                            if phone { 142.0 } else { 208.0 },
+                            ButtonKind::Secondary,
+                            LobbyAction::Play(queue),
+                            id,
+                        );
+                    }
+                }
+            } else {
+                let waiting = view
+                    .party
+                    .as_ref()
+                    .and_then(|p| p.members.iter().find(|m| m.leader))
+                    .map_or_else(
+                        || tr("lobby.waiting_for_leader").to_owned(),
+                        |m| trf("lobby.waiting_for", &[("leader", &m.nickname)]),
+                    );
+                actions.spawn((
+                    label(waiting, if phone { 12.0 } else { 16.0 }, theme::GOLD),
+                    Node {
+                        max_width: Val::Px(if phone { 490.0 } else { 780.0 }),
+                        ..default()
+                    },
+                    TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                ));
+            }
+        });
+    if !phone {
+        footer.spawn(label(
+            tr(if view.party.is_some() {
+                "lobby.hint.party"
+            } else {
+                "lobby.hint.solo"
+            }),
+            13.0,
+            theme::MUTED,
+        ));
+    }
+}
 fn spawn_nameplates(
     parent: &mut ChildSpawnerCommands,
     view: &PartyView,
     own_name: &str,
     phone: bool,
 ) {
-    let ordered = ordered_members(view);
-    let count = ordered.len().max(1);
     parent
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(if phone { 35.0 } else { 56.0 }),
-            flex_shrink: 0.0,
-            ..default()
-        })
-        .with_children(|row| {
-            for index in 0..count {
-                let member = ordered.get(index);
-                let you = member.is_none_or(|m| m.player_id == view.you);
-                let name = member.map_or(own_name, |m| m.nickname.as_str());
-                let (status, color) =
-                    member.map_or((tr("lobby.solo_hint"), theme::MUTED), |m| member_status(m));
-                let status = if member.is_some_and(|m| m.leader) {
-                    tr("lobby.stage.leader")
-                } else if you {
-                    tr("lobby.stage.you")
-                } else {
-                    status
-                };
-                let width = if phone {
-                    if count > 3 { 76.0 } else { 148.0 }
-                } else if count > 3 {
-                    112.0
-                } else {
-                    220.0
-                };
-                let x = super::party_stage::slot_anchor(index, count).x;
-                row.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Percent(x * 100.0),
-                        width: Val::Px(width),
-                        height: Val::Percent(100.0),
-                        margin: UiRect::left(Val::Px(-width * 0.5)),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::top(Val::Px(if phone { 2.0 } else { 6.0 })),
-                        border: UiRect::top(Val::Px(if you { 2.0 } else { 1.0 })),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BorderColor::all(if you { theme::GOLD } else { theme::PANEL_EDGE }),
-                    BackgroundColor(Color::srgba(0.02, 0.06, 0.05, 0.82)),
-                    Name::new(format!("LobbyMemberPlate{index}")),
-                ))
-                .with_children(|plate| {
-                    plate.spawn((
-                        label(
-                            plate_name(name, width, if phone { 12.0 } else { 16.0 }),
-                            if phone { 12.0 } else { 16.0 },
-                            theme::IVORY,
-                        ),
-                        TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                        Node {
-                            // Do not let the measured text shrink its own
-                            // available width on every elision pass.
-                            width: Val::Percent(100.0),
-                            min_width: Val::Px(0.0),
-                            ..default()
-                        },
-                        widgets::FittedLabel,
-                        Name::new(format!("LobbyMemberName-{index}")),
-                    ));
-                    plate.spawn((
-                        label(
-                            status,
-                            if phone { 10.0 } else { 12.0 },
-                            if you { theme::GOLD } else { color },
-                        ),
-                        TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                        Node {
-                            // Do not let the measured text shrink its own
-                            // available width on every elision pass.
-                            width: Val::Percent(100.0),
-                            min_width: Val::Px(0.0),
-                            ..default()
-                        },
-                        widgets::FittedLabel,
-                        Name::new(format!("LobbyMemberStatus-{index}")),
-                    ));
-                });
-            }
-        });
+        .spawn((
+            LobbySlot::Nameplates,
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(if phone { 35.0 } else { 56.0 }),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ))
+        .with_children(|row| paint_nameplates(row, view, own_name, phone));
 }
 
-/// Conservative glyph budget keeps the beginning and a visible ellipsis.
-/// Full names remain in the scrolling member list. CJK/wide glyphs use a full em.
-pub(super) fn plate_name(name: &str, width: f32, size: f32) -> String {
-    let weight = |c: char| {
-        if c as u32 >= 0x2e80 {
-            1.05
-        } else if c.is_whitespace() {
-            0.35
-        } else if c.is_uppercase() {
-            0.72
+fn paint_nameplates(row: &mut ChildSpawnerCommands, view: &PartyView, own_name: &str, phone: bool) {
+    let ordered = ordered_members(view);
+    let count = ordered.len().max(1);
+    for index in 0..count {
+        let member = ordered.get(index);
+        let you = member.is_none_or(|m| m.player_id == view.you);
+        let name = member.map_or(own_name, |m| m.nickname.as_str());
+        let (status, color) =
+            member.map_or((tr("lobby.solo_hint"), theme::MUTED), |m| member_status(m));
+        let status = if member.is_some_and(|m| m.leader) {
+            tr("lobby.stage.leader")
+        } else if you {
+            tr("lobby.stage.you")
         } else {
-            0.63
-        }
-    };
-    let budget = (width - 8.0) / size;
-    if name.chars().map(weight).sum::<f32>() <= budget {
-        return name.to_owned();
+            status
+        };
+        let width = if phone {
+            if count > 3 { 76.0 } else { 148.0 }
+        } else if count > 3 {
+            112.0
+        } else {
+            220.0
+        };
+        let anchor = super::party_stage::slot_anchor(index, count).x;
+        let (x, width) = if phone && count >= 4 {
+            let slot = (0..count)
+                .filter(|&i| super::party_stage::slot_anchor(i, count).x < anchor)
+                .count();
+            (
+                (slot as f32 + 0.5) / count as f32,
+                (450. / count as f32 - 4.).min(106.),
+            )
+        } else {
+            (anchor, width)
+        };
+        row.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(x * 100.0),
+                width: Val::Px(width),
+                height: Val::Percent(100.0),
+                margin: UiRect::left(Val::Px(-width * 0.5)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                padding: UiRect::top(Val::Px(if phone { 2.0 } else { 6.0 })),
+                border: UiRect::top(Val::Px(if you { 2.0 } else { 1.0 })),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BorderColor::all(if you { theme::GOLD } else { theme::PANEL_EDGE }),
+            BackgroundColor(theme::BACKDROP.with_alpha(0.82)),
+            Name::new(format!("LobbyMemberPlate{index}")),
+        ))
+        .with_children(|plate| {
+            plate.spawn((
+                label(name, if phone { 12.0 } else { 16.0 }, theme::IVORY),
+                TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                Node {
+                    // Do not let the measured text shrink its own
+                    // available width on every elision pass.
+                    width: Val::Percent(100.0),
+                    min_width: Val::Px(0.0),
+                    ..default()
+                },
+                widgets::FittedLabel,
+                Name::new(format!("LobbyMemberName-{index}")),
+            ));
+            plate.spawn((
+                label(
+                    status,
+                    if phone { 10.0 } else { 12.0 },
+                    if you { theme::GOLD } else { color },
+                ),
+                TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                Node {
+                    // Do not let the measured text shrink its own
+                    // available width on every elision pass.
+                    width: Val::Percent(100.0),
+                    min_width: Val::Px(0.0),
+                    ..default()
+                },
+                widgets::FittedLabel,
+                Name::new(format!("LobbyMemberStatus-{index}")),
+            ));
+        });
     }
-    let mut used = 1.0; // reserve the ellipsis
-    let mut result = String::new();
-    for ch in name.chars() {
-        used += weight(ch);
-        if used > budget {
-            break;
-        }
-        result.push(ch);
-    }
-    result.push('…');
-    result
 }
 
 fn spawn_social(parent: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: bool) {
-    let view = &sig.view;
     parent
         .spawn((
             Node {
@@ -828,34 +918,23 @@ fn spawn_social(parent: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: 
                 border_radius: BorderRadius::all(Val::Px(12.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.025, 0.075, 0.067, 0.95)),
+            BackgroundColor(theme::BACKDROP.with_alpha(0.95)),
             BorderColor::all(theme::PANEL_EDGE),
             Name::new("LobbySocial"),
         ))
         .with_children(|panel| {
             panel
-                .spawn(Node {
-                    flex_shrink: 0.0,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
+                .spawn((
+                    LobbySlot::SocialHeader,
+                    Node {
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
                 .with_children(|header| {
-                    header.spawn(label(
-                        tr("lobby.social.title"),
-                        if phone { 16.0 } else { 20.0 },
-                        theme::GOLD,
-                    ));
-                    if sig.friends {
-                        button(
-                            header,
-                            tr("lobby.button.friends"),
-                            if phone { 118.0 } else { 132.0 },
-                            ButtonKind::Link,
-                            LobbyAction::Friends,
-                            "LobbyFriends",
-                        );
-                    }
+                    paint_social_header(header, sig, phone);
                 });
             panel
                 .spawn(Node {
@@ -879,145 +958,7 @@ fn spawn_social(parent: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: 
                         Name::new("LobbySocialScroll"),
                     ))
                     .with_children(|column| {
-                        for invite in &view.invites {
-                            column
-                                .spawn((
-                                    social_card(),
-                                    BackgroundColor(theme::TILE),
-                                    Name::new("LobbyInvite"),
-                                ))
-                                .with_children(|panel| {
-                                    panel.spawn(label(
-                                        trf(
-                                            "lobby.invite_from",
-                                            &[("name", &invite.from_nickname)],
-                                        ),
-                                        13.0,
-                                        theme::IVORY,
-                                    ));
-                                    panel
-                                        .spawn(Node {
-                                            column_gap: Val::Px(6.0),
-                                            ..default()
-                                        })
-                                        .with_children(|row| {
-                                            button(
-                                                row,
-                                                tr("lobby.button.accept"),
-                                                if phone { 96.0 } else { 118.0 },
-                                                ButtonKind::Primary,
-                                                LobbyAction::Accept(invite.party_id),
-                                                format!("LobbyAccept{}", invite.party_id),
-                                            );
-                                            button(
-                                                row,
-                                                tr("lobby.button.decline"),
-                                                if phone { 96.0 } else { 118.0 },
-                                                ButtonKind::Link,
-                                                LobbyAction::Decline(invite.party_id),
-                                                format!("LobbyDecline{}", invite.party_id),
-                                            );
-                                        });
-                                });
-                        }
-                        if let Some(party) = &view.party {
-                            column.spawn(label(tr("lobby.social.members"), 11.0, theme::GOLD));
-                            for member in &party.members {
-                                let (nickname, tag) = roster_identity(member);
-                                column
-                                    .spawn((social_card(), BackgroundColor(theme::TILE)))
-                                    .with_children(|card| {
-                                        card.spawn(Node {
-                                            align_items: AlignItems::Center,
-                                            justify_content: JustifyContent::SpaceBetween,
-                                            column_gap: Val::Px(6.0),
-                                            ..default()
-                                        })
-                                        .with_children(
-                                            |row| {
-                                                row.spawn((
-                                                    label(nickname, 13.0, theme::IVORY),
-                                                    TextLayout::new(
-                                                        Justify::Start,
-                                                        LineBreak::NoWrap,
-                                                    ),
-                                                    Node {
-                                                        flex_grow: 1.0,
-                                                        flex_basis: Val::Px(0.0),
-                                                        min_width: Val::Px(0.0),
-                                                        overflow: Overflow::clip(),
-                                                        ..default()
-                                                    },
-                                                    widgets::FittedLabel,
-                                                    Name::new(format!(
-                                                        "LobbyRosterName-{}",
-                                                        member.player_id
-                                                    )),
-                                                ));
-                                                row.spawn((
-                                                    label(tag, 11.0, theme::MUTED),
-                                                    TextLayout::new(
-                                                        Justify::Start,
-                                                        LineBreak::NoWrap,
-                                                    ),
-                                                    Node {
-                                                        flex_shrink: 0.0,
-                                                        ..default()
-                                                    },
-                                                    Name::new(format!(
-                                                        "LobbyRosterTag-{}",
-                                                        member.player_id
-                                                    )),
-                                                ));
-                                                if view.is_leader() && member.player_id != view.you
-                                                {
-                                                    button(
-                                                        row,
-                                                        tr("lobby.button.kick"),
-                                                        72.0,
-                                                        ButtonKind::Link,
-                                                        LobbyAction::Kick(member.player_id),
-                                                        format!("LobbyKick{}", member.player_id),
-                                                    );
-                                                }
-                                            },
-                                        );
-                                        let (status, color) = member_status(member);
-                                        card.spawn(label(
-                                            if member.leader {
-                                                trf("lobby.plate.leader", &[("status", &status)])
-                                            } else {
-                                                status.into()
-                                            },
-                                            11.0,
-                                            color,
-                                        ));
-                                    });
-                            }
-                            if party.members.len() == MAX_PARTY_SIZE {
-                                column.spawn(label(tr("lobby.social.full"), 12.0, theme::GOLD));
-                            }
-                        }
-                        column.spawn(label(tr("lobby.online.title"), 11.0, theme::GOLD));
-                        if !sig.live {
-                            column.spawn(label(tr("lobby.online.unavailable"), 13.0, theme::MUTED));
-                        } else if view.online.is_empty() {
-                            column.spawn(label(tr("lobby.online.empty_short"), 13.0, theme::MUTED));
-                        }
-                        for player in &view.online {
-                            spawn_online_row(column, view, player);
-                        }
-                        if let Some(notice) = &sig.notice {
-                            column.spawn((
-                                label(notice_text(notice), 12.0, theme::GOLD),
-                                Name::new("LobbyNotice"),
-                            ));
-                        }
-                        // A contour build's connection is secondary and scrolls with
-                        // the social list; production shows none (no server selection).
-                        if let Some(profile) = sig.connection {
-                            spawn_connection_row(column, profile, &sig.server);
-                        }
+                        paint_rows(column, sig, phone, Vec::new());
                     });
                     body.spawn((
                         Node {
@@ -1049,13 +990,218 @@ fn spawn_social(parent: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: 
         });
 }
 
+fn paint_social_header(header: &mut ChildSpawnerCommands, sig: &LobbySignature, phone: bool) {
+    header.spawn(label(
+        tr("lobby.social.title"),
+        if phone { 16.0 } else { 20.0 },
+        theme::GOLD,
+    ));
+    if sig.friends {
+        button(
+            header,
+            tr("lobby.button.friends"),
+            if phone { 118.0 } else { 132.0 },
+            ButtonKind::Link,
+            LobbyAction::Friends,
+            "LobbyFriends",
+        );
+    }
+}
+
+/// Compare only a row's visible content and the action it authorizes.
+/// IDs are part of the row, so a press can never transfer to another player.
+#[derive(Component, PartialEq)]
+enum SocialRow {
+    Invite(shared::party::PartyInvite),
+    Member(shared::party::PartyMember, bool),
+    Player(OnlinePlayer, InviteOffer),
+    Heading(&'static str),
+    Empty(&'static str),
+    Notice(PartyNotice),
+    Connection(crate::connection_profile::ProfileId, String),
+}
+
+impl SocialRow {
+    fn list(sig: &LobbySignature) -> Vec<Self> {
+        let view = &sig.view;
+        let mut rows: Vec<_> = view.invites.iter().cloned().map(Self::Invite).collect();
+        if let Some(party) = &view.party {
+            rows.push(Self::Heading("lobby.social.members"));
+            for member in &party.members {
+                rows.push(Self::Member(
+                    member.clone(),
+                    view.is_leader() && member.player_id != view.you,
+                ));
+            }
+            if party.members.len() == MAX_PARTY_SIZE {
+                rows.push(Self::Empty("lobby.social.full"));
+            }
+        }
+        rows.push(Self::Heading("lobby.online.title"));
+        if !sig.live {
+            rows.push(Self::Empty("lobby.online.unavailable"));
+        } else if view.online.is_empty() {
+            rows.push(Self::Empty("lobby.online.empty_short"));
+        }
+        for player in &view.online {
+            rows.push(Self::Player(player.clone(), invite_offer(view, player)));
+        }
+        if let Some(notice) = &sig.notice {
+            rows.push(Self::Notice(notice.clone()));
+        }
+        if let Some(profile) = sig.connection {
+            rows.push(Self::Connection(profile, sig.server.clone()));
+        }
+        rows
+    }
+
+    fn spawn(&self, column: &mut ChildSpawnerCommands, phone: bool) -> Entity {
+        match self {
+            Self::Invite(invite) => column
+                .spawn((
+                    social_card(),
+                    BackgroundColor(theme::TILE),
+                    Name::new("LobbyInvite"),
+                ))
+                .with_children(|panel| {
+                    panel.spawn(label(
+                        trf("lobby.invite_from", &[("name", &invite.from_nickname)]),
+                        13.0,
+                        theme::IVORY,
+                    ));
+                    panel
+                        .spawn(Node {
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            button(
+                                row,
+                                tr("lobby.button.accept"),
+                                if phone { 96.0 } else { 118.0 },
+                                ButtonKind::Primary,
+                                LobbyAction::Accept(invite.party_id),
+                                format!("LobbyAccept{}", invite.party_id),
+                            );
+                            button(
+                                row,
+                                tr("lobby.button.decline"),
+                                if phone { 96.0 } else { 118.0 },
+                                ButtonKind::Link,
+                                LobbyAction::Decline(invite.party_id),
+                                format!("LobbyDecline{}", invite.party_id),
+                            );
+                        });
+                })
+                .id(),
+            Self::Member(member, can_kick) => {
+                let (nickname, tag) = roster_identity(member);
+                column
+                    .spawn((social_card(), BackgroundColor(theme::TILE)))
+                    .with_children(|card| {
+                        card.spawn(Node {
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn((
+                                label(nickname, 13.0, theme::IVORY),
+                                TextLayout::new(Justify::Start, LineBreak::NoWrap),
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: Val::Px(0.0),
+                                    min_width: Val::Px(0.0),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                widgets::FittedLabel,
+                                Name::new(format!("LobbyRosterName-{}", member.player_id)),
+                            ));
+                            row.spawn((
+                                label(tag, 11.0, theme::MUTED),
+                                TextLayout::new(Justify::Start, LineBreak::NoWrap),
+                                Node {
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                                Name::new(format!("LobbyRosterTag-{}", member.player_id)),
+                            ));
+                            if *can_kick {
+                                button(
+                                    row,
+                                    tr("lobby.button.kick"),
+                                    72.0,
+                                    ButtonKind::Link,
+                                    LobbyAction::Kick(member.player_id),
+                                    format!("LobbyKick{}", member.player_id),
+                                );
+                            }
+                        });
+                        let (status, color) = member_status(member);
+                        card.spawn(label(
+                            if member.leader {
+                                trf("lobby.plate.leader", &[("status", &status)])
+                            } else {
+                                status.into()
+                            },
+                            11.0,
+                            color,
+                        ));
+                    })
+                    .id()
+            }
+            Self::Player(player, offer) => spawn_online_row(column, *offer, player),
+            Self::Heading(key) => column.spawn(label(tr(key), 11., theme::GOLD)).id(),
+            Self::Empty(key) => column.spawn(label(tr(key), 13., theme::MUTED)).id(),
+            Self::Notice(notice) => column
+                .spawn((
+                    label(notice_text(notice), 12., theme::GOLD),
+                    Name::new("LobbyNotice"),
+                ))
+                .id(),
+            Self::Connection(profile, server) => spawn_connection_row(column, *profile, server),
+        }
+    }
+}
+
+fn paint_rows(
+    column: &mut ChildSpawnerCommands,
+    sig: &LobbySignature,
+    phone: bool,
+    mut previous: Vec<(Entity, &SocialRow)>,
+) {
+    let next = SocialRow::list(sig);
+    if previous.iter().map(|(_, row)| *row).eq(next.iter()) {
+        return;
+    }
+    let mut order = Vec::with_capacity(next.len());
+    // At most 16 online players and five party members. Consume each match
+    // once, including when the server changes its friends-first ordering.
+    for row in next {
+        let id = if let Some(index) = previous.iter().position(|(_, old)| *old == &row) {
+            previous.swap_remove(index).0
+        } else {
+            let id = row.spawn(column, phone);
+            column.commands().entity(id).insert(row);
+            id
+        };
+        order.push(id);
+    }
+    let parent = column.target_entity();
+    column.commands().entity(parent).replace_children(&order);
+    for (id, _) in previous {
+        column.commands().entity(id).despawn();
+    }
+}
 /// The running connection profile and lobby, and the button that opens the
 /// connection panel (contour builds only).
 fn spawn_connection_row(
     column: &mut ChildSpawnerCommands,
     profile: crate::connection_profile::ProfileId,
     server: &str,
-) {
+) -> Entity {
     column
         .spawn((
             Node {
@@ -1085,7 +1231,8 @@ fn spawn_connection_row(
                 LobbyAction::Connection,
                 "LobbyConnectionChange",
             );
-        });
+        })
+        .id()
 }
 
 fn social_card() -> Node {
@@ -1099,7 +1246,11 @@ fn social_card() -> Node {
     }
 }
 
-fn spawn_online_row(parent: &mut ChildSpawnerCommands, view: &PartyView, player: &OnlinePlayer) {
+fn spawn_online_row(
+    parent: &mut ChildSpawnerCommands,
+    offer: InviteOffer,
+    player: &OnlinePlayer,
+) -> Entity {
     parent
         .spawn((
             social_card(),
@@ -1123,7 +1274,7 @@ fn spawn_online_row(parent: &mut ChildSpawnerCommands, view: &PartyView, player:
                         ..default()
                     },
                 ));
-                match invite_offer(view, player) {
+                match offer {
                     InviteOffer::Invite => {
                         button(
                             row,
@@ -1155,7 +1306,8 @@ fn spawn_online_row(parent: &mut ChildSpawnerCommands, view: &PartyView, player:
             if !tags.is_empty() {
                 card.spawn(label(tags.join(" · "), 11.0, theme::MUTED));
             }
-        });
+        })
+        .id()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1218,60 +1370,6 @@ fn lobby_actions(
     }
 }
 
-/// The view arrives every half second; rebuild only when what the screen
-/// renders changed.
-#[allow(clippy::too_many_arguments)]
-fn refresh_lobby(
-    mut commands: Commands,
-    party: Res<PartyClient>,
-    career: Res<crate::career::CareerClient>,
-    session: Res<ClientSession>,
-    card: Res<super::card::ProfileCard>,
-    selection: Res<crate::team::TeamSelection>,
-    stage: ResMut<PartyStage>,
-    platform: Res<crate::ui::UiPlatform>,
-    connection: Option<Res<crate::connection_profile::ActiveConnection>>,
-    roots: Query<Entity, With<LobbyRoot>>,
-    locale: Option<Res<Locale>>,
-    mut last: Local<Option<LobbySignature>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    scale: Res<UiScale>,
-) {
-    let viewport = windows.single().map_or(Vec2::new(1280.0, 720.0), |w| {
-        Vec2::new(w.width(), w.height())
-    });
-    let mut current = signature(
-        &party,
-        &career,
-        &session,
-        connection.as_deref(),
-        locale.as_deref(),
-        viewport,
-        scale.0,
-        crate::party::presence_avatar(&card, &selection),
-        selection.character,
-    );
-    // Invite countdowns tick every second; they are not worth a rebuild.
-    for invite in &mut current.view.invites {
-        invite.expires_in_secs = 0;
-    }
-    if last.as_ref() == Some(&current) {
-        return;
-    }
-    *last = Some(current);
-    let Ok(root) = roots.single() else {
-        return;
-    };
-    commands
-        .entity(root)
-        .despawn_related::<Children>()
-        .despawn();
-    spawn_lobby(
-        commands, party, career, session, card, selection, stage, platform, connection, locale,
-        windows, scale,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1311,6 +1409,95 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn lobby_refresh_preserves_focus_scroll_stage_and_authority() {
+        use crate::ui::test_id::harness;
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<PartyStage>()
+            .init_resource::<PartyClient>()
+            .init_resource::<crate::career::CareerClient>()
+            .init_resource::<ClientSession>()
+            .init_resource::<crate::frontend::card::ProfileCard>()
+            .init_resource::<crate::team::TeamSelection>()
+            .insert_resource(crate::ui::UiPlatform(crate::platform::UiProfile::Mobile))
+            .init_resource::<UiScale>()
+            .add_systems(Update, sync_lobby);
+        let mut view = PartyView {
+            you: 1,
+            online: vec![online(42), online(43), online(44)],
+            ..default()
+        };
+        let apply = |app: &mut App, sequence, view: &PartyView| {
+            app.world_mut().resource_mut::<PartyClient>().apply_view(
+                1,
+                sequence,
+                view.clone(),
+                std::time::Instant::now(),
+            );
+            app.update();
+        };
+        let buttons = |app: &mut App| {
+            ["LobbyBack", "LobbyPlayBots", "LobbyInvite42"].map(|id| {
+                harness::find(app.world_mut(), id).unwrap_or_else(|| panic!("missing {id}"))
+            })
+        };
+        let surfaces = |app: &mut App| {
+            let world = app.world_mut();
+            let rail = world
+                .query_filtered::<Entity, With<LobbySocialScroll>>()
+                .single(world)
+                .unwrap();
+            let image = world
+                .query_filtered::<Entity, With<StageSurface>>()
+                .single(world)
+                .unwrap();
+            [rail, image]
+        };
+        apply(&mut app, 1, &view);
+        let stable = buttons(&mut app);
+        let [rail, image] = surfaces(&mut app);
+        app.world_mut()
+            .entity_mut(rail)
+            .insert(ScrollPosition(Vec2::new(0., 76.)));
+        app.world_mut().resource_mut::<PartyStage>().yaws[0] = 1.25;
+        let old = harness::find(app.world_mut(), "LobbyInvite43").unwrap();
+        view.online[1].invited = true;
+        view.online.swap(0, 2);
+        apply(&mut app, 2, &view);
+        assert!(app.world().get_entity(old).is_err());
+        assert!(harness::find(app.world_mut(), "LobbyInvite43").is_none());
+        assert_eq!(buttons(&mut app), stable);
+        let players: Vec<_> = app
+            .world()
+            .get::<Children>(rail)
+            .unwrap()
+            .iter()
+            .filter_map(|id| match app.world().get::<SocialRow>(id)? {
+                SocialRow::Player(p, _) => Some(p.player_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(players, [44, 43, 42]);
+
+        view.party = party_view(1, 1, &[1, 2]).party;
+        apply(&mut app, 3, &view);
+        assert!(harness::find(app.world_mut(), "LobbyLeave").is_some());
+        assert_eq!(
+            harness::find(app.world_mut(), "LobbyInvite42"),
+            Some(stable[2])
+        );
+        assert_eq!(app.world().resource::<PartyStage>().members.len(), 2);
+
+        view.party = party_view(1, 2, &[1, 2]).party;
+        apply(&mut app, 4, &view);
+        assert!(harness::find(app.world_mut(), "LobbyPlayBots").is_none());
+        assert!(harness::find(app.world_mut(), "LobbyInvite42").is_none());
+        assert_eq!(surfaces(&mut app), [rail, image]);
+        assert_eq!(app.world().get::<ScrollPosition>(rail).unwrap().y, 76.);
+        assert_eq!(app.world().resource::<PartyStage>().yaws[0], 1.25);
     }
 
     /// LR-08: the lobby's queue buttons launch the party into that queue,
@@ -1546,7 +1733,7 @@ mod tests {
         app.add_ui_action::<LobbyAction>();
         let player = online(42);
         harness::spawn_ui(app.world_mut(), |root| {
-            spawn_online_row(root, &PartyView::default(), &player)
+            spawn_online_row(root, invite_offer(&PartyView::default(), &player), &player);
         });
         app.update();
         harness::press(app.world_mut(), "LobbyInvite42");
@@ -1557,7 +1744,11 @@ mod tests {
         );
         let mut full = harness::kit_app();
         harness::spawn_ui(full.world_mut(), |root| {
-            spawn_online_row(root, &party_view(1, 1, &[1, 2, 3, 4, 5]), &player)
+            spawn_online_row(
+                root,
+                invite_offer(&party_view(1, 1, &[1, 2, 3, 4, 5]), &player),
+                &player,
+            );
         });
         assert!(harness::find(full.world_mut(), "LobbyInvite42").is_none());
     }

@@ -28,8 +28,9 @@ use crate::net::{
     GameState, GameStateSnapshot, LinkStatus, NetworkAvatar, NetworkCommand, SessionUiCommand,
 };
 use crate::team::Team;
+use crate::ui::backdrop::{Backdrop, ScreenRoots};
 use crate::ui::kit_assets::{Frame, Icon, KitImage};
-use crate::ui::living_background::{self, LivingBands, LivingScene};
+use crate::ui::living_background::{LivingBands, LivingScene};
 use crate::ui::theme::{self, ButtonKind, Form, TextStyle};
 use crate::ui::tokens::{TextRole, border, color, motion, radius, size, space};
 use crate::ui::widgets::{
@@ -658,11 +659,20 @@ fn announce_ranked_change(
     }
 }
 
-fn spawn_post_match(mut commands: Commands, inputs: ScreenInputs) {
-    build_screen(&mut commands, &inputs, None);
+fn spawn_post_match(
+    mut commands: Commands,
+    roots: ScreenRoots<PostMatchRoot>,
+    inputs: ScreenInputs,
+) {
+    build_screen(&mut commands, &roots, &inputs, None);
 }
 
-fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option<&MatchResult>) {
+fn build_screen(
+    commands: &mut Commands,
+    roots: &ScreenRoots<PostMatchRoot>,
+    inputs: &ScreenInputs,
+    retained: Option<&MatchResult>,
+) {
     let latch = inputs.latch();
     let result = current_result(&inputs.career, &inputs.game)
         .filter(|result| latch.accepts_result(result))
@@ -675,9 +685,22 @@ fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option
         Outcome::Defeat => LivingScene::Defeat,
         Outcome::Victory | Outcome::Complete => LivingScene::Victory,
     };
+    let backdrop = Backdrop::Living(
+        background,
+        LivingBands {
+            header: None,
+            footer: (form == Form::Desktop).then_some(64.0),
+        },
+        form,
+    );
     let mut parts = None;
-    commands
-        .spawn((
+    roots
+        .rebuild(
+            commands,
+            PostMatchRoot(result.clone(), inputs.career.view.storage_enabled),
+            Some(backdrop),
+        )
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -689,19 +712,9 @@ fn build_screen(commands: &mut Commands, inputs: &ScreenInputs, retained: Option
             ZIndex(theme::SCREEN_Z),
             bevy::state::state_scoped::DespawnOnExit(AppScreen::PostMatch),
             Name::new("PostMatchScreen"),
-            PostMatchRoot(result.clone(), inputs.career.view.storage_enabled),
             inputs.shape(),
         ))
         .with_children(|root| {
-            living_background::spawn(
-                root,
-                background,
-                LivingBands {
-                    header: None,
-                    footer: (form == Form::Desktop).then_some(64.0),
-                },
-                form,
-            );
             parts = Some(match form {
                 Form::Desktop => {
                     root.spawn(surfaces::ornament_frame());
@@ -856,7 +869,8 @@ fn phone_layout(
             position_type: PositionType::Absolute,
             left: Val::Px(left + margin),
             right: Val::Px(right + margin),
-            top: Val::Px(top + space::S8),
+            top: Val::Px(top + space::S4),
+            bottom: Val::Px(bottom + space::S8 + size::BUTTON_LG_HEIGHT.phone + 2.),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             ..default()
@@ -868,15 +882,18 @@ fn phone_layout(
             .spawn((
                 Node {
                     width: Val::Percent(100.0),
+                    min_height: Val::ZERO,
+                    overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     ..default()
                 },
+                crate::ui::ScrollArea::menu(32.),
                 Name::new("PostMatchBody"),
             ))
             .with_children(|body| parts.banner = spawn_body(body, model, form))
             .id();
-        parts.status = spawn_status_line(column, form, 0.0, 6.0);
+        parts.status = spawn_status_line(column, form, 0.0, 2.0);
     });
     root.spawn((
         Node {
@@ -935,7 +952,7 @@ fn spawn_banner(
 ) -> Entity {
     let (width, height) = match form {
         Form::Desktop => (640.0, 80.0),
-        Form::Phone => (420.0, 48.0),
+        Form::Phone => (420.0, 38.0),
     };
     let title_ink = if outcome == Outcome::Victory {
         color::TEXT_GOLD
@@ -1011,7 +1028,7 @@ fn spawn_summary(body: &mut ChildSpawnerCommands, summary: &str, form: Form) {
     }
     let (width, height, gap, role) = match form {
         Form::Desktop => (Val::Px(800.0), 28.0, space::S16, TextRole::Heading),
-        Form::Phone => (Val::Px(600.0), 20.0, 6.0, TextRole::Label),
+        Form::Phone => (Val::Px(600.0), 18.0, 2.0, TextRole::Label),
     };
     body.spawn((
         Node {
@@ -1521,7 +1538,7 @@ struct LevelFlash {
 
 fn spawn_progress(body: &mut ChildSpawnerCommands, progress: &Cell<ProgressModel>, form: Form) {
     let desktop = form == Form::Desktop;
-    let badge = if desktop { 48.0 } else { 32.0 };
+    let badge = if desktop { 48.0 } else { 26.0 };
     body.spawn((
         Node {
             width: if desktop {
@@ -1530,13 +1547,12 @@ fn spawn_progress(body: &mut ChildSpawnerCommands, progress: &Cell<ProgressModel
                 Val::Percent(100.0)
             },
             max_width: Val::Percent(100.0),
-            // The phone keeps both five-player tables above its fixed56px
-            // actions. A32px level disc plus padding/border needs42px.
-            height: Val::Px(if desktop { 72.0 } else { 42.0 }),
-            margin: UiRect::top(Val::Px(if desktop { space::S12 } else { space::S4 })),
+            // Reserve room for the receipt above the fixed phone actions.
+            height: Val::Px(if desktop { 72.0 } else { 34.0 }),
+            margin: UiRect::top(Val::Px(if desktop { space::S12 } else { 2. })),
             padding: UiRect::axes(
                 Val::Px(if desktop { space::S16 } else { space::S12 }),
-                Val::Px(if desktop { space::S12 } else { space::S4 }),
+                Val::Px(if desktop { space::S12 } else { 2. }),
             ),
             column_gap: Val::Px(space::S16),
             align_items: AlignItems::Center,
@@ -1681,6 +1697,7 @@ fn spawn_status_line(
                     Val::Percent(100.0)
                 },
                 height: Val::Px(20.0),
+                flex_shrink: 0.,
                 margin: UiRect::top(Val::Px(gap)),
                 column_gap: Val::Px(space::S8),
                 justify_content: JustifyContent::Center,
@@ -1790,7 +1807,7 @@ fn spawn_details(
             ..button_node(ButtonSize::Regular, ButtonKind::Secondary, form)
         },
         tr("career.button.details"),
-        TextStyle::new(TextRole::Button),
+        TextStyle::keep_case(TextRole::Label),
         ButtonKind::Secondary,
         None,
         PostMatchAction::Details,
@@ -1913,6 +1930,7 @@ fn spawn_round_timer(column: &mut ChildSpawnerCommands) -> (Entity, Entity) {
 /// storage or the career profile changes; a teardown leaves it as it is.
 fn refresh_post_match(
     mut commands: Commands,
+    screens: ScreenRoots<PostMatchRoot>,
     inputs: ScreenInputs,
     roots: Query<(
         Entity,
@@ -1970,8 +1988,7 @@ fn refresh_post_match(
             });
         }
         _ if body_changed || locale_changed(&locale) => {
-            commands.entity(entity).despawn();
-            build_screen(&mut commands, &inputs, result);
+            build_screen(&mut commands, &screens, &inputs, result);
         }
         _ => {}
     }
@@ -2505,6 +2522,12 @@ mod tests {
 
     #[test]
     fn phone_full_teams_and_totals_fit_above_result_actions() {
+        for size in [UVec2::new(791, 360), UVec2::new(852, 393)] {
+            assert_result_layout(size);
+        }
+    }
+
+    fn assert_result_layout(size: UVec2) {
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         let mut app = screen_app();
         app.add_plugins((
@@ -2523,7 +2546,7 @@ mod tests {
         .init_resource::<Assets<TextureAtlasLayout>>();
         let mut mobile = MobileControls::default();
         mobile.enabled = true;
-        mobile.viewport = Vec2::new(852.0, 393.0);
+        mobile.viewport = size.as_vec2();
         mobile.safe = crate::mobile_controls::MobileSafeInsets {
             left: 32.0,
             right: 32.0,
@@ -2533,14 +2556,14 @@ mod tests {
         app.insert_resource(mobile);
         let mut window = Window::default();
         window.resolution.set_scale_factor_override(Some(1.0));
-        window.resolution.set(852.0, 393.0);
+        window.resolution.set(size.x as f32, size.y as f32);
         app.world_mut().spawn((window, bevy::window::PrimaryWindow));
         app.world_mut().spawn((
             Camera2d,
             Camera {
                 computed: ComputedCameraValues {
                     target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(852, 393),
+                        physical_size: size,
                         scale_factor: 1.0,
                     }),
                     ..default()
@@ -2583,6 +2606,9 @@ mod tests {
             "{table:?} / {controls:?}"
         );
         let status = rect(&app, status);
+        let strip = named(&mut app, "PostMatchProgress").unwrap();
+        let xp = rect(&app, strip);
+        assert!(table.max.y <= xp.min.y && xp.max.y <= status.min.y);
         assert!(
             status.max.y <= controls.min.y,
             "status {status:?} must stay above actions {controls:?}; table {table:?}"
@@ -2955,6 +2981,8 @@ mod tests {
         }
         enter(&mut app);
         let previous_root = named(&mut app, "PostMatchScreen").unwrap();
+        let previous_details = by_id(&mut app, "PostMatchDetails");
+        let backdrop = crate::ui::backdrop::single_layer(&mut app);
         let previous_summary = text_of(&mut app, "PostMatchSummaryText");
         let mut conflicting = accepted.clone();
         conflicting.outcome = MatchOutcome::Abandoned;
@@ -2967,7 +2995,9 @@ mod tests {
         app.world_mut().resource_mut::<Locale>().set_changed();
         app.update();
         let rebuilt = named(&mut app, "PostMatchScreen").unwrap();
-        assert_ne!(rebuilt, previous_root);
+        assert_eq!(rebuilt, previous_root);
+        assert_ne!(by_id(&mut app, "PostMatchDetails"), previous_details);
+        assert_eq!(crate::ui::backdrop::single_layer(&mut app), backdrop);
         assert_eq!(
             app.world()
                 .get::<PostMatchRoot>(rebuilt)

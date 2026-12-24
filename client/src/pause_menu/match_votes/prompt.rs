@@ -46,19 +46,22 @@ pub(super) fn render_prompt(
         return;
     };
     let active = view.active.as_ref().unwrap();
-    let panel_width = 300_f32.min((width - 24.).max(44.));
+    let panel_width = 364_f32.min((width - 24.).max(44.));
     commands
         .spawn((
             Prompt,
             Name::new("MatchVotePrompt"),
             crate::ui::TestId::new("MatchVotePrompt"),
             GlobalZIndex(31),
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.95)),
+            crate::ui::terrace::window_wash(),
+            BorderColor::all(theme::GOLD),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(50.),
                 margin: UiRect::left(Val::Px(-panel_width * 0.5 * unit)),
-                top: Val::Px(82. * unit),
+                top: Val::Px(54. * unit),
+                border: UiRect::all(Val::Px(unit)),
+                border_radius: BorderRadius::all(Val::Px(10. * unit)),
                 width: Val::Px(panel_width * unit),
                 padding: UiRect::all(Val::Px(8. * unit)),
                 row_gap: Val::Px(6. * unit),
@@ -71,25 +74,33 @@ pub(super) fn render_prompt(
             if let Some(vote) = active.my_vote {
                 label(parent, Caption::Voted(vote), &view, unit);
             } else {
-                for (action, key, id) in [
-                    (Action::Yes, "pause.vote.yes", "MatchVotePromptYes"),
-                    (Action::No, "pause.vote.no", "MatchVotePromptNo"),
-                ] {
-                    button(
-                        parent,
-                        tr(key),
-                        VoteAction {
-                            prompt: true,
-                            epoch: view.server_epoch,
-                            match_id: view.match_id,
-                            generation: active.generation,
-                            kind: active.kind,
-                            action,
-                        },
-                        id,
-                        unit,
-                    );
-                }
+                parent
+                    .spawn(Node {
+                        width: Val::Percent(100.),
+                        column_gap: Val::Px(8. * unit),
+                        ..default()
+                    })
+                    .with_children(|parent| {
+                        for (action, key, id) in [
+                            (Action::Yes, "pause.vote.yes", "MatchVotePromptYes"),
+                            (Action::No, "pause.vote.no", "MatchVotePromptNo"),
+                        ] {
+                            button(
+                                parent,
+                                tr(key),
+                                VoteAction {
+                                    prompt: true,
+                                    epoch: view.server_epoch,
+                                    match_id: view.match_id,
+                                    generation: active.generation,
+                                    kind: active.kind,
+                                    action,
+                                },
+                                id,
+                                unit,
+                            );
+                        }
+                    });
             }
         });
 }

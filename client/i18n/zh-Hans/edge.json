@@ -20,5 +20,6 @@
   "edge.target.minion_caster": "远程小兵",
   "edge.target.tower": "防御塔",
   "edge.target.base": "基地",
-  "edge.target.boss": "头目"
+  "edge.target.boss": "头目",
+  "edge.scoreboard.info": "金币与队伍效果"
 }

@@ -362,17 +362,32 @@ fn row() -> Node {
     }
 }
 fn button(parent: &mut ChildSpawnerCommands, label: impl Into<String>, action: Action) {
+    styled_button(parent, label, action, false);
+}
+fn styled_button(
+    parent: &mut ChildSpawnerCommands,
+    label: impl Into<String>,
+    action: Action,
+    selected: bool,
+) {
+    let style = ButtonStyle {
+        kind: ButtonKind::Secondary,
+        selected,
+    };
     parent
         .spawn((
             Button,
             Node {
-                min_height: Val::Px(32.0),
+                min_height: Val::Px(44.0),
+                min_width: Val::Px(44.),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
                 border_radius: BorderRadius::all(Val::Px(5.0)),
                 ..default()
             },
-            BackgroundColor(theme::TILE),
-            ButtonStyle::new(ButtonKind::Secondary),
+            BackgroundColor(style.idle_color()),
+            style,
             TestId::new(action.test_id()),
             UiAction(action),
         ))
@@ -392,7 +407,7 @@ fn number(parent: &mut ChildSpawnerCommands, field: Field, s: &SandboxClient) {
             Button,
             Node {
                 min_width: Val::Px(84.0),
-                min_height: Val::Px(32.0),
+                min_height: Val::Px(44.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 ..default()
@@ -411,7 +426,7 @@ fn number(parent: &mut ChildSpawnerCommands, field: Field, s: &SandboxClient) {
 }
 fn toggle(parent: &mut ChildSpawnerCommands, t: Toggle, s: &SandboxClient) {
     let mut node = row();
-    node.min_height = Val::Px(32.0);
+    node.min_height = Val::Px(44.0);
     node.padding = UiRect::axes(Val::Px(9.0), Val::Px(6.0));
     parent
         .spawn((
@@ -486,11 +501,11 @@ fn build_panel(
     if !state.open {
         return;
     }
-    commands.spawn((Node{position_type:PositionType::Absolute,right:Val::Px(14.0),top:Val::Px(60.0),bottom:Val::Px(16.0),width:Val::Px(460.0),max_width:Val::Percent(95.0),flex_direction:FlexDirection::Column,padding:UiRect::all(Val::Px(14.0)),row_gap:Val::Px(10.0),border:UiRect::all(Val::Px(1.0)),border_radius:BorderRadius::all(Val::Px(10.0)),..default()},Root,Name::new("CombatTestPanel"),BackgroundColor(theme::PANEL_OPAQUE),BorderColor::all(theme::GOLD),GlobalZIndex(120))).with_children(|p|{
+    commands.spawn((Node{position_type:PositionType::Absolute,right:Val::Px(14.0),top:Val::Px(14.0),bottom:Val::Px(14.0),width:Val::Px(460.0),max_width:Val::Percent(95.0),flex_direction:FlexDirection::Column,padding:UiRect::all(Val::Px(10.0)),row_gap:Val::Px(6.0),border:UiRect::all(Val::Px(1.0)),border_radius:BorderRadius::all(Val::Px(10.0)),..default()},Root,Name::new("CombatTestPanel"),BackgroundColor(theme::PANEL_OPAQUE),BorderColor::all(theme::GOLD),GlobalZIndex(120))).with_children(|p|{
         p.spawn(row()).with_children(|r|{heading(r,"COMBAT TEST");button(r,"Close [F6]",Action::Close);});
         p.spawn((w::label(&state.status,12.0,theme::MUTED),Label::Status));
-        p.spawn(row()).with_children(|r|{for t in Tab::ALL{button(r,t.label(),Action::Tab(t));}});
-        p.spawn((Node{flex_direction:FlexDirection::Column,flex_grow:1.0,min_height:Val::Px(0.0),overflow:Overflow::scroll_y(),row_gap:Val::Px(9.0),padding:UiRect::right(Val::Px(6.0)),..default()},Body,Name::new("CombatTestBody"),crate::ui::ScrollArea::wheel(32.0))).with_children(|p|match state.tab{
+        p.spawn(row()).with_children(|r|{for t in Tab::ALL{styled_button(r,t.label(),Action::Tab(t),t==state.tab);}});
+        p.spawn((Node{flex_direction:FlexDirection::Column,flex_grow:1.0,min_height:Val::Px(0.0),overflow:Overflow::scroll_y(),row_gap:Val::Px(9.0),padding:UiRect::right(Val::Px(6.0)),..default()},Body,Name::new("CombatTestBody"),crate::ui::ScrollArea::wheel(32.0).touch_drag(8.))).with_children(|p|match state.tab{
             Tab::Player|Tab::Enemy=>{
                 if state.tab==Tab::Enemy{toggle(p,Toggle::Enemy,&state);}
                 heading(p,"Hero and progression");p.spawn((w::label("",13.0,theme::IVORY),Label::Actor));
@@ -1148,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn combat_test_body_scrolls_by_wheel_on_every_build() {
+    fn combat_test_body_scrolls_by_wheel_and_touch_on_every_build() {
         use crate::platform::UiProfile;
         use crate::ui::scroll::harness;
         for profile in [UiProfile::Desktop, UiProfile::Mobile] {
@@ -1171,6 +1186,8 @@ mod tests {
             harness::measure(&mut app, body, Vec2::new(400.0, 300.0));
             harness::wheel_lines(&mut app, window, -2.0);
             assert_eq!(harness::offset(&app, body), 64.0, "{profile:?}");
+            harness::drag(&mut app, window, 1, Vec2::new(400., 300.), 80.);
+            assert!(harness::offset(&app, body) > 64., "{profile:?}");
         }
     }
     #[test]

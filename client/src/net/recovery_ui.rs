@@ -159,7 +159,7 @@ fn render(
                 padding: UiRect::all(Val::Px(4.0 * unit)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.92)),
+            crate::ui::terrace::window_wash(),
             GlobalZIndex(30),
             Name::new("MatchRecoveryControls"),
         ))
@@ -300,7 +300,7 @@ fn button(
             ..default()
         },
         label,
-        TextStyle::new(TextRole::Button).sized(Metric::new(13.0 * unit, 13.0 * unit)),
+        TextStyle::keep_case(TextRole::Label).sized(Metric::new(13.0 * unit, 13.0 * unit)),
         ButtonKind::Secondary,
         None,
         action,

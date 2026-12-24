@@ -46,14 +46,41 @@ pub fn window_plugin() -> WindowPlugin {
         }
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    match desktop_window_title(CONFIG_DIR_SUFFIX) {
-        // A contour build says so in its title bar; production keeps Bevy's default window.
-        Some(title) => WindowPlugin {
-            primary_window: Some(Window { title, ..default() }),
+    {
+        let mut window = Window::default();
+        if let Some(title) = desktop_window_title(CONFIG_DIR_SUFFIX) {
+            window.title = title;
+        }
+        // Match the HTML canvas without enabling a scripted route. Let Winit
+        // apply the monitor scale so a Retina display keeps logical targets.
+        #[cfg(all(feature = "qa", debug_assertions))]
+        if ui_profile() == UiProfile::Mobile
+            && let Some((width, height)) = preview_size(
+                std::env::var("OMOBA_QA_WIDTH").ok().as_deref(),
+                std::env::var("OMOBA_QA_HEIGHT").ok().as_deref(),
+            )
+        {
+            window.resolution = (width, height).into();
+        }
+        WindowPlugin {
+            primary_window: Some(window),
             ..default()
-        },
-        None => WindowPlugin::default(),
+        }
     }
+}
+
+#[cfg(all(
+    feature = "qa",
+    debug_assertions,
+    not(any(target_os = "ios", target_os = "android"))
+))]
+fn preview_size(width: Option<&str>, height: Option<&str>) -> Option<(u32, u32)> {
+    let dimension = |raw: Option<&str>| {
+        raw?.parse::<u32>()
+            .ok()
+            .filter(|v| (200..=3840).contains(v))
+    };
+    Some((dimension(width)?, dimension(height)?))
 }
 
 /// `OMOBA DEV` for a dev-contour desktop build, `None` (unchanged default) for production.
@@ -261,6 +288,20 @@ pub fn browser_approval_hint() -> &'static str {
 mod tests {
     use super::*;
     use shared::market::Market;
+
+    #[cfg(all(
+        feature = "qa",
+        debug_assertions,
+        not(any(target_os = "ios", target_os = "android"))
+    ))]
+    #[test]
+    fn touch_preview_requires_a_complete_usable_size() {
+        assert_eq!(preview_size(Some("791"), Some("360")), Some((791, 360)));
+        for width in [None, Some("-1"), Some("0"), Some("3850"), Some("NaN")] {
+            assert_eq!(preview_size(width, Some("360")), None);
+            assert_eq!(preview_size(Some("791"), width), None);
+        }
+    }
 
     #[test]
     fn preferences_override_and_private_storage_are_separate_from_assets() {

@@ -141,7 +141,7 @@
       "thumbnail": "king-mutatio.png"
     },
     "avatars/set01-warrior.glb": {
-      "sha256": "6001cf29aee2cccb4fd2a45304ee58e78ea89d6c333085540278d17a52ae9a2c",
+      "sha256": "73df1a126b9a4afd83e7a38603c2d3b83e7e6ae92a49dcf66efb2fa0b7ee210b",
       "source_url": "https://github.com/o-moba/omoba-bevy",
       "license": "VRM Public License 1.0",
       "embedded_license": "https://vrm.dev/licenses/1.0/",
@@ -366,7 +366,7 @@
       "provenance": "original project-authored geometry"
     },
     "weapons/forge-sword.glb": {
-      "sha256": "a3ce6addf6d75faebd3de130e87031bf85231f8e1a3124dd3d7dc4d9de1a2162",
+      "sha256": "a29431abf04154937e6edf586639a2228c8dec8da1776e4e71cdd2aba485d371",
       "source": "scripts/build_handheld_models.py",
       "provenance": "original project-authored geometry"
     },

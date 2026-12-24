@@ -162,7 +162,8 @@ pub(crate) fn spawn_practice_section(panel: &mut ChildSpawnerCommands) {
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::FlexStart,
                 width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
+                flex_grow: 1.,
+                flex_basis: Val::ZERO,
                 min_height: Val::Px(0.0),
                 overflow: Overflow::scroll_y(),
                 ..default()
@@ -316,8 +317,23 @@ pub(crate) fn spawn_practice_section(panel: &mut ChildSpawnerCommands) {
                     "PauseMenuPracticeCombatTestButton",
                 );
             });
+        });
+    panel
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                display: Display::None,
+                flex_shrink: 0.,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Visibility::Hidden,
+            PracticeSection,
+            Name::new("PauseMenuPracticeFooter"),
+        ))
+        .with_children(|footer| {
             widgets::button(
-                section,
+                footer,
                 "Back",
                 ButtonKind::Secondary,
                 PracticeAction::Back,

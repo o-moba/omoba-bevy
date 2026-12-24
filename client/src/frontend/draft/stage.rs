@@ -97,7 +97,7 @@ pub(crate) fn spawn_team_stage(
                 border_radius: BorderRadius::all(Val::Px(12.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.018, 0.045, 0.041, 0.65)),
+            BackgroundColor(theme::BACKDROP.with_alpha(0.65)),
             Name::new("PrematchTeamStage"),
         ))
         .with_children(|stand| {
@@ -179,7 +179,7 @@ pub(crate) fn spawn_team_stage(
                                 overflow: Overflow::clip(),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.022, 0.051, 0.044, 0.94)),
+                            BackgroundColor(theme::BACKDROP.with_alpha(0.94)),
                             BorderColor::all(if mine { theme::GOLD } else { theme::PANEL_EDGE }),
                             Name::new(format!("PrematchStagePlayer-{}", player.player_id)),
                         ));
@@ -256,7 +256,12 @@ pub(crate) fn spawn_team_stage(
                                     } else {
                                         tr("draft.roster.picking")
                                     },
-                                    if player.locked && !player.is_bot {
+                                    if (if loading {
+                                        player.loaded
+                                    } else {
+                                        player.locked
+                                    }) && !player.is_bot
+                                    {
                                         theme::JADE
                                     } else {
                                         theme::MUTED
@@ -267,27 +272,8 @@ pub(crate) fn spawn_team_stage(
                             .into_iter()
                             .enumerate()
                             {
-                                let size: f32 = size;
-                                // Menu typography raises phone labels to its
-                                // readable minimum. Budget at that actual
-                                // size, not the smaller design size, so a
-                                // centred line never loses its beginning.
-                                let measured_size = if compact {
-                                    size.max(theme::metric::PHONE_LABEL_MIN)
-                                } else {
-                                    size
-                                };
-                                let fitted = if compact {
-                                    text.to_owned()
-                                } else {
-                                    super::super::lobby::plate_name(
-                                        text,
-                                        plate_width,
-                                        measured_size,
-                                    )
-                                };
                                 plate.spawn((
-                                    widgets::label(fitted, size, ink),
+                                    widgets::label(text, size, ink),
                                     TextLayout::justify(Justify::Center)
                                         .with_linebreak(LineBreak::NoWrap),
                                     Node {

@@ -8,7 +8,7 @@
 //! [`ClientDebugAccess::toggles`] allows the toggles (step 11e). Without the
 //! env var the same toggles live on the pause menu's tools page.
 
-use crate::ui::Button;
+use crate::ui::{Button, modal::ModalStack};
 use bevy::prelude::*;
 use shared::debug::DebugCommand;
 
@@ -26,6 +26,7 @@ const BUTTON_BOTTOM: f32 = 20.0;
 const BUTTON_WIDTH: f32 = 150.0;
 const BUTTON_HEIGHT: f32 = 64.0;
 const BUTTON_GAP: f32 = 10.0;
+pub(super) const CONSOLE_BOTTOM: f32 = BUTTON_BOTTOM + BUTTON_HEIGHT + BUTTON_GAP;
 
 /// The two HUD toggles; painted by the kit (`ButtonKind::Debug`, selected
 /// while on).
@@ -72,16 +73,20 @@ struct SpeedBoostButtonLabel;
 fn debug_controls_enabled(
     console: Res<DebugConsole>,
     access: Option<Res<ClientDebugAccess>>,
+    stack: Option<Res<ModalStack>>,
 ) -> bool {
-    console.ui_enabled && access.is_some_and(|access| access.toggles())
+    console.ui_enabled
+        && access.is_some_and(|access| access.toggles())
+        && !stack.is_some_and(|stack| stack.is_open())
 }
 
 fn sync_debug_button_visibility(
     console: Res<DebugConsole>,
     access: Option<Res<ClientDebugAccess>>,
+    stack: Option<Res<ModalStack>>,
     mut buttons: Query<(&mut Node, &mut Visibility), With<DebugHudButton>>,
 ) {
-    let show = console.ui_enabled && access.is_some_and(|access| access.toggles());
+    let show = debug_controls_enabled(console, access, stack);
     let display = if show { Display::Flex } else { Display::None };
     for (mut node, mut visibility) in &mut buttons {
         if node.display != display {
@@ -199,13 +204,14 @@ fn keyboard_debug_toggles(
 fn handle_debug_buttons(
     console: Res<DebugConsole>,
     access: Option<Res<ClientDebugAccess>>,
+    stack: Option<Res<ModalStack>>,
     mut activated: MessageReader<Activated<DebugHudAction>>,
     mut toggles: ResMut<DebugToggles>,
     client_session: Res<ClientSession>,
     mut command_writer: MessageWriter<NetworkCommand>,
     mut styles: Query<(&UiAction<DebugHudAction>, &mut ButtonStyle)>,
 ) {
-    let enabled = debug_controls_enabled(console, access);
+    let enabled = debug_controls_enabled(console, access, stack);
     for Activated { action, .. } in activated.read() {
         if !enabled {
             continue;
@@ -309,6 +315,27 @@ mod tests {
             .iter(app.world())
             .filter(|(_, node)| node.display != Display::None)
             .count()
+    }
+
+    #[test]
+    fn modal_hides_debug_controls_and_blocks_admin_keys() {
+        let mut app = hud_app(
+            true,
+            ClientDebugAccess {
+                server: DebugAccess::for_match_mode("dev"),
+                combat_test: false,
+            },
+        );
+        let mut stack = ModalStack::default();
+        stack.push(crate::ui::modal::ModalId::Pause);
+        app.insert_resource(stack);
+        press_f2_f3(&mut app);
+        app.update();
+        assert_eq!(visible_buttons(&mut app), 0);
+        assert_eq!(
+            *app.world().resource::<DebugToggles>(),
+            DebugToggles::default()
+        );
     }
 
     #[test]

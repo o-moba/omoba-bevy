@@ -72,7 +72,10 @@ struct ShopBuy(ItemId);
 #[derive(Component)]
 struct ShopCardLabel(ItemId);
 #[derive(Component)]
-struct ShopSummary;
+enum ShopSummary {
+    Balance,
+    Advice,
+}
 #[derive(Component)]
 struct ShopFeedback;
 #[derive(Component)]
@@ -277,8 +280,8 @@ fn compact_shop_face(name: impl Into<String>) -> impl Bundle {
             border_radius: BorderRadius::all(Val::Px(4.0)),
             ..default()
         },
-        BackgroundColor(ui::perceptual(color::SURFACE_GLASS)),
-        BorderColor::all(color::BORDER_SUBTLE),
+        BackgroundColor(crate::ui::terrace::INK.with_alpha(0.95)),
+        BorderColor::all(crate::ui::terrace::GOLD.with_alpha(0.68)),
         Pickable::IGNORE,
         Name::new(name.into()),
     )
@@ -418,7 +421,11 @@ fn setup_quick_buy(
                 target
                     .spawn(compact_shop_face("PhoneGoldFace"))
                     .with_children(|face| {
-                        face.spawn(icon_node(Icon::HudGold, 14.0, color::GOLD_400));
+                        face.spawn(crate::ui::terrace::icon(
+                            crate::ui::terrace::Glyph::Coin,
+                            15.,
+                            crate::ui::terrace::GOLD,
+                        ));
                         face.spawn((
                             Text::new("0"),
                             ui::styled_text(
@@ -762,9 +769,9 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.005, 0.025, 0.025, 0.68)),
+            BackgroundColor(crate::ui::theme::BACKDROP.with_alpha(0.68)),
             Visibility::Hidden,
-            ZIndex(45),
+            ZIndex(crate::ui::ModalId::Shop.layer()),
             ShopRoot,
             ModalRoot(ModalId::Shop),
             Name::new("ShopRoot"),
@@ -773,7 +780,7 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
             overlay
                 .spawn((
                     Node {
-                        width: Val::Px(864.0),
+                        width: Val::Px(942.0),
                         max_width: Val::Percent(94.0),
                         max_height: Val::Percent(94.0),
                         flex_direction: FlexDirection::Column,
@@ -781,8 +788,9 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                         padding: UiRect::all(Val::Px(22.0)),
                         ..ui::panel_node()
                     },
-                    BackgroundColor(ui::PANEL.with_alpha(1.0)),
+                    crate::ui::terrace::window_wash(),
                     BorderColor::all(ui::EDGE),
+                    crate::mobile_ui::PhoneLayout::ShopPanel,
                     Name::new("ShopPanel"),
                 ))
                 .with_children(|panel| {
@@ -795,17 +803,27 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                         .with_children(|row| {
                             row.spawn((
                                 Localized::new("shop.title").into_text(),
-                                ui::text(26.0),
+                                ui::styled_text(
+                                    ui::TextStyle::keep_case(TextRole::Heading)
+                                        .sized(crate::ui::tokens::Metric::new(26., 20.)),
+                                ),
                                 TextColor(ui::IVORY),
                             ));
                             row.spawn((
                                 Button,
                                 Node {
+                                    border: UiRect::all(Val::Px(1.)),
+                                    border_radius: BorderRadius::all(Val::Px(8.)),
+                                    min_height: Val::Px(44.),
+                                    align_items: AlignItems::Center,
                                     padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
                                     ..default()
                                 },
                                 BackgroundColor(ui::TILE),
+                                ButtonStyle::new(ButtonKind::Secondary),
+                                BorderColor::all(ui::EDGE),
                                 UiAction(ShopAction::Close),
+                                crate::mobile_ui::PhoneLayout::ShopClose,
                                 TestId::new("ShopCloseButton"),
                             ))
                             .with_children(|button| {
@@ -814,173 +832,243 @@ fn setup_shop(mut commands: Commands, mobile: Option<Res<crate::mobile_controls:
                                     ShopText::CloseLabel,
                                     Name::new("ShopCloseLabel"),
                                     ui::text(13.0),
-                                    TextColor(ui::MUTED),
+                                    TextColor(ui::IVORY),
                                 ));
                             });
                         });
-                    panel.spawn((
-                        Text::new(""),
-                        ui::text(16.0),
-                        TextColor(ui::GOLD),
-                        ShopSummary,
-                        Name::new("ShopSummary"),
-                    ));
+                    // Two siblings so a purchase, scroll or controller focus change
+                    // never moves the current balance, equipment or last receipt.
                     panel
                         .spawn((
                             Node {
-                                flex_wrap: FlexWrap::Wrap,
-                                column_gap: Val::Px(10.0),
-                                row_gap: Val::Px(10.0),
-                                max_height: Val::Px(480.0),
-                                min_height: Val::Px(0.0),
-                                overflow: Overflow::scroll_y(),
+                                width: Val::Percent(100.),
+                                min_height: Val::ZERO,
+                                column_gap: Val::Px(10.),
                                 ..default()
                             },
-                            Name::new("ShopCards"),
-                            crate::ui::ScrollArea::menu(28.0),
+                            Name::new("ShopBody"),
                         ))
-                        .with_children(|cards| {
-                            for definition in shop::items() {
-                                cards
-                                    .spawn((
-                                        Button,
-                                        Node {
-                                            width: Val::Px(264.0),
-                                            height: Val::Px(150.0),
-                                            min_height: Val::Px(if definition.tier > 1 {
-                                                132.0
-                                            } else {
-                                                0.0
-                                            }),
-                                            flex_shrink: 0.0,
-                                            padding: UiRect::all(Val::Px(13.0)),
-                                            flex_direction: FlexDirection::Column,
-                                            row_gap: Val::Px(7.0),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            border_radius: BorderRadius::all(Val::Px(7.0)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(ui::TILE),
-                                        BorderColor::all(ui::EDGE),
-                                        ShopBuy(definition.id),
-                                        Tooltip {
-                                            title: None,
-                                            body: "shop.title",
-                                        },
-                                        TooltipText {
-                                            title: Some(data::item_name(definition.id).into()),
-                                            body: item_tooltip(definition.id),
-                                        },
-                                        ButtonStyle::new(ButtonKind::ShopItem),
-                                        UiAction(ShopAction::Buy(definition.id)),
-                                        TestId::new(format!(
-                                            "ShopBuy-{}",
-                                            item_code(definition.id)
-                                        )),
-                                    ))
-                                    .with_children(|card| {
-                                        card.spawn((Node {
-                                            align_items: AlignItems::Center,
-                                            column_gap: Val::Px(10.0),
-                                            ..default()
-                                        },))
-                                            .with_children(|row| {
-                                                spawn_item_icon(row, definition.id, 36.0);
-                                                row.spawn((
-                                                    Text::new(
-                                                        ShopText::ItemName(definition.id)
-                                                            .text(phone),
-                                                    ),
-                                                    ShopText::ItemName(definition.id),
-                                                    ui::text(18.0),
-                                                    TextColor(ui::IVORY),
-                                                ));
-                                            });
-                                        card.spawn((
-                                            Text::new(
-                                                ShopText::ItemDescription(definition.id)
-                                                    .text(phone),
-                                            ),
-                                            ShopText::ItemDescription(definition.id),
-                                            ui::text(14.0),
-                                            TextColor(ui::MUTED),
-                                            Name::new(format!(
-                                                "ShopDescription-{}",
-                                                item_code(definition.id)
-                                            )),
+                        .with_children(|body| {
+                            body.spawn((
+                                Node {
+                                    flex_wrap: FlexWrap::Wrap,
+                                    flex_grow: 1.,
+                                    flex_basis: Val::ZERO,
+                                    min_width: Val::ZERO,
+                                    align_content: AlignContent::FlexStart,
+                                    column_gap: Val::Px(10.0),
+                                    row_gap: Val::Px(10.0),
+                                    max_height: Val::Px(480.0),
+                                    min_height: Val::Px(0.0),
+                                    overflow: Overflow::scroll_y(),
+                                    ..default()
+                                },
+                                crate::mobile_ui::PhoneLayout::ShopCards,
+                                Name::new("ShopCards"),
+                                crate::ui::ScrollArea::menu(28.0),
+                            ))
+                            .with_children(|cards| {
+                                for definition in shop::items() {
+                                    cards
+                                        .spawn((
+                                            Button,
                                             Node {
-                                                flex_grow: 1.0,
+                                                width: Val::Percent(48.0),
+                                                flex_grow: 1.,
+                                                min_width: Val::ZERO,
+                                                min_height: Val::Px(150.),
+                                                flex_shrink: 0.0,
+                                                padding: UiRect::all(Val::Px(13.0)),
+                                                flex_direction: FlexDirection::Column,
+                                                row_gap: Val::Px(7.0),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(7.0)),
                                                 ..default()
                                             },
-                                        ));
-                                        card.spawn((
-                                            Text::new(""),
-                                            ui::text(14.0),
-                                            TextColor(ui::GOLD),
-                                            ShopCardLabel(definition.id),
-                                            Name::new(format!(
-                                                "ShopDetails-{}",
+                                            BackgroundColor(ui::TILE),
+                                            BorderColor::all(ui::EDGE),
+                                            crate::mobile_ui::PhoneLayout::ShopBuy,
+                                            ShopBuy(definition.id),
+                                            Tooltip {
+                                                title: None,
+                                                body: "shop.title",
+                                            },
+                                            TooltipText {
+                                                title: Some(data::item_name(definition.id).into()),
+                                                body: item_tooltip(definition.id),
+                                            },
+                                            ButtonStyle::new(ButtonKind::ShopItem),
+                                            UiAction(ShopAction::Buy(definition.id)),
+                                            TestId::new(format!(
+                                                "ShopBuy-{}",
                                                 item_code(definition.id)
                                             )),
+                                        ))
+                                        .with_children(|card| {
+                                            card.spawn((Node {
+                                                align_items: AlignItems::Center,
+                                                column_gap: Val::Px(10.0),
+                                                ..default()
+                                            },))
+                                                .with_children(|row| {
+                                                    spawn_item_icon(row, definition.id, 36.0);
+                                                    row.spawn((
+                                                        Text::new(
+                                                            ShopText::ItemName(definition.id)
+                                                                .text(phone),
+                                                        ),
+                                                        ShopText::ItemName(definition.id),
+                                                        ui::text(18.0),
+                                                        TextColor(ui::IVORY),
+                                                    ));
+                                                });
+                                            card.spawn((
+                                                Text::new(
+                                                    ShopText::ItemDescription(definition.id)
+                                                        .text(phone),
+                                                ),
+                                                ShopText::ItemDescription(definition.id),
+                                                ui::text(14.0),
+                                                TextColor(ui::MUTED),
+                                                Name::new(format!(
+                                                    "ShopDescription-{}",
+                                                    item_code(definition.id)
+                                                )),
+                                                Node {
+                                                    flex_grow: 1.0,
+                                                    ..default()
+                                                },
+                                            ));
+                                            card.spawn((
+                                                Text::new(""),
+                                                ui::text(14.0),
+                                                TextColor(ui::GOLD),
+                                                ShopCardLabel(definition.id),
+                                                Name::new(format!(
+                                                    "ShopDetails-{}",
+                                                    item_code(definition.id)
+                                                )),
+                                            ));
+                                        });
+                                }
+                            });
+                            body.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    width: Val::Percent(29.),
+                                    flex_shrink: 0.,
+                                    min_width: Val::ZERO,
+                                    row_gap: Val::Px(10.),
+                                    padding: UiRect::all(Val::Px(10.)),
+                                    border: UiRect::all(Val::Px(1.)),
+                                    border_radius: BorderRadius::all(Val::Px(8.)),
+                                    ..default()
+                                },
+                                BackgroundColor(ui::TILE),
+                                BorderColor::all(ui::EDGE),
+                                crate::mobile_ui::PhoneLayout::ShopEquipment,
+                                Name::new("ShopEquipment"),
+                            ))
+                            .with_children(|equipment| {
+                                equipment
+                                    .spawn(Node {
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(6.),
+                                        flex_shrink: 0.,
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        row.spawn(crate::ui::terrace::icon(
+                                            crate::ui::terrace::Glyph::Coin,
+                                            24.,
+                                            ui::GOLD,
+                                        ));
+                                        row.spawn((
+                                            Text::new(""),
+                                            ui::styled_text(
+                                                ui::TextStyle::keep_case(TextRole::Heading).sized(
+                                                    crate::ui::tokens::Metric::new(20., 17.),
+                                                ),
+                                            ),
+                                            TextColor(ui::GOLD),
+                                            ShopSummary::Balance,
+                                            Name::new("ShopBalance"),
                                         ));
                                     });
-                            }
-                        });
-                    panel
-                        .spawn((
-                            Node {
-                                column_gap: Val::Px(6.0),
-                                flex_wrap: FlexWrap::Wrap,
-                                ..default()
-                            },
-                            Name::new("ShopInventory"),
-                        ))
-                        .with_children(|row| {
-                            for index in 0..shop::INVENTORY_CAPACITY {
-                                row.spawn((
-                                    Node {
-                                        width: Val::Px(74.0),
-                                        height: Val::Px(28.0),
-                                        align_items: AlignItems::Center,
-                                        column_gap: Val::Px(3.0),
-                                        ..default()
-                                    },
-                                    BackgroundColor(ui::TILE),
-                                ))
-                                .with_children(|slot| {
-                                    slot.spawn((
+                                equipment.spawn((
+                                    Text::new(""),
+                                    ui::text(15.0),
+                                    TextColor(ui::IVORY),
+                                    ShopSummary::Advice,
+                                    crate::mobile_ui::PhoneLayout::ShopSummary,
+                                    Name::new("ShopSummary"),
+                                ));
+                                equipment
+                                    .spawn((
                                         Node {
-                                            width: Val::Px(22.0),
-                                            height: Val::Px(22.0),
+                                            column_gap: Val::Px(4.),
+                                            row_gap: Val::Px(4.),
+                                            width: Val::Percent(100.),
+                                            flex_shrink: 0.,
+                                            flex_wrap: FlexWrap::Wrap,
                                             ..default()
                                         },
-                                        InventoryIcon { index, shown: None },
-                                    ));
-                                    slot.spawn((
-                                        Text::new("-"),
-                                        ui::text(12.0),
-                                        TextColor(ui::MUTED),
-                                        InventoryLabel(index),
-                                    ));
-                                });
-                            }
+                                        Name::new("ShopInventory"),
+                                    ))
+                                    .with_children(|row| {
+                                        for index in 0..shop::INVENTORY_CAPACITY {
+                                            row.spawn((
+                                                Node {
+                                                    width: Val::Percent(30.),
+                                                    flex_grow: 1.,
+                                                    justify_content: JustifyContent::Center,
+                                                    height: Val::Px(32.0),
+                                                    border: UiRect::all(Val::Px(1.)),
+                                                    border_radius: BorderRadius::all(Val::Px(5.)),
+                                                    align_items: AlignItems::Center,
+                                                    column_gap: Val::Px(3.0),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(ui::PANEL_OPAQUE),
+                                                BorderColor::all(ui::EDGE),
+                                            ))
+                                            .with_children(|slot| {
+                                                slot.spawn((
+                                                    Node {
+                                                        width: Val::Px(22.0),
+                                                        height: Val::Px(22.0),
+                                                        ..default()
+                                                    },
+                                                    InventoryIcon { index, shown: None },
+                                                ));
+                                                slot.spawn((
+                                                    Text::new("-"),
+                                                    ui::text(12.0),
+                                                    TextColor(ui::MUTED),
+                                                    InventoryLabel(index),
+                                                ));
+                                            });
+                                        }
+                                    });
+                                equipment.spawn((
+                                    Text::new(""),
+                                    ui::text(15.0),
+                                    TextColor(ui::JADE),
+                                    ShopFeedback,
+                                    Node {
+                                        min_height: Val::Px(21.0),
+                                        ..default()
+                                    },
+                                    Name::new("ShopFeedback"),
+                                ));
+                            });
                         });
-                    panel.spawn((
-                        Text::new(""),
-                        ui::text(15.0),
-                        TextColor(ui::JADE),
-                        ShopFeedback,
-                        Node {
-                            min_height: Val::Px(21.0),
-                            ..default()
-                        },
-                        Name::new("ShopFeedback"),
-                    ));
                     panel.spawn((
                         Text::new(ShopText::Footer.text(phone)),
                         ShopText::Footer,
                         ui::text(13.0),
                         TextColor(ui::MUTED),
+                        crate::mobile_ui::PhoneLayout::ShopFooter,
                         Name::new("ShopFooter"),
                     ));
                 });
@@ -1364,9 +1452,8 @@ struct ShopLabels<'w, 's> {
     summary: Query<
         'w,
         's,
-        &'static mut Text,
+        (&'static ShopSummary, &'static mut Text),
         (
-            With<ShopSummary>,
             Without<ShopFeedback>,
             Without<ShopCardLabel>,
             Without<InventoryLabel>,
@@ -1422,7 +1509,7 @@ fn update_shop(
         text.0 = equipment
             .inventory
             .get(slot.0)
-            .map_or_else(|| "-".to_owned(), |id| data::item_short(*id).to_owned());
+            .map_or_else(String::new, |id| data::item_short(*id).to_owned());
         *color = TextColor(if slot.0 < equipment.inventory.len() {
             ui::GOLD
         } else {
@@ -1430,7 +1517,11 @@ fn update_shop(
         });
     }
     let phone = phone_copy(mobile.as_deref());
-    for mut text in &mut labels.summary {
+    for (part, mut text) in &mut labels.summary {
+        if matches!(part, ShopSummary::Balance) {
+            text.0 = trf("shop.balance", &[("gold", &equipment.gold)]);
+            continue;
+        }
         let status = tr(if !stats.is_alive() {
             "shop.reason.respawn"
         } else if !equipment.shop_available {
@@ -1442,11 +1533,7 @@ fn update_shop(
         });
         text.0 = trf(
             "shop.summary",
-            &[
-                ("gold", &equipment.gold),
-                ("class", &data::hero_name(class.0)),
-                ("status", &status),
-            ],
+            &[("class", &data::hero_name(class.0)), ("status", &status)],
         );
     }
     for mut text in &mut labels.feedback {
@@ -1465,14 +1552,7 @@ fn update_shop(
             } else {
                 ""
             };
-            let action = reason.unwrap_or_else(|| {
-                tr(if phone {
-                    "shop.card.tap_to_buy"
-                } else {
-                    "shop.card.click_to_buy"
-                })
-                .into()
-            });
+            let action = reason.unwrap_or_default();
             let quote = shop::upgrade_quote(label.0, &equipment.inventory);
             let tier = trf("shop.tier", &[("tier", &shop::item(label.0).tier)]);
             let credit = shop::item(label.0).cost - quote.cost;
@@ -1485,6 +1565,8 @@ fn update_shop(
                 "shop.card.details",
                 &[("cost", &quote.cost), ("tag", &tag), ("action", &action)],
             )
+            .trim_end()
+            .to_owned()
         };
     }
     for (card, mut style, mut border) in &mut cards {
@@ -1606,7 +1688,7 @@ mod tests {
             .filter(|(name, _)| name.as_str() == "ShopFooter")
             .map(|(_, text)| text.0.clone())
             .collect();
-        assert_eq!(close, ["ESC  CLOSE"]);
+        assert_eq!(close, ["Esc · Close"]);
         assert_eq!(footer.len(), 1);
         assert!(footer[0].starts_with("Components become upgrades."));
     }
@@ -2077,9 +2159,9 @@ mod tests {
     /// The phone copy replaces the English patches `mobile_ui` used to apply
     /// (`CLOSE`, the short footer, `max HP`, `tap an item`).
     #[test]
-    fn phone_copy_reproduces_the_former_phone_wording() {
-        assert_eq!(ShopText::CloseLabel.text(false), "ESC  CLOSE");
-        assert_eq!(ShopText::CloseLabel.text(true), "CLOSE");
+    fn phone_copy_omits_the_keyboard_hint() {
+        assert_eq!(ShopText::CloseLabel.text(false), "Esc · Close");
+        assert_eq!(ShopText::CloseLabel.text(true), "Close");
         assert_eq!(
             ShopText::Footer.text(true),
             "Buy at your base. Items survive respawn and reset next round."
@@ -2138,7 +2220,7 @@ mod tests {
                 .map(|(_, text)| text.0.clone())
                 .unwrap()
         };
-        assert_eq!(named(&mut app, "ShopCloseLabel"), "ESC  CLOSE");
+        assert_eq!(named(&mut app, "ShopCloseLabel"), "Esc · Close");
         assert_eq!(item_name(&mut app), "Ember Blade");
         assert_eq!(keyed(&mut app, "shop.title"), "Sanctuary shop");
 

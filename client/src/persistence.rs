@@ -690,12 +690,12 @@ fn save_client_preferences_on_change(
     initial_save_pending.0 = false;
 }
 
-/// Resets graphics settings (lighting, model scale, camera distance) to
+/// Resets lighting and model scale to
 /// defaults, persists, and re-opens save gate briefly.
 pub(crate) fn reset_graphics_to_defaults(
     lighting: &mut LightingSettings,
     model: &mut ModelScaleSettings,
-    camera: &mut CameraSettings,
+    camera: &CameraSettings,
     gate: &mut ClientPrefsSaveGate,
     character: CharacterChoice,
     game_server_addr: &str,
@@ -706,7 +706,6 @@ pub(crate) fn reset_graphics_to_defaults(
 ) {
     *lighting = LightingSettings::default();
     *model = ModelScaleSettings::default();
-    *camera = CameraSettings::default();
     gate.suppress_saves = 1;
     if let Err(e) = save_client_preferences_to_disk(
         lighting,
@@ -871,7 +870,7 @@ mod tests {
         reset_graphics_to_defaults(
             &mut LightingSettings::default(),
             &mut ModelScaleSettings::default(),
-            &mut CameraSettings::default(),
+            &CameraSettings::default(),
             &mut ClientPrefsSaveGate::default(),
             CharacterChoice::Paco,
             "game.local:4000",
@@ -1066,7 +1065,7 @@ mod tests {
         reset_graphics_to_defaults(
             &mut LightingSettings::default(),
             &mut ModelScaleSettings::default(),
-            &mut CameraSettings::default(),
+            &CameraSettings::default(),
             &mut ClientPrefsSaveGate::default(),
             CharacterChoice::Paco,
             "game.local:4000",
@@ -1400,7 +1399,10 @@ mod tests {
         reset_graphics_to_defaults(
             &mut LightingSettings::default(),
             &mut ModelScaleSettings::default(),
-            &mut CameraSettings::default(),
+            &CameraSettings {
+                zoom: 0.8,
+                ..default()
+            },
             &mut ClientPrefsSaveGate::default(),
             CharacterChoice::Paco,
             "game.local:4000",
@@ -1410,6 +1412,7 @@ mod tests {
             None,
         );
         let reset = read_preferences_file(&dir.join(PREFS_FILENAME)).unwrap();
+        assert_eq!(reset.camera_zoom, Some(0.8));
         assert_eq!(reset.render, saved.render);
         assert_eq!(reset.hud_position, saved.hud_position);
         fs::remove_dir_all(&dir).unwrap();

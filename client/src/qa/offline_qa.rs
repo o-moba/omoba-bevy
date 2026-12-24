@@ -515,12 +515,12 @@ fn drive_aram(world: &mut World) {
         }
         1 if screen == AppScreen::Home
             && qa.started.elapsed() >= Duration::from_secs(2)
-            && ui_ready(world, "HomeAram") =>
+            && ui_ready(world, "HomeModePicker") =>
         {
             capture(world, "01-aram-home.png");
             true
         }
-        2 if qa.directory.join("01-aram-home.png").is_file() => press(world, "HomeAram"),
+        2 if qa.directory.join("01-aram-home.png").is_file() => super::play_mode(world, "HomeAram"),
         3 if screen == AppScreen::HeroSelect
             && shared::HeroClass::ALL
                 .iter()
@@ -917,8 +917,8 @@ fn drive_practice_picker(world: &mut World, qa: &mut Qa, screen: AppScreen) {
     let ranger = HeroClass::Ranger;
     let age = qa.since.elapsed();
     let advance = match qa.stage {
-        0 if screen == AppScreen::Home && ui_ready(world, "HomeOfflinePractice") => {
-            press(world, "HomeOfflinePractice")
+        0 if screen == AppScreen::Home && ui_ready(world, "HomeModePicker") => {
+            super::play_mode(world, "HomeOfflinePractice")
         }
         1 if screen == AppScreen::HeroSelect
             && HeroClass::ALL
@@ -1801,7 +1801,7 @@ fn drive(world: &mut World) {
             advance = true;
         }
         1 if age > 0.5 => {
-            advance = press(world, "HomeOfflinePractice");
+            advance = super::play_mode(world, "HomeOfflinePractice");
         }
         2 if age > 4.0 && screen == AppScreen::HeroSelect => {
             press(world, "ClassButton-dawnweaver");
@@ -1980,7 +1980,7 @@ fn drive(world: &mut World) {
             advance = true;
         }
         16 if age > 0.5 => {
-            advance = press(world, "HomeOfflinePractice");
+            advance = super::play_mode(world, "HomeOfflinePractice");
         }
         17 if age > 2.0 && screen == AppScreen::HeroSelect => {
             press(world, "ClassButton-wildspark");

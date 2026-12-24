@@ -29,6 +29,7 @@ use crate::{
     ui::{
         Activated, Pressable, TestId, UiAction, UiActionAppExt, UiSet,
         action::UiActionT,
+        backdrop::{Backdrop, ScreenRoots},
         theme::{self, ButtonKind},
         widgets::ButtonStyle,
     },
@@ -754,7 +755,8 @@ pub(super) fn action_button<T: UiActionT>(
             TestId::new(name.to_owned()),
         ))
         .with_children(|button| {
-            button.spawn(widgets::label(label, 13.0, theme::IVORY));
+            let ink = theme::button_label_color(style.kind, selected, theme::ButtonState::Idle);
+            button.spawn(widgets::label(label, 13.0, ink));
         })
         .id()
 }
@@ -763,37 +765,44 @@ pub(super) fn avatar_name(slug: Option<&str>) -> String {
     crate::passport::avatar_display_name(slug)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum LoadingRow {
+    Desktop,
+    Phone,
+    Short,
+}
+
 pub(super) fn roster_row(
     parent: &mut ChildSpawnerCommands,
     player: &DraftPlayer,
     your_id: u64,
     thumbnails: &AvatarThumbnails,
     assets: &AssetServer,
-    loading: bool,
-    compact: bool,
+    size: LoadingRow,
 ) {
     let mine = player.player_id == your_id;
+    let compact = size != LoadingRow::Desktop;
+    let (minimum, portrait_size, name_size, class_size) = match size {
+        LoadingRow::Desktop => (72., 40., 13., 12.),
+        LoadingRow::Phone => (34., 30., 13., 12.),
+        LoadingRow::Short => (28., 24., 11., 10.),
+    };
     parent
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                min_height: Val::Px(if compact && loading {
-                    40.
-                } else if compact {
-                    44.0
-                } else {
-                    72.0
-                }),
-                flex_shrink: 0.0,
+                // The two phone columns share their measured vertical space.
+                // Only a genuinely shorter screen falls back to scrolling.
+                min_height: Val::Px(minimum),
+                flex_basis: if compact { Val::Px(40.) } else { Val::Auto },
+                flex_shrink: if compact { 1. } else { 0. },
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(if compact && loading {
-                    1.
-                } else if compact {
-                    3.0
+                padding: if compact {
+                    UiRect::horizontal(Val::Px(4.))
                 } else {
-                    6.0
-                })),
+                    UiRect::all(Val::Px(6.))
+                },
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
@@ -833,8 +842,8 @@ pub(super) fn roster_row(
                 row.spawn((
                     ImageNode::new(image),
                     Node {
-                        width: Val::Px(if compact { 34. } else { 40. }),
-                        height: Val::Px(if compact { 34. } else { 40. }),
+                        width: Val::Px(portrait_size),
+                        height: Val::Px(portrait_size),
                         flex_shrink: 0.0,
                         ..default()
                     },
@@ -845,7 +854,7 @@ pub(super) fn roster_row(
                 flex_grow: 1.0,
                 min_width: Val::Px(0.0),
                 overflow: Overflow::clip(),
-                row_gap: Val::Px(2.0),
+                row_gap: Val::Px(if compact { 0. } else { 2. }),
                 ..default()
             })
             .with_children(|text| {
@@ -860,7 +869,7 @@ pub(super) fn roster_row(
                     }
                 );
                 text.spawn((
-                    widgets::label(&identity, 13.0, theme::IVORY),
+                    widgets::label(&identity, name_size, theme::IVORY),
                     widgets::FittedLabel,
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
                 ));
@@ -873,7 +882,7 @@ pub(super) fn roster_row(
                                 ("role", &data::role(player.role)),
                             ],
                         ),
-                        12.0,
+                        class_size,
                         theme::GOLD,
                     ),
                     TextLayout::justify(Justify::Left).with_linebreak(LineBreak::NoWrap),
@@ -888,19 +897,13 @@ pub(super) fn roster_row(
                 ));
             });
             row.spawn(widgets::label(
-                if loading {
-                    if player.loaded {
-                        tr("draft.roster.ready")
-                    } else {
-                        tr("draft.roster.loading")
-                    }
-                } else if player.locked {
-                    tr("draft.roster.locked")
+                if player.loaded {
+                    tr("draft.roster.ready")
                 } else {
-                    tr("draft.roster.picking")
+                    tr("draft.roster.loading")
                 },
                 10.0,
-                if player.loaded || (!loading && player.locked) {
+                if player.loaded {
                     crate::ui::theme::JADE
                 } else {
                     theme::MUTED
@@ -990,12 +993,54 @@ fn face_controls(parent: &mut ChildSpawnerCommands, state: &DraftClient) {
     }
 }
 
+/// Lane intent stays beside the team while the catalogue scrolls.
+fn role_choices(
+    parent: &mut ChildSpawnerCommands,
+    width: f32,
+    selected: Option<Role>,
+    locked: bool,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                column_gap: Val::Px(4.),
+                flex_shrink: 0.,
+                ..default()
+            },
+            Name::new("DraftRoles"),
+        ))
+        .with_children(|roles| {
+            for role in Role::ALL {
+                let id = action_button(
+                    roles,
+                    if role == Role::Carry {
+                        tr("team.practice.adc")
+                    } else {
+                        data::role(role)
+                    },
+                    DraftAction::Role(role),
+                    &format!("DraftRole-{}", role.label()),
+                    (width - 16.) / 5.,
+                    false,
+                    selected == Some(role),
+                );
+                if locked {
+                    roles.commands().entity(id).insert(Pressable {
+                        disabled: true,
+                        ..default()
+                    });
+                }
+            }
+        });
+}
+
 fn render_draft(
     mut commands: Commands,
     game: Res<GameStateSnapshot>,
     state: Res<DraftClient>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    roots: Query<Entity, With<DraftRoot>>,
+    roots: ScreenRoots<DraftRoot>,
     mut thumbnails: ResMut<AvatarThumbnails>,
     assets: Res<AssetServer>,
     scroll: Res<DraftScrollMemory>,
@@ -1070,9 +1115,6 @@ fn render_draft(
         return;
     }
     *last = key;
-    for root in &roots {
-        commands.entity(root).despawn();
-    }
     for entry in &catalogue.entries {
         if let Some(path) = crate::passport::thumbnail_asset_path(&entry.avatar) {
             thumbnails
@@ -1083,6 +1125,7 @@ fn render_draft(
     if draft.ranked_stage.is_some() {
         ranked::spawn(
             &mut commands,
+            &roots,
             draft,
             game.your_id,
             &state,
@@ -1116,8 +1159,9 @@ fn render_draft(
             composition_warning(&draft.players, game.your_id)
         }
     });
-    commands
-        .spawn((
+    roots
+        .rebuild(&mut commands, DraftRoot, Some(Backdrop::Terrace))
+        .insert((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -1137,7 +1181,6 @@ fn render_draft(
             BackgroundColor(theme::BACKDROP),
             ZIndex(theme::SCREEN_Z),
             DespawnOnExit(AppScreen::Draft),
-            DraftRoot,
             Name::new("DraftScreen"),
         ))
         .with_children(|root| {
@@ -1224,6 +1267,8 @@ fn render_draft(
                 body.spawn(Node {
                     width: Val::Px(roster_width),
                     min_width: Val::Px(roster_width),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(4.),
                     height: Val::Percent(100.0),
                     ..default()
                 })
@@ -1235,10 +1280,18 @@ fn render_draft(
                         party_stage.as_deref(),
                         &assets,
                         roster_width,
-                        (window.height() - if compact { 136.0 } else { 152.0 }).max(180.0),
+                        (window.height() - if compact { 184.0 } else { 152.0 }).max(114.0),
                         false,
                         compact,
                     );
+                    if compact {
+                        role_choices(
+                            roster,
+                            roster_width,
+                            choice.map(|c| c.role).or_else(|| local.map(|p| p.role)),
+                            locked,
+                        );
+                    }
                 });
                 body.spawn((
                     Node {
@@ -1394,7 +1447,17 @@ fn render_draft(
                         }
                     }
                     if !compact || state.picker_tab == PickerTab::Classes {
-                        let cols = if picker_width >= 510.0 { 5.0 } else { 4.0 };
+                        let classes: Vec<_> = HeroClass::ALL
+                            .into_iter()
+                            .filter(|h| state.role_filter.is_none_or(|r| r == h.primary_role()))
+                            .collect();
+                        let grid = crate::ui::portrait_grid::PortraitGrid::new(
+                            picker_width,
+                            4.,
+                            78.,
+                            classes.len(),
+                            if compact { 4 } else { 5 },
+                        );
                         picker
                             .spawn(Node {
                                 flex_shrink: 0.0,
@@ -1403,16 +1466,14 @@ fn render_draft(
                                 flex_wrap: FlexWrap::Wrap,
                                 ..default()
                             })
-                            .with_children(|classes| {
-                                for class in HeroClass::ALL.into_iter().filter(|h| {
-                                    state.role_filter.is_none_or(|r| r == h.primary_role())
-                                }) {
+                            .with_children(|tiles| {
+                                for (index, class) in classes.into_iter().enumerate() {
                                     let taken = class_pick_taken(draft, game.your_id, class);
                                     ranked::hero_portrait(
-                                        classes,
+                                        tiles,
                                         class,
                                         &thumbnails,
-                                        (picker_width - 4. * (cols - 1.)) / cols,
+                                        grid.basis(index),
                                         if compact { 78. } else { 94. },
                                         choice.is_some_and(|c| c.hero_class == class),
                                         locked || taken,
@@ -1420,25 +1481,9 @@ fn render_draft(
                                     );
                                 }
                             });
-                        picker
-                            .spawn(Node {
-                                column_gap: Val::Px(4.0),
-                                ..default()
-                            })
-                            .with_children(|roles| {
-                                for role in Role::ALL {
-                                    action_button(
-                                        roles,
-                                        data::role(role),
-                                        DraftAction::Role(role),
-                                        // The TestId keeps the English label: ids never translate.
-                                        &format!("DraftRole-{}", role.label()),
-                                        (picker_width - 16.0) / 5.0,
-                                        false,
-                                        choice.is_some_and(|c| c.role == role),
-                                    );
-                                }
-                            });
+                        if !compact {
+                            role_choices(picker, picker_width, choice.map(|c| c.role), locked);
+                        }
                     }
                     if !compact || state.picker_tab == PickerTab::Avatars {
                         picker
@@ -1469,7 +1514,7 @@ fn render_draft(
                                 for &defaults in
                                     super::collection::avatar_sections(studio_available)
                                 {
-                                    let mut entries = catalogue
+                                    let entries = catalogue
                                         .entries
                                         .iter()
                                         .filter(|entry| {
@@ -1477,8 +1522,8 @@ fn render_draft(
                                                 == defaults
                                                 && eligible.contains(&entry.avatar.slug.as_str())
                                         })
-                                        .peekable();
-                                    if entries.peek().is_none() {
+                                        .collect::<Vec<_>>();
+                                    if entries.is_empty() {
                                         continue;
                                     }
                                     avatars.spawn((
@@ -1505,7 +1550,14 @@ fn render_draft(
                                             ..default()
                                         })
                                         .with_children(|tiles| {
-                                            for entry in entries {
+                                            let grid = crate::ui::portrait_grid::PortraitGrid::new(
+                                                picker_width,
+                                                6.,
+                                                78.,
+                                                entries.len(),
+                                                6,
+                                            );
+                                            for (index, entry) in entries.into_iter().enumerate() {
                                                 let selected = choice.is_some_and(|c| {
                                                     c.avatar.as_deref() == Some(&entry.avatar.slug)
                                                 });
@@ -1517,7 +1569,9 @@ fn render_draft(
                                                     .spawn((
                                                         Button,
                                                         Node {
-                                                            width: Val::Px(84.0),
+                                                            width: Val::Px(grid.basis(index)),
+                                                            min_width: Val::ZERO,
+                                                            flex_grow: 1.,
                                                             height: Val::Px(78.0),
                                                             min_height: Val::Px(78.0),
                                                             flex_shrink: 0.0,
@@ -1962,74 +2016,67 @@ mod tests {
 
     /// The draft screen laid out by Bevy's UI in a `width`x`height` window.
     fn draft_ui_app(profile: crate::platform::UiProfile, width: f32, height: f32) -> (App, Entity) {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         let mut app = request_app();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::text::TextPlugin,
-            bevy::transform::TransformPlugin,
-            bevy::input::InputPlugin,
-            bevy::ui::UiPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::picking::PickingPlugin,
-            bevy::picking::InteractionPlugin,
-        ))
-        .init_resource::<Assets<bevy::mesh::Mesh>>()
-        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-        .init_resource::<Assets<TextureAtlasLayout>>()
-        .init_resource::<DraftScrollMemory>()
-        .init_resource::<AvatarThumbnails>()
-        .insert_resource(crate::ui::UiPlatform(profile))
-        .init_resource::<crate::ui::GestureEpoch>()
-        .init_resource::<SentRequests>()
-        .add_message::<SessionUiCommand>()
-        .add_ui_action::<DraftAction>()
-        .add_systems(Update, record_requests.after(send_requests))
-        .add_systems(
-            Update,
-            crate::ui::gesture::recognize_presses.before(UiSet::Dispatch),
-        )
-        .add_systems(
-            Update,
-            draft_actions
-                .after(UiSet::Dispatch)
-                .after(sync_draft)
-                .before(send_requests),
-        )
-        .add_systems(
-            Update,
-            (render_draft, update_selection_clock)
-                .chain()
-                .after(draft_actions),
-        );
-        let mut window = Window {
-            focused: true,
-            ..default()
-        };
-        window.resolution.set_scale_factor_override(Some(1.0));
-        window.resolution.set(width, height);
-        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
-        app.world_mut().spawn((
-            Camera2d,
-            Camera {
-                computed: ComputedCameraValues {
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(width as u32, height as u32),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                ..default()
-            },
-        ));
+        let window = crate::ui::test_id::harness::install_layout(&mut app, width, height);
+        app.init_resource::<DraftScrollMemory>()
+            .init_resource::<AvatarThumbnails>()
+            .insert_resource(crate::ui::UiPlatform(profile))
+            .init_resource::<crate::ui::GestureEpoch>()
+            .init_resource::<SentRequests>()
+            .add_message::<SessionUiCommand>()
+            .add_ui_action::<DraftAction>()
+            .add_systems(Update, record_requests.after(send_requests))
+            .add_systems(
+                Update,
+                crate::ui::gesture::recognize_presses.before(UiSet::Dispatch),
+            )
+            .add_systems(
+                Update,
+                draft_actions
+                    .after(UiSet::Dispatch)
+                    .after(sync_draft)
+                    .before(send_requests),
+            )
+            .add_systems(
+                Update,
+                (render_draft, update_selection_clock)
+                    .chain()
+                    .after(draft_actions),
+            );
         app.finish();
         app.cleanup();
         for _ in 0..5 {
             app.update();
         }
         (app, window)
+    }
+
+    #[test]
+    fn draft_updates_retain_art_across_picks_and_replace_it_on_a_scene_change() {
+        use crate::ui::backdrop::single_layer;
+        let (mut app, _) = draft_ui_app(crate::platform::UiProfile::Mobile, 791.0, 360.0);
+        let terrace = single_layer(&mut app);
+        let advance = |app: &mut App, stage, locked| {
+            {
+                let mut game = app.world_mut().resource_mut::<GameStateSnapshot>();
+                let draft = game.prematch.as_mut().unwrap();
+                draft.ranked_stage = stage;
+                draft.players[0].locked = locked;
+            }
+            app.update();
+            single_layer(app)
+        };
+        assert_eq!(advance(&mut app, None, true), terrace);
+        let arena = advance(&mut app, Some(RankedDraftStage::Gathering), false);
+        assert_ne!(arena, terrace);
+        assert!(app.world().get_entity(terrace).is_err());
+        let picking = Some(RankedDraftStage::Picking { player_id: 7 });
+        assert_eq!(advance(&mut app, picking, false), arena);
+        assert_eq!(advance(&mut app, picking, true), arena);
+        assert_eq!(
+            advance(&mut app, Some(RankedDraftStage::Loadout), true),
+            arena
+        );
     }
 
     #[test]

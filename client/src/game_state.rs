@@ -69,6 +69,7 @@ fn setup_game_state_ui(mut commands: Commands) {
                     BackgroundColor(crate::ui::theme::PANEL),
                     BorderColor::all(crate::ui::theme::GOLD),
                     Pickable::IGNORE,
+                    crate::mobile_ui::PhoneLayout::Result,
                     Name::new("GameStateCard"),
                 ))
                 .with_children(|card| {

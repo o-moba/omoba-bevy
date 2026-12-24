@@ -9,6 +9,7 @@ Help us build the [mission](MISSION.md) through code, playtesting, documentation
 | If you enjoy… | A concrete place to start |
 | --- | --- |
 | Drawing, modeling or animating | Build a character, prop, projectile or effect with documented source files and credits. Read [combat cosmetics](docs/combat-cosmetics.md) and [map customization](docs/map-customization.md). |
+| Designing the player interface | Start with the [HTML mirror](prototypes/ui-mirror/README.md) and [UI worklist](prototypes/ui-mirror/TODO.md). Review the target before porting it to Bevy. |
 | Designing games and maps | Try [bot practice](docs/bot-practice-and-social.md), then propose a specific change to routes, camps, towers or [balance](docs/balance-tuning.md) with before/after observations. |
 | Making music and sound | Add a cue or improve a mix using the [audio authoring guide](docs/game-audio.md). |
 | Playing and testing | Play one match and submit a reproducible [bug report](docs/bug-report-template.md), especially for phone controls, readability and accessibility. |

@@ -1,6 +1,5 @@
 //! Phone layouts, and a contour build's connection panel: the shell-free
-//! profile selector (Dev, Local, Custom) that Home, the party lobby and the
-//! legacy phone bar open on desktop and phone alike.
+//! profile selector (Dev, Local, Custom) opened from Home and the party lobby.
 //!
 //! A production build spawns no server or connection UI at all: no panel, no
 //! SERVER button, no presets (`crate::connection_profile`). In a contour build
@@ -8,7 +7,6 @@
 //! running process, so an account link or a store cache never crosses
 //! profiles.
 // i18n-strict
-use crate::ui::Button;
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
@@ -24,8 +22,7 @@ use crate::{
     mobile_controls::{MobileControls, MobileControlsSet},
     net::ClientSession,
     ui::{
-        Activated, ModalId, ModalRoot, ScrollArea, TestId, UiAction, UiActionAppExt,
-        test_id::NodeKey,
+        Activated, ModalId, ModalRoot, ScrollArea, TestId, UiActionAppExt,
         theme::{
             self as ui, ButtonKind, Form, TextStyle,
             metric::{self, PhoneText},
@@ -68,8 +65,6 @@ impl Plugin for MobileUiPlugin {
             )
             .add_systems(
                 PostUpdate,
-                // It rewrites phone copy, so the font pass must see it, and a
-                // language change must not relabel over it.
                 adapt_phone_layout
                     .in_set(MobileUiLayout)
                     .before(bevy::ui::UiSystems::Layout)
@@ -180,12 +175,9 @@ pub(crate) fn offers_connection(connection: Option<&ActiveConnection>) -> bool {
     )
 }
 
-/// Presses on the legacy phone bar and in the connection panel.
+/// Actions owned by the connection panel. Home and Lobby own its entry points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PhoneAction {
-    Menu,
-    Help,
-    Server,
     /// Show a profile in the connection panel.
     Profile(ProfileId),
     /// Type into a custom field.
@@ -204,91 +196,13 @@ enum PhoneAction {
     Keyboard,
 }
 #[derive(Component)]
-struct PhoneBar;
-#[derive(Component)]
 struct ServerEntryRoot;
 /// The typed text of a custom field (`text_input`'s value), written in place.
 #[derive(Component)]
 struct ConnectionFieldValue(CustomField);
 
-fn phone_button(
-    parent: &mut ChildSpawnerCommands,
-    label: impl UiLabel,
-    name: &str,
-    action: PhoneAction,
-) {
-    parent
-        .spawn((
-            Button,
-            Node {
-                min_width: Val::Px(48.0),
-                height: Val::Px(44.0),
-                flex_shrink: 0.0,
-                padding: UiRect::horizontal(Val::Px(10.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(ui::TILE),
-            UiAction(action),
-            TestId::new(name.to_owned()),
-        ))
-        .with_children(|button| {
-            button.spawn((label.into_text(), ui::text(14.0), TextColor(ui::IVORY)));
-        });
-}
-
-fn setup_phone_ui(
-    mut commands: Commands,
-    mobile: Res<MobileControls>,
-    connection: Option<Res<ActiveConnection>>,
-) {
-    spawn_phone_ui(
-        &mut commands,
-        mobile.enabled,
-        offers_connection(connection.as_deref()),
-    );
-}
-
-/// The legacy phone bar (phones only; its SERVER button only with a
-/// connection selector) and, only in a contour build, the connection panel's
-/// modal root. A production build spawns no server or connection UI.
-fn spawn_phone_ui(commands: &mut Commands, phone: bool, selector: bool) {
-    if phone {
-        commands
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    display: Display::None,
-                    column_gap: Val::Px(6.0),
-                    ..default()
-                },
-                // Above the front-end screens: on a phone this bar is the only way
-                // to settings and to the connection panel (there is no Escape key).
-                ZIndex(crate::ui::theme::SCREEN_Z + 10),
-                PhoneBar,
-                Name::new("PhoneMenuBar"),
-            ))
-            .with_children(|bar| {
-                phone_button(bar, "?", "LegacyPhoneHelpButton", PhoneAction::Help);
-                phone_button(
-                    bar,
-                    Localized::new("phone.bar.menu"),
-                    "LegacyPhoneMenuButton",
-                    PhoneAction::Menu,
-                );
-                if selector {
-                    phone_button(
-                        bar,
-                        Localized::new("phone.bar.server"),
-                        "LegacyPhoneServerButton",
-                        PhoneAction::Server,
-                    );
-                }
-            });
-    }
-    if selector {
+fn setup_phone_ui(mut commands: Commands, connection: Option<Res<ActiveConnection>>) {
+    if offers_connection(connection.as_deref()) {
         // The panel itself is rebuilt by `refresh_connection_panel` while open.
         commands.spawn((
             Node {
@@ -323,21 +237,12 @@ fn edit_field(field: CustomField, text: &mut String, typed: &str) {
 
 fn phone_menu_actions(
     mut activated: MessageReader<Activated<PhoneAction>>,
-    session: Res<ClientSession>,
     mut entry: ResMut<ServerEntry>,
     mut connection: Option<ResMut<ActiveConnection>>,
-    mut pause: ResMut<crate::pause_menu::PauseMenuState>,
-    mut help: ResMut<crate::help_overlay::HelpOverlayVisible>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let presses: Vec<PhoneAction> = activated.read().map(|a| a.action).collect();
-    for action in presses {
+    for &Activated { action, .. } in activated.read() {
         match action {
-            PhoneAction::Menu => pause.open = !pause.open,
-            PhoneAction::Help => help.0 = !help.0,
-            PhoneAction::Server => {
-                open_connection_panel(&mut entry, &session, connection.as_deref());
-            }
             PhoneAction::Close => {
                 entry.open = false;
                 entry.keyboard = false;
@@ -499,81 +404,19 @@ pub(crate) fn address_keyboard(
 
 fn sync_phone_ui(
     mobile: Res<MobileControls>,
-    session: Res<ClientSession>,
-    shop: Option<Res<crate::shop::ShopState>>,
     entry: Res<ServerEntry>,
-    mut bar: Query<
-        &mut Node,
-        (
-            With<PhoneBar>,
-            Without<ServerEntryRoot>,
-            Without<UiAction<PhoneAction>>,
-        ),
-    >,
-    mut overlay: Query<
-        &mut Node,
-        (
-            With<ServerEntryRoot>,
-            Without<PhoneBar>,
-            Without<UiAction<PhoneAction>>,
-        ),
-    >,
-    mut buttons: Query<
-        (&UiAction<PhoneAction>, &mut Node),
-        (Without<PhoneBar>, Without<ServerEntryRoot>),
-    >,
+    mut overlay: Query<&mut Node, With<ServerEntryRoot>>,
     mut values: Query<(&ConnectionFieldValue, &mut Text)>,
-    ui_scale: Option<Res<UiScale>>,
 ) {
-    let scale = metric::ui_scale(ui_scale.as_ref().map_or(1.0, |scale| scale.0));
-    // Home now owns its Help/Settings/connection controls inside the header;
-    // the picker owns Back. Keep the panel, hide the legacy floating bar.
-    let bar_wanted = false;
-    for mut node in &mut bar {
-        node.display = if mobile.enabled
-            && mobile.landscape
-            && bar_wanted
-            && !shop.as_ref().is_some_and(|shop| shop.open)
-        {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        // Shell pages use a global scale; these utility controls retain their
-        // real safe-area anchors and 44px touch targets through that transition.
-        node.right = Val::Px(mobile.safe.right / scale);
-        node.top = Val::Px(mobile.safe.top / scale);
-        node.column_gap = Val::Px(6.0 / scale);
-    }
-    for (UiAction(action), mut node) in &mut buttons {
-        let width = match action {
-            PhoneAction::Help => Some(metric::PHONE_BAR_HELP_W),
-            PhoneAction::Menu => Some(metric::PHONE_BAR_MENU_W),
-            PhoneAction::Server => Some(metric::PHONE_BAR_SERVER_W),
-            _ => None,
-        };
-        if let Some(width) = width {
-            node.width = Val::Px(width / scale);
-            node.min_width = Val::Px(metric::PHONE_BAR_MIN_W / scale);
-            node.height = Val::Px(metric::TOUCH_MIN / scale);
-            node.min_height = Val::Px(metric::TOUCH_MIN / scale);
-            node.padding = UiRect::horizontal(Val::Px(10.0 / scale));
-            node.border_radius = BorderRadius::all(Val::Px(8.0 / scale));
-        }
-        if matches!(action, PhoneAction::Server) {
-            node.display = if !session.join_in_flight() && !session.has_committed_join() {
-                Display::Flex
-            } else {
-                Display::None
-            };
-        }
-    }
     for mut node in &mut overlay {
-        node.display = if entry.open && (!mobile.enabled || mobile.landscape) {
+        let display = if entry.open && (!mobile.enabled || mobile.landscape) {
             Display::Flex
         } else {
             Display::None
         };
+        if node.display != display {
+            node.display = display;
+        }
     }
     for (ConnectionFieldValue(field), mut text) in &mut values {
         let value = match field {
@@ -996,36 +839,35 @@ fn spawn_actions(body: &mut ChildSpawnerCommands, view: &PanelView) {
 #[derive(Component)]
 struct PhoneFontSize(f32);
 
-fn phone_family(
-    entity: Entity,
-    hierarchy: &Query<(Option<&ChildOf>, NodeKey)>,
-) -> Option<PhoneText> {
-    let mut next = Some(entity);
-    for _ in 0..12 {
-        let (parent, key) = hierarchy.get(next?).ok()?;
-        let name = key.as_str();
-        if !name.is_empty() {
-            if name.starts_with("ShopBuy-") {
-                return Some(PhoneText::ShopCard);
-            }
-            let family = match name {
-                // Both pickers own their geometry. Their shared action IDs
-                // must not trigger the legacy full-width Back and 48 px rows.
-                "TeamSelectOverlay" | "PracticePickerRoot" => Some(PhoneText::Entry),
-                "ShopPanel" => Some(PhoneText::Shop),
-                "ShopSummary" => Some(PhoneText::ShopSummary),
-                "PauseMenuPanel" => Some(PhoneText::Pause),
-                "GameStateCard" => Some(PhoneText::Result),
-                "PhoneMenuBar" => Some(PhoneText::Bar),
-                _ => None,
-            };
-            if family.is_some() {
-                return family;
-            }
+/// Opt in at the node's spawn site. Screen-owned pickers and unmarked
+/// controls never inherit geometry through a test ID or a debug name.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhoneLayout {
+    HelpBody,
+    ShopPanel,
+    ShopCards,
+    ShopEquipment,
+    ShopFooter,
+    ShopClose,
+    ShopBuy,
+    ShopSummary,
+    PausePanel,
+    Result,
+    Connection,
+    Retry,
+}
+
+impl PhoneLayout {
+    fn text_family(self) -> Option<PhoneText> {
+        match self {
+            Self::ShopBuy => Some(PhoneText::ShopCard),
+            Self::ShopPanel => Some(PhoneText::Shop),
+            Self::ShopSummary => Some(PhoneText::ShopSummary),
+            Self::PausePanel => Some(PhoneText::Pause),
+            Self::Result => Some(PhoneText::Result),
+            _ => None,
         }
-        next = parent.map(ChildOf::parent);
     }
-    None
 }
 
 fn absolute(node: &mut Node, left: f32, top: f32, width: f32, height: Option<f32>) {
@@ -1044,141 +886,53 @@ fn absolute(node: &mut Node, left: f32, top: f32, width: f32, height: Option<f32
 fn adapt_phone_layout(
     mut commands: Commands,
     mobile: Res<MobileControls>,
-    session: Res<ClientSession>,
-    mut nodes: Query<(Entity, NodeKey, &mut Node, Option<&mut UiTransform>)>,
-    mut fonts: Query<(
-        Entity,
-        &mut TextFont,
-        Option<&PhoneFontSize>,
-        Option<&crate::ui::theme::TextStyle>,
-    )>,
-    mut copy: Query<(NodeKey, &mut Text), Without<crate::i18n::Localized>>,
-    hierarchy: Query<(Option<&ChildOf>, NodeKey)>,
-    pause: Option<Res<crate::pause_menu::PauseMenuState>>,
-    ui_scale: Option<Res<UiScale>>,
+    mut nodes: Query<(Entity, Ref<PhoneLayout>, &mut Node, Has<ScrollArea>)>,
+    mut fonts: Query<
+        (
+            Entity,
+            &mut TextFont,
+            Option<&PhoneFontSize>,
+            Option<Ref<ChildOf>>,
+        ),
+        Without<TextStyle>,
+    >,
+    parents: Query<&ChildOf>,
+    roles: Query<&PhoneLayout>,
+    mut previous: Local<Option<crate::ui::viewport::Viewport>>,
 ) {
     if !mobile.enabled || !mobile.landscape {
+        *previous = None;
         return;
     }
-    let scale = ui_scale.as_ref().map_or(1.0, |scale| scale.0);
-    let left = mobile.safe.left;
-    let top = mobile.safe.top;
-    let bottom = mobile.safe.bottom;
-    let width = mobile.viewport.x - left - mobile.safe.right;
-    let height = mobile.viewport.y - top - bottom;
-    let class_width = metric::phone_class_column(width);
-    let grid_left = left + class_width + 20.0;
-    let grid_width = width - class_width - 20.0;
-    for (entity, name, mut node, _transform) in &mut nodes {
-        // Hero Select owns its responsive layout. Never overwrite it with
-        // the legacy full-width grid/no-preview phone composition.
-        if phone_family(entity, &hierarchy) == Some(PhoneText::Entry) {
+    // HUD and phone overlays use unscaled window units.
+    let metrics = crate::ui::viewport::Viewport {
+        size: mobile.viewport,
+        safe: mobile.safe,
+    };
+    let resized = *previous != Some(metrics);
+    let left = metrics.safe.left;
+    let top = metrics.safe.top;
+    let bottom = metrics.safe.bottom;
+    let Vec2 {
+        x: width,
+        y: height,
+    } = metrics.available();
+    for (entity, role, mut node, scroll) in &mut nodes {
+        if !resized && !role.is_changed() && !node.is_changed() {
             continue;
         }
-        match name.as_str() {
-            "TeamSelectOverlay" => {
-                node.padding = UiRect::ZERO;
-            }
-            "ClassSelectTitle" => absolute(&mut node, left, top + 7.0, class_width, None),
-            "ClassButtonsRow" => {
-                absolute(
-                    &mut node,
-                    left,
-                    top + if mobile.viewport.y <= 340.0 {
-                        30.0
-                    } else {
-                        36.0
-                    },
-                    class_width,
-                    None,
-                );
-                node.flex_direction = FlexDirection::Column;
-                node.row_gap = Val::Px(if mobile.viewport.y <= 340.0 { 4.0 } else { 6.0 });
-            }
-            "AvatarSelectTitle" => {
-                absolute(&mut node, grid_left, top + 7.0, grid_width - 220.0, None)
-            }
-            "RendererStatus" => absolute(&mut node, grid_left, top + 31.0, grid_width, None),
-            "AvatarGrid" | "SpriteCharacterGrid" => {
-                absolute(
-                    &mut node,
-                    grid_left,
-                    top + 53.0,
-                    grid_width,
-                    Some((height - 152.0).max(120.0)),
-                );
-                node.max_height = Val::Px((height - 152.0).max(120.0));
-                node.column_gap = Val::Px(6.0);
-                node.row_gap = Val::Px(6.0);
-            }
-            "TeamSelectTitle" => absolute(
-                &mut node,
-                grid_left,
-                mobile.viewport.y - bottom - 89.0,
-                grid_width,
-                None,
-            ),
-            "TeamButtonsRow" => {
-                absolute(
-                    &mut node,
-                    grid_left,
-                    mobile.viewport.y - bottom - 67.0,
-                    grid_width,
-                    None,
-                );
-                node.column_gap = Val::Px(10.0);
-            }
-            "FindMatchButton" => {
-                node.width = Val::Px(grid_width);
-                node.height = Val::Px(metric::TOUCH_MIN);
-            }
-            // The hint starts beside the Back button, not under it.
-            "TeamSelectHint" => absolute(
-                &mut node,
-                grid_left,
-                mobile.viewport.y - bottom - 20.0,
-                grid_width,
-                None,
-            ),
-            // Back sits under the class column; the top-right corner belongs
-            // to the phone bar (?, MENU, SERVER).
-            "HeroSelectHeader" => {
-                absolute(
-                    &mut node,
-                    left,
-                    mobile.viewport.y - bottom - 48.0,
-                    class_width,
-                    Some(metric::TOUCH_MIN),
-                );
-                node.column_gap = Val::Px(0.0);
-            }
-            "HeroSelectBack" => {
-                node.width = Val::Percent(100.0);
-                node.height = Val::Px(metric::TOUCH_MIN);
-            }
-            // Desktop-only picker parts have no room beside the phone grid.
-            "HeroSelectTitle" | "HeroSelectStatus" | "HeroSelectPanel" => {
-                node.display = Display::None;
-            }
-            "ServerEntryPanel" => {
-                node.width = Val::Px(width.min(metric::PHONE_SERVER_W));
-                node.max_width = Val::Px(width);
-                node.padding = UiRect::all(Val::Px(10.0));
-                node.row_gap = Val::Px(6.0);
-            }
-            // The help panel places itself in the safe area (`help_overlay`,
-            // `hud-help.md`); its card list is a touch scroll area.
-            "HelpBody" => {
+        match *role {
+            PhoneLayout::HelpBody => {
                 // The fixed 44 px dismiss row stays above the scrolling cards.
                 node.max_height = Val::Px((height - 82.0).max(120.0));
                 node.min_height = Val::Px(0.0);
                 node.flex_shrink = 1.0;
                 node.overflow = Overflow::scroll_y();
-                commands
-                    .entity(entity)
-                    .insert_if_new(ScrollArea::phone_panel());
+                if !scroll {
+                    commands.entity(entity).insert(ScrollArea::phone_panel());
+                }
             }
-            "ShopPanel" => {
+            PhoneLayout::ShopPanel => {
                 // Center inside the asymmetric safe area while the backdrop
                 // continues to cover the entire viewport.
                 node.top = Val::Px((top - bottom) * 0.5);
@@ -1188,63 +942,35 @@ fn adapt_phone_layout(
                 node.padding = UiRect::all(Val::Px(8.0));
                 node.row_gap = Val::Px(3.0);
             }
-            "ShopCards" => {
-                // Keep every item card at 103px and the header/close outside
-                // the scroll area. At 844×390 both rows fit; narrower phones
-                // retain scrolling room when the summary wraps to two lines.
-                node.max_height =
-                    Val::Px((height - if width < 700.0 { 162.0 } else { 144.0 }).max(103.0));
+            PhoneLayout::ShopCards => {
+                node.max_height = Val::Px((height - 70.).max(90.));
                 node.min_height = Val::Px(0.0);
                 node.flex_shrink = 1.0;
                 node.column_gap = Val::Px(6.0);
                 node.row_gap = Val::Px(4.0);
                 node.overflow = Overflow::scroll_y();
-                commands
-                    .entity(entity)
-                    .insert_if_new(ScrollArea::phone_panel());
+                if !scroll {
+                    commands.entity(entity).insert(ScrollArea::phone_panel());
+                }
             }
-            "ShopFooter" => node.display = Display::None,
-            "ShopCloseButton" => {
+            PhoneLayout::ShopEquipment => {
+                node.padding = UiRect::all(Val::Px(7.));
+                node.row_gap = Val::Px(7.);
+                node.width = Val::Px((width * 0.28).clamp(167., 260.));
+            }
+            PhoneLayout::ShopFooter => node.display = Display::None,
+            PhoneLayout::ShopClose => {
                 node.min_height = Val::Px(metric::TOUCH_MIN);
                 node.padding = UiRect::axes(Val::Px(10.0), Val::Px(5.0));
             }
-            "PauseMenuPanel" => {
-                let settings = pause.as_ref().is_some_and(|pause| pause.in_settings);
-                node.top = Val::Px((top - bottom) * 0.5);
-                node.width = Val::Px(if settings {
-                    width - 24.0
-                } else {
-                    width.min(metric::PHONE_PAUSE_W)
-                });
-                // Bound both bodies so short windows scroll between the fixed
-                // header/close control and footer.
-                node.height = Val::Px(if settings {
-                    height - 16.0
-                } else {
-                    metric::pause_panel_height(
-                        metric::Form::Phone,
-                        pause.as_ref().is_some_and(|pause| pause.in_settings),
-                        height,
-                    )
-                });
-                node.max_height = Val::Px(height);
-                node.padding = UiRect::axes(Val::Px(16.0), Val::Px(12.0));
-                node.row_gap = Val::Px(8.0);
-                node.overflow = Overflow::clip();
-            }
-            "PauseMenuMainSection" => node.row_gap = Val::Px(10.0),
-            "GameStateCard" => {
+            PhoneLayout::Result => {
                 node.width = Val::Px(width.min(metric::PHONE_RESULT_W));
                 node.max_width = Val::Px(width);
                 node.padding = UiRect::all(Val::Px(16.0));
             }
-            "ConnectionStatusPanel" => {
-                // The entry hint already explains hero/team selection. Keep
-                // connection failures and pending admission visible, but avoid
-                // placing the healthy welcome sentence over phone portraits.
-                if session.is_choosing_loadout() {
-                    node.display = Display::None;
-                }
+            PhoneLayout::Connection => {
+                let class_width = metric::phone_class_column(width);
+                let grid_width = (width - class_width - 20.).max(0.);
                 absolute(
                     &mut node,
                     left + class_width + 20.0,
@@ -1254,57 +980,51 @@ fn adapt_phone_layout(
                 );
                 node.padding = UiRect::all(Val::Px(8.0));
             }
-            "ConnectionRetryButton" => node.height = Val::Px(metric::TOUCH_MIN),
-            name if name.starts_with("ClassButton-") => {
-                node.width = Val::Px(class_width);
-                node.height = Val::Px(48.0);
-            }
-            name if name.starts_with("AvatarButton-") || name.starts_with("SpriteButton-") => {
-                node.width = Val::Px(72.0);
-                node.height = Val::Px(82.0);
-            }
-            name if name.starts_with("ShopBuy-") => {
+            PhoneLayout::Retry => node.height = Val::Px(metric::TOUCH_MIN),
+            // Text scopes only. Pause owns its full panel layout.
+            PhoneLayout::ShopSummary | PhoneLayout::PausePanel => {}
+            PhoneLayout::ShopBuy => {
                 let (card_width, card_height) = metric::phone_shop_card(width);
-                node.width = Val::Px(card_width);
-                node.height = Val::Px(card_height);
+                node.width = Val::Percent(card_width);
+                // The price, upgrade credit and reason can wrap independently.
+                // Let the taller card set the row height before scrolling.
+                node.height = Val::Auto;
+                node.min_height = Val::Px(card_height);
                 node.padding = UiRect::all(Val::Px(if width < 650.0 { 6.0 } else { 7.0 }));
                 node.row_gap = Val::Px(if width < 650.0 { 2.0 } else { 3.0 });
             }
-            _ => {}
         }
     }
-    for (entity, mut font, base, style) in &mut fonts {
-        let Some(family) = phone_family(entity, &hierarchy) else {
-            continue;
-        };
-        if family == PhoneText::Entry || style.is_some() {
+
+    // Only unstyled labels need the legacy size policy. Resolve the nearest
+    // typed scope on insertion, reparenting, font changes or a new viewport.
+    for (entity, mut font, base, parent) in &mut fonts {
+        if !resized && !font.is_changed() && !parent.is_some_and(|p| p.is_changed()) {
             continue;
         }
-        let bevy::text::FontSize::Px(current_size) = font.font_size else {
+        let family = std::iter::once(entity)
+            .chain(parents.iter_ancestors(entity))
+            .find_map(|id| roles.get(id).ok()?.text_family());
+        let Some(family) = family else {
+            if let Some(base) = base {
+                font.font_size = base.0.into();
+                commands.entity(entity).remove::<PhoneFontSize>();
+            }
             continue;
         };
-        let original = base.map_or(current_size, |base| base.0);
+        let bevy::text::FontSize::Px(size) = font.font_size else {
+            continue;
+        };
+        let original = base.map_or(size, |base| base.0);
         if base.is_none() {
-            commands
-                .entity(entity)
-                .insert((PhoneFontSize(original), crate::ui::theme::PhoneSized));
+            commands.entity(entity).insert(PhoneFontSize(original));
         }
-        font.font_size = metric::phone_font(family, original, width, scale).into();
-    }
-    // Phone copy of a help dismiss label spawned without its key (the guide
-    // spawns `help.phone.dismiss` itself on a phone and relabels it). Other
-    // modules write their own phone wording (chosen by
-    // `MobileControls::enabled`); this pass only lays out.
-    for (name, mut text) in &mut copy {
-        let key = match name.as_str() {
-            "HelpDismissLabel" => "help.phone.dismiss",
-            _ => continue,
-        };
-        let copy = tr(key);
-        if text.0 != copy {
-            text.0 = copy.to_owned();
+        let wanted = metric::phone_font(family, original, width);
+        if size != wanted {
+            font.font_size = wanted.into();
         }
     }
+    *previous = Some(metrics);
 }
 
 #[cfg(test)]
@@ -1318,6 +1038,7 @@ pub(crate) fn add_pause_layout_test_systems(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::{UiAction, test_id::NodeKey};
     use bevy::input::touch::{TouchInput, TouchPhase};
 
     fn scratch_selection(name: &str) -> std::path::PathBuf {
@@ -1368,9 +1089,7 @@ mod tests {
 
     fn actions_app(connection: ActiveConnection) -> App {
         let mut app = App::new();
-        let mut mobile = MobileControls::default();
-        mobile.enabled = false;
-        app.insert_resource(mobile)
+        app.init_resource::<MobileControls>()
             .insert_resource(connection)
             .init_resource::<ClientSession>()
             .init_resource::<ServerEntry>()
@@ -1392,7 +1111,6 @@ mod tests {
             let original = ActiveConnection::for_contour(contour, Some(path.clone()));
             let mut app = actions_app(original.clone());
             for action in [
-                PhoneAction::Server,
                 PhoneAction::Profile(ProfileId::Local),
                 PhoneAction::Use,
                 PhoneAction::Confirm,
@@ -1416,10 +1134,13 @@ mod tests {
 
     #[test]
     fn production_builds_never_open_the_panel() {
-        let mut app = actions_app(ActiveConnection::for_contour(None, None));
-        press(&mut app, PhoneAction::Server);
-        assert!(!app.world().resource::<ServerEntry>().open);
         let mut entry = ServerEntry::default();
+        open_connection_panel(
+            &mut entry,
+            &ClientSession::default(),
+            Some(&ActiveConnection::for_contour(None, None)),
+        );
+        assert!(!entry.open);
         entry.open_for(
             &ClientSession::default(),
             &ActiveConnection::for_contour(None, None),
@@ -1479,10 +1200,11 @@ mod tests {
                     .any(|root| root.0 == ModalId::ServerEntry)
             );
             assert!(
-                !app.world_mut()
+                app.world_mut()
                     .query::<&UiAction<PhoneAction>>()
                     .iter(app.world())
-                    .any(|UiAction(action)| matches!(action, PhoneAction::Server))
+                    .next()
+                    .is_none()
             );
         }
     }
@@ -1690,7 +1412,7 @@ mod tests {
     }
 
     #[test]
-    fn help_and_shop_panels_become_phone_scroll_areas_and_the_connection_panel_is_a_modal_root() {
+    fn only_opted_in_help_and_shop_panels_become_phone_scroll_areas() {
         let mut app = App::new();
         let mut mobile = MobileControls::default();
         mobile.enabled = true;
@@ -1701,9 +1423,16 @@ mod tests {
             .init_resource::<ClientSession>()
             .add_systems(Startup, setup_phone_ui)
             .add_systems(PostUpdate, adapt_phone_layout);
-        for name in ["HelpBody", "ShopCards"] {
-            app.world_mut().spawn((Node::default(), Name::new(name)));
+        for (role, name) in [
+            (PhoneLayout::HelpBody, "guide"),
+            (PhoneLayout::ShopCards, "items"),
+        ] {
+            app.world_mut()
+                .spawn((Node::default(), role, Name::new(name)));
         }
+        // A matching name on a different screen is not an opt-in.
+        app.world_mut()
+            .spawn((Node::default(), Name::new("ShopCards")));
         app.update();
         app.update();
         let mut areas = app.world_mut().query::<(&Name, &ScrollArea)>();
@@ -1715,7 +1444,7 @@ mod tests {
             })
             .collect();
         found.sort();
-        assert_eq!(found, ["HelpBody", "ShopCards"]);
+        assert_eq!(found, ["guide", "items"]);
         let mut roots = app.world_mut().query::<(&Name, &ModalRoot)>();
         assert!(!roots.iter(app.world()).any(
             |(name, root)| name.as_str() == "ServerEntryRoot" && root.0 == ModalId::ServerEntry
@@ -1744,110 +1473,76 @@ mod tests {
     }
 
     #[test]
-    fn phone_utilities_keep_touch_targets_type_and_safe_insets_when_shell_scale_changes() {
+    fn typed_phone_geometry_and_fonts_update_only_when_needed() {
         let mut app = App::new();
         let mut mobile = MobileControls::default();
         mobile.enabled = true;
-        mobile.safe.top = 12.0;
+        mobile.viewport = Vec2::new(791., 360.);
         app.insert_resource(mobile)
             .init_resource::<ClientSession>()
-            .init_resource::<ServerEntry>()
-            .init_resource::<crate::shop::ShopState>()
-            .init_resource::<UiScale>()
-            .insert_resource(State::new(crate::frontend::AppScreen::Home))
-            .add_systems(Startup, setup_phone_ui)
-            .add_systems(Update, sync_phone_ui)
             .add_systems(PostUpdate, adapt_phone_layout);
-        // This consumer fixture does not run refresh_mobile_layout. Feed it
-        // both production inset values; the producer's screen policy is tested
-        // separately in compact_match_gutter_preserves_menu_and_loading_safe_area.
-        for (screen, expected_top) in [
-            (crate::frontend::AppScreen::Home, 12.0),
-            (crate::frontend::AppScreen::InMatch, 4.0),
-            (crate::frontend::AppScreen::Home, 12.0),
-        ] {
-            app.insert_resource(State::new(screen));
-            app.world_mut().resource_mut::<MobileControls>().safe.top = expected_top;
-            for (scale, shop_open) in [
-                (1.0, false),
-                (0.61, false),
-                (0.61, true),
-                (0.61, false),
-                (0.8, false),
-                (1.0, false),
-            ] {
-                app.world_mut().resource_mut::<UiScale>().0 = scale;
-                app.world_mut()
-                    .resource_mut::<crate::shop::ShopState>()
-                    .open = shop_open;
-                app.update();
-                let mut buttons = app.world_mut().query::<(&UiAction<PhoneAction>, &Node)>();
-                for (UiAction(action), node) in buttons.iter(app.world()) {
-                    if matches!(
-                        action,
-                        PhoneAction::Help | PhoneAction::Menu | PhoneAction::Server
-                    ) {
-                        let Val::Px(height) = node.height else {
-                            panic!("explicit target height")
-                        };
-                        let Val::Px(width) = node.width else {
-                            panic!("explicit target width")
-                        };
-                        assert!((height * scale - 44.0).abs() < 0.001);
-                        assert!(width * scale >= 47.999);
-                    }
-                }
-                let mut bars = app.world_mut().query_filtered::<&Node, With<PhoneBar>>();
-                let node = bars.single(app.world()).unwrap();
-                assert_eq!(node.display, Display::None);
-                let Val::Px(top) = node.top else {
-                    panic!("safe top")
-                };
-                let Val::Px(right) = node.right else {
-                    panic!("safe right")
-                };
-                assert!((top * scale - expected_top).abs() < 0.001);
-                assert!((right * scale - 32.0).abs() < 0.001);
-                let mut fonts = app.world_mut().query::<(&Text, &TextFont)>();
-                for (text, font) in fonts.iter(app.world()) {
-                    if matches!(text.0.as_str(), "?" | "MENU" | "SERVER") {
-                        let bevy::text::FontSize::Px(px) = font.font_size else {
-                            panic!("phone font must remain pixel-sized");
-                        };
-                        assert!((px * scale - 14.0).abs() < 0.001);
-                    }
-                }
-            }
-        }
+        let shop = app
+            .world_mut()
+            .spawn((Node::default(), PhoneLayout::ShopPanel))
+            .id();
+        let tile = app
+            .world_mut()
+            .spawn((Node::default(), PhoneLayout::ShopBuy, ChildOf(shop)))
+            .id();
+        let title = app
+            .world_mut()
+            .spawn((Text::new("Item"), ui::text(20.), ChildOf(tile)))
+            .id();
+        let unrelated = app
+            .world_mut()
+            .spawn((Node::default(), TestId::new("ShopBuy-test")))
+            .id();
+        app.update();
+        let node = |app: &App, id| app.world().get::<Node>(id).unwrap().width;
+        let font = |app: &App| app.world().get::<TextFont>(title).unwrap().font_size;
+        assert_eq!(node(&app, tile), Val::Percent(48.));
+        assert_eq!(node(&app, unrelated), Val::Auto);
+        assert_eq!(font(&app), 18.0.into());
+        let before = app
+            .world()
+            .entity(tile)
+            .get_ref::<Node>()
+            .unwrap()
+            .last_changed();
+        app.update();
+        assert_eq!(
+            before,
+            app.world()
+                .entity(tile)
+                .get_ref::<Node>()
+                .unwrap()
+                .last_changed()
+        );
+        app.world_mut().resource_mut::<MobileControls>().viewport.x = 565.;
+        app.update();
+        assert_eq!(node(&app, tile), Val::Percent(100.));
+        assert_eq!(font(&app), 15.0.into());
+        app.world_mut().entity_mut(title).insert(ChildOf(shop));
+        app.update();
+        assert_eq!(font(&app), 18.0.into());
+        app.world_mut().entity_mut(title).insert(ChildOf(unrelated));
+        app.update();
+        assert_eq!(font(&app), 20.0.into());
     }
 
     #[test]
-    fn screen_owned_headers_hide_the_legacy_floating_phone_bar() {
-        let mut app = App::new();
-        let mut mobile = MobileControls::default();
-        mobile.enabled = true;
-        app.insert_resource(mobile)
-            .init_resource::<ClientSession>()
-            .init_resource::<ServerEntry>()
-            .add_systems(Startup, setup_phone_ui)
-            .add_systems(Update, sync_phone_ui);
-        for screen in [
-            crate::frontend::AppScreen::Home,
-            crate::frontend::AppScreen::HeroSelect,
-            crate::frontend::AppScreen::InMatch,
-            crate::frontend::AppScreen::Card,
-        ] {
-            app.insert_resource(State::new(screen));
-            app.update();
-            let mut bars = app.world_mut().query_filtered::<&Node, With<PhoneBar>>();
-            assert_eq!(bars.single(app.world()).unwrap().display, Display::None);
-        }
+    fn screen_owned_headers_create_no_hidden_duplicate_controls() {
+        let mut app = phone_ui_app(true, ActiveConnection::for_contour(None, None));
+        app.update();
+        assert!(
+            app.world_mut()
+                .query::<&UiAction<PhoneAction>>()
+                .iter(app.world())
+                .next()
+                .is_none()
+        );
     }
 
-    /// Phone copy is dictionary text: a language switch relabels the phone
-    /// bar and the help overlay's phone copy, while text
-    /// owned by other modules (they write their own phone wording) is left
-    /// untouched.
     #[test]
     fn phone_copy_follows_the_language_and_leaves_other_modules_text_alone() {
         if crate::i18n::testing::isolated(
@@ -1870,7 +1565,10 @@ mod tests {
             .add_systems(PostUpdate, adapt_phone_layout);
         let world = app.world_mut();
         let dismiss = world
-            .spawn((Text::new("Enter the arena"), Name::new("HelpDismissLabel")))
+            .spawn((
+                Localized::new("help.phone.dismiss").into_text(),
+                Name::new("RenamedDismiss"),
+            ))
             .id();
         let others: Vec<(Entity, &str)> = [
             ("ClassSelectTitle", "01  Class"),
@@ -1884,25 +1582,15 @@ mod tests {
         .collect();
         let read =
             |app: &mut App, entity: Entity| app.world().get::<Text>(entity).unwrap().0.clone();
-        let label = |app: &mut App, key: &str| {
-            let mut labels = app.world_mut().query::<(&Localized, &Text)>();
-            labels
-                .iter(app.world())
-                .find(|(label, _)| label.key == key)
-                .map(|(_, text)| text.0.clone())
-                .unwrap()
-        };
         app.update();
         assert_eq!(
             read(&mut app, dismiss),
             crate::i18n::tr("help.phone.dismiss")
         );
-        assert_eq!(label(&mut app, "phone.bar.menu"), "MENU");
         let zh = LocaleId::parse("zh-Hans").unwrap();
         app.world_mut().resource_mut::<Locale>().set(zh);
         app.update();
         assert_eq!(read(&mut app, dismiss), "知道了，开始游戏");
-        assert_eq!(label(&mut app, "phone.bar.menu"), "菜单");
         for (entity, text) in others {
             assert_eq!(read(&mut app, entity), text);
         }
