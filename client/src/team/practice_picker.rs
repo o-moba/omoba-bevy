@@ -9,7 +9,9 @@ use bevy::{prelude::*, text::LineBreak, window::PrimaryWindow};
 use shared::{HeroClass, prematch::Role};
 
 use crate::frontend::AppScreen;
-use crate::frontend::preview::{InteractivePreview, MousePreviewOnly};
+use crate::frontend::preview::{
+    InteractivePreview, MousePreviewOnly, PORTRAIT_ASPECT, PREVIEW_GROUND_ANCHOR, portrait_image,
+};
 use crate::frontend::stage_art;
 use crate::i18n::{Locale, Localized, data, locale_changed, tr};
 use crate::mobile_controls::MobileControls;
@@ -23,7 +25,6 @@ use crate::ui::{FocusEntry, Pressable, ScrollArea, TestId};
 use crate::i18n::trf;
 use crate::ui::portrait_grid::PortraitGrid;
 
-const PREVIEW_ASPECT: f32 = 460. / 620.;
 pub(super) const GAP: f32 = 8.;
 const HIT: f32 = 44.;
 
@@ -137,13 +138,13 @@ impl PracticeLayout {
         let center = ((size.x - left - right - available) * 0.5).max(0.);
         let height = (size.y - top - bottom).max(1.);
         let stage_width = ((available - 12.) * if compact { 0.38 } else { 0.41 }).max(1.);
-        let preview_height = ((height - 56.) / 0.87)
-            .min((stage_width - HIT - 4.) / PREVIEW_ASPECT)
+        let preview_height = ((height - 56.) / PREVIEW_GROUND_ANCHOR)
+            .min((stage_width - HIT - 4.) / PORTRAIT_ASPECT)
             .max(1.);
-        let ground = top + height
-            - 52.
-            - preview_height * (1. - crate::frontend::preview::PREVIEW_GROUND_ANCHOR);
-        let art_height = (ground - top - 2.).min(stage_width * 1.04);
+        let ground = top + height - 52. - preview_height * (1. - PREVIEW_GROUND_ANCHOR);
+        // Reserve the ability rail in both modes. The square illustration
+        // used to spill behind the buttons and shrink abruptly on inspection.
+        let art_height = (ground - top - 2.).min(preview_height * PORTRAIT_ASPECT * 0.92);
         let scene_height = size.y.max(ground / 0.763);
         let scene = Vec2::new(scene_height * 1860. / 845., scene_height);
         let anchor_x = size.x - right - center - (stage_width + HIT + 4.) * 0.5;
@@ -698,7 +699,7 @@ fn spawn_stage(
             .with_children(|frame| {
                 frame.spawn((
                     preview_node(layout.preview_height),
-                    ImageNode::new(image),
+                    portrait_image(image),
                     PracticePreview,
                     stage_art::StageModel,
                     InteractivePreview,
@@ -1140,8 +1141,7 @@ fn illustration_box(layout: PracticeLayout) -> Node {
     Node {
         position_type: PositionType::Absolute,
         bottom: Val::Px(
-            layout.preview_height * (1. - crate::frontend::preview::PREVIEW_GROUND_ANCHOR)
-                - layout.art_height * 0.025,
+            layout.preview_height * (1. - PREVIEW_GROUND_ANCHOR) - layout.art_height * 0.025,
         ),
         width: Val::Px(layout.art_height),
         height: Val::Px(layout.art_height),
@@ -1152,7 +1152,7 @@ fn illustration_box(layout: PracticeLayout) -> Node {
 
 fn preview_node(height: f32) -> Node {
     Node {
-        width: Val::Px(height * PREVIEW_ASPECT),
+        width: Val::Px(height * PORTRAIT_ASPECT),
         height: Val::Px(height),
         flex_shrink: 0.,
         ..default()
@@ -1547,7 +1547,8 @@ mod tests {
         let safe = [38., 38., 0., 21.];
         let layout = PracticeLayout::new(Vec2::new(844., 390.), true, safe);
         assert!(layout.preview_height >= 245.);
-        assert!(layout.preview_height * PREVIEW_ASPECT + HIT <= layout.stage_width);
+        assert!(layout.preview_height * PORTRAIT_ASPECT + HIT <= layout.stage_width);
+        assert!(layout.art_height <= layout.preview_height * PORTRAIT_ASPECT);
         assert!(layout.height >= 5. * HIT + 72.);
         let reference = PracticeLayout::new(Vec2::new(2374. / 3., 360.), true, [0.; 4]);
         assert_eq!(reference.height, 324.);

@@ -282,6 +282,12 @@ async function compareCareerLayout(page, directory) {
       state.favorite = "warrior";
       act("open/home");
       const homeNav = $(".side nav");
+      const warrior = $(".main-hero");
+      act("stageArt");
+      ok(warrior.isConnected && warrior.matches(".maquette[data-hero=warrior]") &&
+         homeNav.isConnected && inside(warrior, game), "Warrior model switch remounted Home");
+      act("stageArt");
+      ok(warrior.matches(".illustration") && homeNav.isConnected, "restore Warrior artwork");
       const picker = $(".home .mode");
       act("modal/modes");
       ok($(".home-signature").hidden, "Home label visible through mode chooser");

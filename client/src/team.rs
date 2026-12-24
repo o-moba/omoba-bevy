@@ -1059,11 +1059,11 @@ fn spawn_hero_panel(
         ))
         .with_children(|panel| {
             panel.spawn((
-                ImageNode::new(preview_image),
+                crate::frontend::preview::portrait_image(preview_image),
                 Node {
                     width: Val::Percent(92.0),
                     // The preview texture is portrait; keep its shape at any size.
-                    aspect_ratio: Some(0.742),
+                    aspect_ratio: Some(crate::frontend::preview::PORTRAIT_ASPECT),
                     border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
                 },

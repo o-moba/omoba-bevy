@@ -25,7 +25,7 @@ The shared frames are 2× nine-slices. Labels remain live in Bevy. Changes to th
 Open [Home](index.html#home), [Heroes](index.html#favorite) or [HUD](index.html#hud). The three tabs use the existing actions and route IDs. These views have native counterparts in the 0.50.0 art preview. The mirror shows the landscape phone design. Bevy also lays out the controls for wider windows and taller tablets.
 
 - On Home, choose **Heroes**, select Mage and tap the small star. The profile portrait, favorite hero and appearance are separate choices. Try **Play** to carry the hero into practice.
-- **Game models** toggles between a proposed illustration and the existing model pose. The toggle is available for Warrior and Mage. The other fifteen heroes use their existing poses. It never changes the selection, wields a weapon or equips a skin.
+- **Game models** switches the illustration and model still in place, keeping the current screen mounted. The toggle is available for Warrior and Mage. The other fifteen heroes use their existing poses. It never changes the selection, wields a weapon or equips a skin.
 - In Heroes, check both grid densities, a role filter and the last row. Inspect a spell, switch roles, then return to your pick. The roster uses the same models in both illustration modes.
 - The HUD opens on a staged lane encounter. Tap the joystick, targets, spells, shop, score and menu. Dash and Haste show brief local feedback. Spell costs use the first rank from the shared catalogue. The scene, aiming, health, ranks and timing are illustrative. No simulation is running.
 
@@ -40,6 +40,14 @@ node prototypes/ui-mirror/bake-skin.cjs
 Set `CHROMIUM_PATH` if using a system browser. Commit the corresponding changes under `client/assets/ui/terrace`. The exporter copies the three stage illustrations and isolates individual CSS and SVG elements. Images contain no labels, hit areas or live data. The order of heroes and glyphs must agree with `client/src/ui/terrace.rs`. The frame and figure use separate layers so a short row can fill the width without stretching the character.
 
 - Home and Heroes use the Warrior and Mage illustrations in the default appearance. Inspecting them reveals the live model. The other heroes and customized appearances use live models. See `frontend/stage_art.rs` and `team/practice_picker.rs` in `client/src`.
+- The Warrior still in `art/m_warrior.webp` comes from the live Bevy preview, with its stage lighting already applied. For a refresh, use a local QA client on Home with the default Warrior. At 1352 × 878, send the following commands to the [creator loop](../../client/src/qa/creator_loop_qa.rs) after the model loads. Wait for a captured result and check the yaw is near π. Trim transparent padding and encode as WebP. Keep the menu and account out of the art. The HTML is a still comparison. Check the full turn in Bevy.
+
+  ```jsonl
+  {"op":"preview_drag","x":676,"y":411,"dx":18}
+  {"op":"preview_drag","x":676,"y":411,"dx":-18}
+  {"op":"preview_shot","file":"warrior.png"}
+  ```
+
 - The touch HUD uses the current terrain, actors, scores, cooldowns and camera. Desktop retains its own input controls. The HTML lane is a composition guide.
 - Run the existing gallery harness at 791 × 360 for the full interaction path. Add `OMOBA_GALLERY_ART=1` for focused Home, Heroes, practice and score captures. Use `OMOBA_TOUCH_CONTROLS=1` for phone or tablet and `0` for desktop. The focused harness walks to the middle lane in its isolated practice match. It uses the game clock for the field capture. A simulated viewport cannot verify physical touch, gesture areas or controller focus.
 

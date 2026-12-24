@@ -51,7 +51,7 @@ pub(super) fn sync_stage_art(
     let shown = [HeroClass::Warrior, HeroClass::Mage]
         .into_iter()
         .position(|hero| {
-            !preview.inspected
+            preview.showing_illustration()
                 && !custom
                 && preview.slug.as_deref() == Some(hero.default_avatar_slug())
         })

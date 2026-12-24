@@ -161,6 +161,70 @@ fn source_semantic(rig: &HumanoidRig, semantic: &str) -> String {
     semantic.to_owned()
 }
 
+pub(super) fn stage_idle(
+    rig: &HumanoidRig,
+    motion: &SharedHumanoidMotion,
+    grip: Quat,
+    idle: &AnimationClip,
+) -> Option<AnimationClip> {
+    let basis = RetargetBasis::new(rig, motion).ok()?;
+    let source = motion.clips.get("idle")?;
+    let mut pose = idle.clone();
+    // Ease the arm away from the tunic and tilt the hood towards the light.
+    // Turn the wrist in palm space so the prop follows its real socket.
+    let lower = Quat::from_euler(
+        EulerRot::XZY,
+        72_f32.to_radians(),
+        5_f32.to_radians(),
+        -10_f32.to_radians(),
+    );
+    let turn = |bone: &str, degrees: f32| {
+        let node = *rig.bones.get(bone)?;
+        let parent = basis.rest[rig.nodes[node].parent?].rotation;
+        let rotation = parent.inverse() * Quat::from_rotation_z(degrees.to_radians()) * parent;
+        Some((node, rotation, Quat::IDENTITY))
+    };
+    let hand = *rig.bones.get("rightHand")?;
+    let offsets = [
+        turn("rightUpperArm", 12.)?,
+        turn("head", -7.)?,
+        (hand, Quat::IDENTITY, grip * lower * grip.inverse()),
+    ];
+    let frames: Vec<_> = (0..source.times.len())
+        .map(|i| basis.frame(rig, source, i).0)
+        .collect();
+    for (node, before, after) in offsets {
+        let target = humanoid_target_id(node);
+        let rotations = frames
+            .iter()
+            .map(|local| (before * local[node] * after).normalize());
+        let curve = rotation_curve(source, rotations).ok()?;
+        pose.curves_for_target_mut(target)?.clear();
+        pose.add_curve_to_target(
+            target,
+            AnimatableCurve::new(animated_field!(Transform::rotation), curve),
+        );
+    }
+    Some(pose)
+}
+
+fn rotation_curve(
+    source: &MotionClip,
+    rotations: impl Iterator<Item = Quat>,
+) -> Result<UnevenSampleAutoCurve<Quat>, String> {
+    let mut last = Quat::IDENTITY;
+    let samples = source.times.iter().copied().zip(rotations.map(|q| {
+        last = if last.dot(q) < 0. { -q } else { q };
+        last
+    }));
+    UnevenSampleAutoCurve::new(samples).map_err(|error| {
+        format!(
+            "Cannot build {} rotation curve: {error:?}",
+            source.source_clip
+        )
+    })
+}
+
 pub(super) fn retarget_all(
     rig: &HumanoidRig,
     motion: &SharedHumanoidMotion,
@@ -173,21 +237,8 @@ pub(super) fn retarget_all(
             .collect();
         let mut clip = AnimationClip::default();
         for &node in basis.streams.keys() {
-            let mut last = Quat::IDENTITY;
-            let samples = source
-                .times
-                .iter()
-                .copied()
-                .zip(frames.iter().map(|(rotations, _)| {
-                    let mut rotation = rotations[node];
-                    if last.dot(rotation) < 0.0 {
-                        rotation = -rotation;
-                    }
-                    last = rotation;
-                    rotation
-                }));
-            let curve = UnevenSampleAutoCurve::new(samples)
-                .map_err(|error| format!("Cannot build {name} rotation curve: {error:?}"))?;
+            let curve =
+                rotation_curve(source, frames.iter().map(|(rotations, _)| rotations[node]))?;
             clip.add_curve_to_target(
                 humanoid_target_id(node),
                 AnimatableCurve::new(animated_field!(Transform::rotation), curve),

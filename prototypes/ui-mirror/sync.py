@@ -324,9 +324,9 @@ CONTROLS = [
 # Example format per screen ID: build, viewport, evidence path and remaining differences.
 TOUCH_BUILD = "Bevy 0.50.0 Terrace · macOS touch 791×360 EN · "
 PARITY = {
-    "home": TOUCH_BUILD + "home.png · Warrior. Mode sheet and settings close to the same Home. Offline status in this capture.",
+    "home": TOUCH_BUILD + "home.png · Warrior. Mode sheet and settings close to the same Home. Offline status in this capture. Warrior turn checked separately at 1352×878 EN on macOS.",
     "mode-select": TOUCH_BUILD + "mode-select.png · Close returns to the same mode picker. Connectivity and market determine available modes.",
-    "favorite": TOUCH_BUILD + "favorite.png · Mage. Both densities, last row, filter and ability tooltip checked.",
+    "favorite": TOUCH_BUILD + "favorite.png · Mage. Both densities, last row, filter and ability tooltip checked. Warrior turn and skill rail checked separately at 1352×878 EN on macOS.",
     "offline-hero-picker": TOUCH_BUILD + "offline-hero-picker.png · The practice action replaces the star.",
     "hud": "Bevy 0.50.0 Terrace · Android 2374×1080 EN · hud.png · Local practice, live terrain and combat controls. The HTML scene uses sample actors.",
     "offline-practice": TOUCH_BUILD + "offline-practice.png · Local 5v5. The lane, targets and data are live.",

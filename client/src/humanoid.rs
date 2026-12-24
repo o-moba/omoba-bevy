@@ -110,6 +110,20 @@ impl HumanoidRuntimeLibrary {
         Ok(result)
     }
 
+    /// Only the stage graph owns this variation. Retain every original
+    /// sample time and all the cloth tracks, including the looping seam.
+    pub(crate) fn warrior_preview_idle(
+        &self,
+        model: AssetId<Gltf>,
+        clips: &Assets<AnimationClip>,
+    ) -> Option<AnimationClip> {
+        let cached = self.models.get(&model)?;
+        let motion = SharedHumanoidMotion::embedded().ok()?;
+        let grip = cached.hand_sockets.get("rightHand")?.1.rotation;
+        let idle = clips.get(&cached.clips.idle)?;
+        retarget::stage_idle(&cached.rig, motion, grip, idle)
+    }
+
     pub(crate) fn hand_socket(
         &self,
         model: AssetId<Gltf>,

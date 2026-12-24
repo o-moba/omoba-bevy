@@ -870,13 +870,13 @@ fn spawn_collection(
                     crate::ui::terrace::layer(column, "stage-halo.png");
                     column.spawn((
                         Button,
-                        ImageNode::new(image),
+                        crate::frontend::preview::portrait_image(image),
                         Node {
                             // Height-driven so the clip buttons and the
                             // avatar details stay on screen on a short window.
                             height: Val::Vh(if phone { 28.0 } else { 43.0 }),
                             max_height: Val::Px(420.0),
-                            aspect_ratio: Some(0.742),
+                            aspect_ratio: Some(crate::frontend::preview::PORTRAIT_ASPECT),
                             ..default()
                         },
                         BorderColor::all(theme::PANEL_EDGE),

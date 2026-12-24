@@ -6,6 +6,7 @@ The audit began with Android 0.49.0 beta (490009), 2374 × 1080, English. This p
 
 ## Terrace follow-up
 
+- [x] Align the Warrior illustration and turntable on [Home](index.html#home) and [Heroes](index.html#favorite). Checked the sword and moving cape at 15° intervals on both screens in Bevy 0.50.0, macOS 1352 × 878 EN. Confirm lighting, frame pacing and edge clearance on a physical phone in the next device pass.
 - [x] Share colors, title styles, panels, stage art and button states across start, account, social, selection, queue, match, settings and results. Keep match colors and danger actions distinct.
 - [x] Link all 123 examples to Rust controls or visual anchors and check 19 interactive paths. Mark states without a separate comparison in the index.
 - [x] Keep Home mounted under the mode picker and retain the Party scroll position when inviting a player. Test reordered presence and leadership changes in Bevy.

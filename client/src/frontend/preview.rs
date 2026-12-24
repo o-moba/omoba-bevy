@@ -1,4 +1,4 @@
-//! Live 3D avatar preview used by the collection screen.
+//! Live 3D avatar preview shared by Home, the hero picker and the collection.
 //!
 //! The preview owns its own camera, its own lights and its own render layer,
 //! and draws into an image the UI displays. It never touches the match world:
@@ -11,6 +11,7 @@
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, Tonemapping};
 
 use super::AppScreen;
 use crate::model_scale::{ModelScaleSource, NormalizeModelScale, model_scale_key};
@@ -21,15 +22,35 @@ pub(crate) use super::preview_interaction::{InteractivePreview, MousePreviewOnly
 /// Render layer reserved for the avatar preview (the supporter aura preview
 /// owns 29).
 pub const PREVIEW_LAYER: usize = 28;
-const PREVIEW_WIDTH: u32 = 460;
-const PREVIEW_HEIGHT: u32 = 620;
+// Keep one render target across screen changes. Home has room for the
+// full turntable. Narrow panels use a centered 23:31 crop of the same
+// texture and fit the entire turn inside that smaller frustum.
+const PREVIEW_UNIT: u32 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    24
+} else {
+    40
+};
+const PORTRAIT_WIDTH: u32 = 23 * PREVIEW_UNIT;
+const TEXTURE_EDGE: u32 = 31 * PREVIEW_UNIT;
+pub(crate) const PORTRAIT_ASPECT: f32 = PORTRAIT_WIDTH as f32 / TEXTURE_EDGE as f32;
+
+pub(crate) fn portrait_image(image: Handle<Image>) -> ImageNode {
+    ImageNode {
+        rect: Some(Rect::from_center_size(
+            Vec2::splat(TEXTURE_EDGE as f32 * 0.5),
+            Vec2::new(PORTRAIT_WIDTH as f32, TEXTURE_EDGE as f32),
+        )),
+        ..ImageNode::new(image)
+    }
+}
+
 /// The painted Home platform meets the preview at this fraction of its height.
 /// Camera fitting must preserve this ground line when a wide model zooms out.
 pub(crate) const PREVIEW_GROUND_ANCHOR: f32 = 0.87;
-/// Frames the layer tagging keeps running *after* the scene reported ready, to
-/// catch entities inserted by post-load systems. Before that it runs for as
-/// long as the scene takes, however slow the load is.
-const TAG_FRAMES_AFTER_READY: u8 = 30;
+/// Give scene materials and the held prop time to compile before sleeping
+/// the camera behind an illustration. A drag wakes it in the same update.
+const PREVIEW_WARMUP_FRAMES: u8 = 30;
+const PREVIEW_FOV: f32 = 22_f32.to_radians();
 /// Where the preview rig lives. Far below the arena, so that even an entity
 /// that somehow missed its render layer can never stand on the match map.
 const PREVIEW_ORIGIN: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
@@ -81,7 +102,7 @@ pub struct AvatarPreview {
     bound: bool,
     /// Set by the `WorldInstanceReady` observer of the current model.
     scene_ready: bool,
-    tag_frames: u8,
+    warmup_frames: u8,
     gesture: Option<usize>,
     gesture_serial: u64,
 }
@@ -117,6 +138,10 @@ impl AvatarPreview {
         self.slug = Some(slug.to_owned());
         self.yaw = std::f32::consts::PI;
         self.auto_spin = false;
+    }
+
+    pub(super) fn showing_illustration(&self) -> bool {
+        !self.inspected || !self.scene_ready || !self.bound
     }
 
     pub fn selected_clip(&self) -> Option<&PreviewClip> {
@@ -179,8 +204,8 @@ impl FromWorld for AvatarPreview {
         let image = world
             .resource_mut::<Assets<Image>>()
             .add(Image::new_target_texture(
-                PREVIEW_WIDTH,
-                PREVIEW_HEIGHT,
+                TEXTURE_EDGE,
+                TEXTURE_EDGE,
                 TextureFormat::Rgba8Unorm,
                 Some(TextureFormat::Rgba8UnormSrgb),
             ));
@@ -202,7 +227,7 @@ impl FromWorld for AvatarPreview {
             graph: None,
             bound: false,
             scene_ready: false,
-            tag_frames: 0,
+            warmup_frames: 0,
             gesture: None,
             gesture_serial: 0,
         }
@@ -244,6 +269,25 @@ pub(super) fn setup_preview(mut commands: Commands, preview: Res<AvatarPreview>)
     let image = preview.image.clone();
     commands.spawn((
         Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: PREVIEW_FOV,
+            ..default()
+        }),
+        // The battlefield's ambient light changes with graphics settings.
+        // Keep the painted terrace, the live hero and skin previews in one palette.
+        AmbientLight {
+            color: Color::srgb(0.77, 0.76, 1.),
+            brightness: 465.,
+            ..default()
+        },
+        Tonemapping::KhronosPbrNeutral,
+        ColorGrading {
+            global: ColorGradingGlobal {
+                post_saturation: 1.13,
+                ..default()
+            },
+            ..default()
+        },
         Camera {
             order: -2,
             is_active: false,
@@ -257,26 +301,41 @@ pub(super) fn setup_preview(mut commands: Commands, preview: Res<AvatarPreview>)
         PreviewCamera,
         Name::new("AvatarPreviewCamera"),
     ));
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 9_000.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(2.4, 3.2, 2.6).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
-        RenderLayers::layer(PREVIEW_LAYER),
-        Name::new("AvatarPreviewKeyLight"),
-    ));
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 3_200.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(-2.6, 1.8, -1.8).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
-        RenderLayers::layer(PREVIEW_LAYER),
-        Name::new("AvatarPreviewFillLight"),
-    ));
+    // A warm sky break on the left, a cool bounce from the water on the
+    // right and a low grazing sun behind the cape. All three stay fixed as
+    // the player turns the model. No extra shadow maps.
+    for (name, position, color, illuminance) in [
+        (
+            "AvatarPreviewKeyLight",
+            Vec3::new(-2.6, 4.5, 3.5),
+            Color::srgb(1., 0.89, 0.84),
+            5_050.,
+        ),
+        (
+            "AvatarPreviewFillLight",
+            Vec3::new(3.1, 1.4, 1.2),
+            Color::srgb(0.59, 0.65, 1.),
+            3_050.,
+        ),
+        (
+            "AvatarPreviewRimLight",
+            Vec3::new(-2., 1.3, -2.7),
+            Color::srgb(1., 0.73, 0.43),
+            23_000.,
+        ),
+    ] {
+        commands.spawn((
+            DirectionalLight {
+                color,
+                illuminance,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y),
+            RenderLayers::layer(PREVIEW_LAYER),
+            Name::new(name),
+        ));
+    }
 }
 
 /// Spawns the selected avatar under a pivot the turntable rotates. The model
@@ -326,7 +385,7 @@ fn sync_preview_model(
     preview.selected = 0;
     preview.bound = false;
     preview.scene_ready = false;
-    preview.tag_frames = 0;
+    preview.warmup_frames = 0;
     preview.spawned_slug = preview.slug.clone();
     let Some(slug) = preview.slug.clone() else {
         preview.status = PreviewStatus::Empty;
@@ -396,14 +455,13 @@ fn sync_preview_model(
             PreviewPedestal,
         ))
         .id();
-    // The scene reports when every one of its entities exists. Until then the
-    // tagging pass keeps running, however long the load takes.
+    // Start the camera warmup once all of the scene entities exist.
     commands.entity(model).observe(
         |ready: On<bevy::world_serialization::WorldInstanceReady>,
          mut preview: ResMut<AvatarPreview>| {
             if preview.model == Some(ready.entity) {
                 preview.scene_ready = true;
-                preview.tag_frames = TAG_FRAMES_AFTER_READY;
+                preview.warmup_frames = PREVIEW_WARMUP_FRAMES;
             }
         },
     );
@@ -450,7 +508,7 @@ fn preview_model_changed(
 /// layers, so every descendant is tagged as it appears.
 fn tag_preview_layers(
     mut commands: Commands,
-    mut preview: ResMut<AvatarPreview>,
+    preview: Res<AvatarPreview>,
     children: Query<&Children>,
     tagged: Query<&RenderLayers>,
 ) {
@@ -459,9 +517,6 @@ fn tag_preview_layers(
     };
     // Equipment may finish downloading long after the avatar scene loaded.
     // Tag late descendants too, so a new prop stays on the preview camera.
-    if preview.scene_ready {
-        preview.tag_frames = preview.tag_frames.saturating_sub(1);
-    }
     let mut stack = vec![model];
     while let Some(entity) = stack.pop() {
         if tagged.get(entity).is_err() {
@@ -566,8 +621,17 @@ fn bind_preview_animations(
         return;
     };
     let mut names: Vec<(String, Handle<AnimationClip>)> = if let Some(motion) = runtime_clips {
+        // Bind the relaxed pose only to the stock Warrior. Every other
+        // clip, including greetings, still uses the shared match library.
+        let mut idle = motion.idle;
+        if preview.slug.as_deref() == Some(shared::HeroClass::Warrior.default_avatar_slug())
+            && let Ok(player) = runtime_players.get(model)
+            && let Some(pose) = runtime.warrior_preview_idle(player.model, &clips)
+        {
+            idle = clips.add(pose);
+        }
         let mut names: Vec<(String, Handle<AnimationClip>)> = vec![
-            ("idle".into(), motion.idle),
+            ("idle".into(), idle),
             ("walk".into(), motion.walk),
             ("run".into(), motion.run),
             ("attack".into(), motion.attack),
@@ -704,7 +768,14 @@ fn spin_preview(
 /// The preview camera only renders while a screen is actually showing it.
 fn toggle_preview_camera(
     screen: Res<State<AppScreen>>,
-    preview: Res<AvatarPreview>,
+    mut preview: ResMut<AvatarPreview>,
+    art: Query<
+        &Visibility,
+        (
+            With<super::stage_art::Illustration>,
+            Without<PreviewPedestal>,
+        ),
+    >,
     mut cameras: Query<&mut Camera, With<PreviewCamera>>,
     mut pedestals: Query<&mut Visibility, With<PreviewPedestal>>,
     gallery: Query<(), With<crate::team::practice_picker::PracticePreview>>,
@@ -716,8 +787,14 @@ fn toggle_preview_camera(
             Visibility::Inherited
         };
     }
-    // Home, the collection and the picker all show the live model.
-    let wanted = preview.slug.is_some()
+    if preview.warmup_frames > 0 {
+        preview.warmup_frames -= 1;
+    }
+    let covered = preview.scene_ready
+        && preview.warmup_frames == 0
+        && art.iter().any(|v| *v != Visibility::Hidden);
+    let wanted = !covered
+        && preview.slug.is_some()
         && matches!(
             *screen.get(),
             AppScreen::Home | AppScreen::Collection | AppScreen::HeroSelect
@@ -799,6 +876,7 @@ struct PreviewFrameCache {
 }
 
 fn frame_preview_camera(
+    screen: Res<State<AppScreen>>,
     preview: Res<AvatarPreview>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<bevy::gltf::GltfNode>>,
@@ -832,7 +910,11 @@ fn frame_preview_camera(
             asset: handle.id(),
             transform: *model_transform,
             fov: projection.fov,
-            aspect: PREVIEW_WIDTH as f32 / PREVIEW_HEIGHT as f32,
+            aspect: if *screen.get() == AppScreen::Home {
+                1.0
+            } else {
+                PORTRAIT_ASPECT
+            },
         };
         if cached.as_ref().is_none_or(|cache| cache.key != key) {
             let Some(gltf) = gltfs.get(handle) else {
@@ -924,7 +1006,7 @@ mod tests {
     #[test]
     fn framing_contains_tall_wide_and_offset_avatars_at_every_rotation() {
         let fov = std::f32::consts::FRAC_PI_4;
-        let aspect = PREVIEW_WIDTH as f32 / PREVIEW_HEIGHT as f32;
+        let aspect = PORTRAIT_ASPECT;
         for (min, max) in [
             (Vec3::new(-0.4, 0.0, -0.2), Vec3::new(0.4, 3.6, 0.2)),
             (Vec3::new(-2.0, 0.0, -0.5), Vec3::new(2.0, 2.1, 0.5)),
@@ -947,16 +1029,17 @@ mod tests {
             Vec3::new(0.0, 1.7, 0.793),
             Vec3::new(0.0, 2.1, 0.0),
         ];
-        for fov in [35_f32, 45.0, 60.0].map(f32::to_radians) {
-            for aspect in [PREVIEW_WIDTH as f32 / PREVIEW_HEIGHT as f32, 1.0] {
+        for fov in [
+            PREVIEW_FOV,
+            35_f32.to_radians(),
+            std::f32::consts::FRAC_PI_4,
+        ] {
+            for aspect in [PORTRAIT_ASPECT, 1.0] {
                 assert_full_rotation_fits(&vertices, fov, aspect);
             }
         }
-        let (camera, distance) = fit_vertices(
-            &vertices,
-            std::f32::consts::FRAC_PI_4,
-            PREVIEW_WIDTH as f32 / PREVIEW_HEIGHT as f32,
-        );
+        let (camera, distance) =
+            fit_vertices(&vertices, std::f32::consts::FRAC_PI_4, PORTRAIT_ASPECT);
         assert!(distance < 4.3, "upper wings must not invent wide feet");
         let projected_height = 2.1 / (distance * (std::f32::consts::PI / 8.0).tan()) * 125.0;
         assert!(
@@ -968,15 +1051,10 @@ mod tests {
 
     #[test]
     fn fitted_feet_stay_on_home_platform_on_phone_and_desktop() {
-        let fov = std::f32::consts::FRAC_PI_4;
-        let aspect = PREVIEW_WIDTH as f32 / PREVIEW_HEIGHT as f32;
-        // Home centers the image inside its authored panel; the fractional
-        // image dimensions introduce less than one logical pixel of slack.
-        for (panel_height, image_width) in [(250.0, 185.0), (440.0, 326.0)] {
-            let image_height = image_width / 0.742;
+        let fov = PREVIEW_FOV;
+        for (image_height, aspect) in [(250., PORTRAIT_ASPECT), (440., 1.), (707., 1.)] {
             let stage_y = 500.0;
-            let panel_top = stage_y - panel_height * PREVIEW_GROUND_ANCHOR;
-            let image_top = panel_top + (panel_height - image_height) * 0.5;
+            let image_top = stage_y - image_height * PREVIEW_GROUND_ANCHOR;
             for (height, width, depth, bottom) in [
                 (2.3, 0.8, 0.4, 0.0),
                 (2.3, 4.0, 1.0, 0.0),
@@ -993,6 +1071,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn covered_preview_sleeps_and_wakes_on_first_inspection() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<AvatarPreview>()
+            .insert_resource(State::new(AppScreen::Home))
+            .add_systems(Startup, setup_preview)
+            .add_systems(Update, toggle_preview_camera);
+        let art = app
+            .world_mut()
+            .spawn((super::super::stage_art::Illustration, Visibility::Inherited))
+            .id();
+        let mut preview = app.world_mut().resource_mut::<AvatarPreview>();
+        preview.show_portrait("set01-warrior");
+        preview.inspected = true;
+        assert!(preview.showing_illustration(), "hold the art while loading");
+        preview.scene_ready = true;
+        preview.bound = true;
+        assert!(!preview.showing_illustration());
+        preview.inspected = false;
+        preview.warmup_frames = 2;
+        app.update();
+        let camera = app
+            .world_mut()
+            .query_filtered::<Entity, With<PreviewCamera>>()
+            .single(app.world())
+            .unwrap();
+        let active = |app: &App| app.world().get::<Camera>(camera).unwrap().is_active;
+        assert!(active(&app));
+        assert!(app.world().get::<AmbientLight>(camera).is_some());
+        app.update();
+        assert!(!active(&app));
+        app.world_mut().entity_mut(art).insert(Visibility::Hidden);
+        app.update();
+        assert!(active(&app));
+    }
+
+    #[test]
+    fn portrait_crop_is_centered_without_distorting_the_square_home_texture() {
+        let node = portrait_image(Handle::default());
+        let rect = node.rect.unwrap();
+        assert_eq!(rect.center(), Vec2::splat(TEXTURE_EDGE as f32 * 0.5));
+        assert_eq!(rect.width() / rect.height(), PORTRAIT_ASPECT);
+        assert_eq!(rect.height(), TEXTURE_EDGE as f32);
     }
 
     #[test]

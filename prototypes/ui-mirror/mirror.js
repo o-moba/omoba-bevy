@@ -409,8 +409,13 @@ function handleMirror(key, arg) {
   } else if (key === "go" || (arg === undefined && Object.hasOwn(screens, key)))
     navigate(key === "go" ? arg : key);
   else if (key === "stageArt") {
+    const model = game.querySelector(".main-hero, .preview-figure[data-hero]");
+    if (!model || !assets["lead_" + model.dataset.hero]) return;
     showModels = !showModels;
-    draw();
+    model.src = assets[(showModels ? "m_" : "lead_") + model.dataset.hero];
+    model.classList.toggle("maquette", showModels);
+    model.classList.toggle("illustration", !showModels);
+    toolbar();
   } else if (key === "reset") {
     showModels = false;
     state = initial();

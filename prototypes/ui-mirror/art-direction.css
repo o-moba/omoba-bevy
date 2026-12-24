@@ -255,6 +255,10 @@
   filter: saturate(1.35) contrast(1.12) brightness(1.15) drop-shadow(-2px -1px 1px #ffe8a497)
     drop-shadow(0 5px 5px #2818366b);
 }
+.maquette[data-hero="warrior"] {
+  /* Captured from the lit turntable. The colors already include the stage grade. */
+  filter: none;
+}
 .main-hero[data-hero="warrior"] {
   left: 51.8%;
 }
@@ -612,7 +616,7 @@
 }
 .tile[data-do="hero/warrior"] {
   --tint: #c34d38;
-  --face-x: -32%;
+  --face-x: -45%;
   --scale: 193%;
 }
 .tile[data-do="hero/mage"] {
@@ -727,6 +731,9 @@
   filter: brightness(1.27) contrast(1.09) saturate(1.45) drop-shadow(-1px -1px 0 #ffd687ba)
     drop-shadow(2px 3px 3px #0a112ab5);
 }
+.gallery .tile[data-do="hero/warrior"] .face img {
+  filter: none;
+}
 .gallery .tile .face:after {
   background: linear-gradient(0deg, #041527 0%, #061626f5 14%, #0815267d 30%, transparent 48%);
   box-shadow: inset 0 0 11px #10132544;
@@ -789,7 +796,7 @@
 .gallery .preview-figure {
   position: absolute;
   width: 219px;
-  height: 251px;
+  height: 220px;
   left: 4px;
   bottom: 68px;
   object-fit: contain;

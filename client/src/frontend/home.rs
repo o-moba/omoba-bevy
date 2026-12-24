@@ -1165,6 +1165,8 @@ fn spawn_showcase(root: &mut ChildSpawnerCommands, preview_image: Handle<Image>,
             justify_content: JustifyContent::Center,
             ..default()
         },
+        // Hit-test the stage, not the transparent margins of the square target.
+        super::preview::InteractivePreview,
         Name::new("HomeShowcase"),
         Pickable::IGNORE,
     ))
@@ -1174,12 +1176,11 @@ fn spawn_showcase(root: &mut ChildSpawnerCommands, preview_image: Handle<Image>,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(poster_h * 0.977 - model_h * super::preview::PREVIEW_GROUND_ANCHOR),
-                width: Val::Px(model_h * 460. / 620.),
+                width: Val::Px(model_h),
                 height: Val::Px(model_h),
                 ..default()
             },
             Name::new("HomeShowcaseImage"),
-            super::preview::InteractivePreview,
             super::stage_art::StageModel,
             Pickable::IGNORE,
         ));

@@ -716,6 +716,14 @@ fn warrior_cape_uses_body_timing_and_never_replaces_a_humanoid_track() {
     let body = targets.clone();
     cape::attach(&document, &rig, &motion, &mut clips, &mut targets).unwrap();
     assert_eq!(targets.len(), body.len() + 12);
+    let hand = sockets::grip_frame(&rig, "rightHand").unwrap();
+    let pose = retarget::stage_idle(&rig, &motion, hand.rotation, &clips["idle"]).unwrap();
+    assert_eq!(pose.duration(), clips["idle"].duration());
+    assert_eq!(pose.curves().len(), clips["idle"].curves().len());
+    for node in &targets {
+        let id = humanoid_target_id(*node);
+        assert_eq!(pose.curves()[&id].len(), clips["idle"].curves()[&id].len());
+    }
     for (name, clip) in &clips {
         assert_eq!(clip.duration(), motion.clips[name].duration);
         for &node in &targets[body.len()..] {
