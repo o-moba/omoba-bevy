@@ -157,13 +157,14 @@ pub fn setup(
 pub struct Actor {
     key: (u8, u64),
     class: Option<HeroClass>,
+    guest: bool,
     moving: bool,
     sequence: u32,
     cast: f32,
     blend_remaining: f32,
 }
 impl Actor {
-    fn motion(&self) -> usize {
+    pub(super) fn motion(&self) -> usize {
         if self.cast > 0. {
             2
         } else {
@@ -209,6 +210,7 @@ fn bar(g: &mut Gizmos, p: Vec3, hp: f32, width: f32, c: Color) {
 pub fn render(
     mut commands: Commands,
     mut art: ResMut<Art>,
+    avatar: Res<space::Avatar>,
     assets: Res<AssetServer>,
     practice: Res<Practice>,
     time: Res<Time>,
@@ -256,7 +258,12 @@ pub fn render(
             (0, p.id),
             Pose {
                 position: origin,
-                yaw: p.yaw + PI,
+                // The portal normalizes Space avatars to +Z. Set 01 faces -Z.
+                yaw: if mine && avatar.ready() {
+                    p.yaw
+                } else {
+                    p.yaw + PI
+                },
                 scale,
                 tint: 0,
                 hero: Some(p.hero_class),
@@ -358,11 +365,12 @@ pub fn render(
     if let Some(next) = practice.route.first() {
         circle(&mut gizmos, pos(next[0], next[1], 0.1), 0.6, GREEN);
     }
+    let guest = |key| avatar.ready() && key == (0, *your_id);
     for (entity, mut actor, mut transform) in &mut actors {
         let Some(p) = poses
             .get(&actor.key)
             .copied()
-            .filter(|p| p.hero == actor.class)
+            .filter(|p| p.hero == actor.class && actor.guest == guest(actor.key))
         else {
             commands.entity(entity).despawn();
             continue;
@@ -389,6 +397,7 @@ pub fn render(
             Actor {
                 key,
                 class: p.hero,
+                guest: guest(key),
                 moving: false,
                 sequence: p.sequence,
                 cast: 0.,
@@ -405,7 +414,11 @@ pub fn render(
                 };
                 assets.load(format!("avatars/set01-{id}.glb#Scene0"))
             });
-            entity.insert(WorldAssetRoot(handle.clone()));
+            if guest(key) {
+                avatar.attach(&mut entity);
+            } else {
+                entity.insert(WorldAssetRoot(handle.clone()));
+            }
         } else if key.0 == 1 {
             entity.insert(WorldAssetRoot(art.tower[p.tint].clone()));
             if let Some(target) = shared::map_creator::targets().iter().skip(1).find(|t| {
@@ -488,6 +501,10 @@ pub fn animate(
         else {
             continue;
         };
+        // Space clips bind to their own rest pose, even for coincident bone names.
+        if actor.guest {
+            continue;
+        }
         let mode = actor.motion();
         let clip = &art.motion[mode];
         let t = if mode == 2 {

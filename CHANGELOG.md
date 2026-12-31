@@ -5,6 +5,10 @@ All notable changes are recorded here. The canonical version is
 
 ## [Unreleased]
 
+- Start a local bot match from the Ekza Space portal wearing your Space
+  avatar. Changing class still changes your abilities. All other players
+  keep their class models. Standalone practice is unchanged.
+
 - Warrior's basic attack, Guard Bash, Heroic Strike and Rampage now resolve
   at melee contact in Classic and Shard Causeway. The equipped blade leaves
   a short trail through the swing, impacts follow confirmed hits, and Battle

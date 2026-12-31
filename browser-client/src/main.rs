@@ -3,6 +3,7 @@
 
 mod arena;
 mod explorer;
+mod space;
 mod touch;
 #[path = "../../passport/src/scene_graph.rs"]
 mod weapons;
@@ -140,6 +141,7 @@ struct PauseButton;
 fn main() {
     let mut app = App::new();
     explorer::install(&mut app);
+    space::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.025, 0.055, 0.045)))
         .insert_resource(Practice::new(1, 1))
         .add_plugins(

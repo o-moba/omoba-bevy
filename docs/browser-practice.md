@@ -84,3 +84,27 @@ the round. `omoba_practice_accepted_actions` and `omoba_practice_mana` verify
 that the authority accepts actual skills and spends its real resource pool.
 These expose no identity or durable account data. Browser screenshots
 must show the actual compiled game, not a canvas replacement or static mock.
+
+## Playing from Ekza Space
+
+The Space portal uses this same local practice client. It serves a verified copy
+of the browser package on its own origin. Direct launches, the map editor and
+the account website keep their existing behavior.
+
+The optional entry point is `index.html?portal=ekza`. After the frame loads,
+its parent sends one `ekza.game.start` message with version 1, game `omoba`,
+a transferable MessagePort and an optional self-contained GLB ArrayBuffer in
+`avatar`. Always use the exact game origin. Only the direct same-origin parent
+may connect. Never accept player URLs, identities, wallet data or session keys.
+The sender is responsible for catalogue membership, redistribution rights and
+asset checks. The receiver rejects external buffer/image URIs and payloads
+above 8 MiB. Use scene zero, feet at y=0, height 1.8, facing +Z. Clip names are
+idle, run or walk and cast or attack.
+
+The channel reports `ready` with an `avatar` boolean once the arena and the
+player are ready, `exit` for the touch menu's Leave game action, or `error` on
+startup failure. A missing or rejected skin keeps the usual class hero. Only
+the controlled actor changes appearance. Bots, abilities, collision and
+class selection still come from the offline simulation. Discard the frame
+and close the port on exit. The package manifest identifies protocol support
+with `ekzaGame: 1`.

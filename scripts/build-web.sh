@@ -41,6 +41,7 @@ if stale: raise SystemExit(f'Unexpected draft models in {library}: {sorted(stale
 for model in sorted(presets): shutil.copy2(model,library/model.name)
 hud=assets/'hud'
 hud.mkdir(exist_ok=True)
+shutil.copy2('client/assets/ui/verdant/backgrounds/living/stage/plate-720.jpg', hud/'stage.jpg')
 for name in ['standard-skills.png','roster-skills.png','LICENSE.md']:
  shutil.copy2(Path('client/assets/ui/skills')/name,hud/name)
 for name in ['attack','dash','haste','recall','gold']:
@@ -57,7 +58,7 @@ for hero in ['dawnweaver','wildspark','cinderforge','edgeweaver','stormfist','ve
 (hud/'skills.js').write_text('window.omobaSkills='+json.dumps(index)+';\n')
 shutil.copy2('ATTRIBUTION.md',assets/'ATTRIBUTION.md')
 shutil.copy2('LICENSE',assets/'LICENSE')
-(assets/'LICENSE.txt').write_text('OMOBA 3D practice and common authority: AGPL-3.0-only. Shared types: MPL-2.0. Verdant: CC-BY-4.0, Open Moba contributors. Original Set 01 models retain their embedded terms. See ATTRIBUTION.md. Source: https://github.com/o-moba/omoba-bevy\n')
+(assets/'LICENSE.txt').write_text('OMOBA 3D practice and common authority: AGPL-3.0-only. Shared types: MPL-2.0. Verdant: CC-BY-4.0, Open Moba contributors. Original Set 01 models retain their embedded terms. See ATTRIBUTION.md. Source: https://github.com/o-moba/omoba-bevy/tree/' + subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() + '\n')
 PY
 # Some automation shells set NO_COLOR=1, while Trunk's clap parser expects a
 # boolean spelling. Select the same behavior explicitly for the child process.
@@ -71,7 +72,7 @@ import hashlib,json,re,subprocess
 root=Path('builds/browser-practice')
 files=sorted(p for p in root.rglob('*') if p.is_file() and p.name!='BUILD_INFO.json')
 version=re.search(r'(?m)^version = "([^"]+)"',Path('Cargo.toml').read_text()).group(1)
-info={'entry':'index.html','renderer':'webgl2-3d','mapExplorer':1,'mapDraft':1,'mapEditor':1,'mode':'local-practice','version':version,
+info={'entry':'index.html','renderer':'webgl2-3d','ekzaGame':1,'mapExplorer':1,'mapDraft':1,'mapEditor':1,'mode':'local-practice','version':version,
  'commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
  'dirty':bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip()),
  'sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},

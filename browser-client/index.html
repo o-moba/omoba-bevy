@@ -61,6 +61,7 @@
   <script src="./assets/hud/skills.js"></script>
   <script src="./handheld/verdant.js"></script>
   <script src="./handheld/touch.js"></script>
+  <script src="./handheld/space.js"></script>
   <script>
     if(new URLSearchParams(location.search).get("mode")==="explore"){
       document.querySelector("#loading small").textContent="Explore the map and discover the artists behind it.";
@@ -81,6 +82,7 @@
         }
         clearTimeout(deadline);
         loading.hidden=true;
+        window.dispatchEvent(new Event('omoba-practice-ready'));
         parent.postMessage({type:'omoba-practice-ready'},location.origin);
       }
       requestAnimationFrame(ready);
@@ -94,6 +96,7 @@
       const loading=document.getElementById('loading');loading.hidden=false;
       loading.querySelector('span').textContent='The game could not start';
       loading.querySelector('small').textContent='Reload to try again. Use a browser with WebGL 2 enabled.';
+      window.dispatchEvent(new Event('omoba-practice-error'));
       parent.postMessage({type:'omoba-practice-error'},location.origin);
     };
     window.addEventListener('error',failed);window.addEventListener('unhandledrejection',failed);
